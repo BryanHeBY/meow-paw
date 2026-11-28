@@ -1993,7 +1993,7 @@ impl Paw {
         let phase = self
             .locale
             .message(session_affordance::phase_message(phase));
-        let session_state = chip(phase, color, if port.is_some() { 0xe2f6ec } else { BG });
+        let session_state = session_affordance::status_chip(phase, color, port.is_some());
         let address = port.map_or_else(
             || {
                 self.locale
