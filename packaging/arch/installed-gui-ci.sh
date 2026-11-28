@@ -36,7 +36,7 @@ test "${#depends[@]}" -gt 0
 # metadata format rather than pass arbitrary strings to pacman.
 for dep in "${depends[@]}"; do [[ $dep =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; done
 archrun pacman -Syu --needed --noconfirm --ignore linux-aarch64 \
-  "${depends[@]}" mesa vulkan-swrast vulkan-tools xorg-server-xvfb xdotool ttf-dejavu python
+  "${depends[@]}" mesa vulkan-swrast vulkan-tools xorg-server-xvfb xorg-xauth xdotool ttf-dejavu python
 archrun useradd --create-home --shell /bin/bash smoke
 
 # Finish the installed package check and use X11 in a stricter namespace:

@@ -65,6 +65,8 @@ separately because the distribution is rolling.
 The smoke test uses private Xvfb and Mesa CPU rendering with no external
 network, hardware GPU device, host session bus or saved preferences.
 It opens Settings via the packaged launcher and checks the mapped window's
-title, owned PID, viewport and clean native close without starting Meow. This
+title, owned PID and viewport. It samples the client drawable to verify painted
+content (with a mapped blank-window negative control), then checks clean
+native close without starting Meow. This
 is a software X11 startup check only, not an Omarchy, Hyprland, hardware GPU,
 tray, portal, proxy or TUN acceptance test.
