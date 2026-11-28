@@ -1656,6 +1656,76 @@ fn profile_file_picker_and_pending_rule_read_publish_native_semantics(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn logs_severity_and_search_share_a_responsive_filter_row(cx: &mut TestAppContext) {
+    use super::LogLevelFilter;
+    use gpui_kit::{px, size};
+
+    cx.update(gpui_kit::init);
+    let holder = Rc::new(RefCell::new(None));
+    let result = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Logs, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| {
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
+            paw.snapshot.logs = Some(Default::default());
+        });
+        *result.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    for width in [1120., 760.] {
+        ui.simulate_resize(size(px(width), px(738.)));
+        ui.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+
+            let error = window.find(("log-level-filter", 4usize)).bounds();
+            let filter = window.find("logs-filter-field").bounds();
+            assert!(filter.size.width >= px(130.), "{width}px: {filter:?}");
+            assert!(error.origin.x + error.size.width <= filter.origin.x);
+            assert!(error.origin.y <= filter.origin.y + px(6.));
+            assert!(filter.origin.y <= error.origin.y + px(6.));
+
+            let input = paw.read(cx).log_filter.clone();
+            window.press("ctrl-f", cx);
+            window.render_frame(cx);
+            assert!(input.focus_handle(cx).is_focused(window));
+            input.update(cx, |input, cx| input.set_value("owned-marker", window, cx));
+            window.click(("log-level-filter", 4usize), cx);
+            window.render_frame(cx);
+            assert_eq!(input.read(cx).value().as_ref(), "owned-marker");
+            assert!(matches!(paw.read(cx).log_level, LogLevelFilter::Error));
+            window.click(("log-level-filter", 0usize), cx);
+            window.render_frame(cx);
+            assert!(matches!(paw.read(cx).log_level, LogLevelFilter::All));
+            assert_eq!(input.read(cx).value().as_ref(), "owned-marker");
+            assert!(window.try_find("log-pause").is_some());
+            assert!(window.try_find("log-order").is_some());
+            assert!(window.try_find("clear-logs").is_some());
+        });
+    }
+    ui.simulate_resize(size(px(560.), px(738.)));
+    ui.update(|window, cx| {
+        window.render_frame(cx);
+        let filter = window.find("logs-filter-field").bounds();
+        let last_level = window.find(("log-level-filter", 4usize)).bounds();
+        assert!(filter.size.width >= px(130.) && filter.origin.x + filter.size.width <= px(560.));
+        assert!(
+            filter.origin.y >= last_level.origin.y + last_level.size.height,
+            "small viewport must wrap rather than clip the search box",
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn connection_toolbar_keeps_counts_truthful_and_focusable(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
     use meow_paw::engine::controller::Connection;

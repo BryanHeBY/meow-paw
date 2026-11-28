@@ -765,7 +765,12 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
             .default_value(query)
     });
     let query = paw.read(cx).log_filter.read(cx).value();
-    let log_filter = cx.new(|cx| InputState::new(window, cx).default_value(query));
+    let log_filter_label = paw.read(cx).locale.message(Message::Filter);
+    let log_filter = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(log_filter_label)
+            .default_value(query)
+    });
     let query = paw.read(cx).probe_url.read(cx).value();
     let probe_url = cx.new(|cx| InputState::new(window, cx).default_value(query));
     #[cfg(any(target_os = "linux", windows))]
@@ -838,7 +843,8 @@ pub fn open(
     });
     let connection_filter =
         cx.new(|cx| InputState::new(window, cx).placeholder(locale.message(Message::Filter)));
-    let log_filter = cx.new(|cx| InputState::new(window, cx));
+    let log_filter =
+        cx.new(|cx| InputState::new(window, cx).placeholder(locale.message(Message::Filter)));
     let probe_url = cx.new(|cx| InputState::new(window, cx));
     let subscription_url = cx.new(|cx| InputState::new(window, cx));
     let subscription_name = cx.new(|cx| InputState::new(window, cx));
@@ -1802,50 +1808,44 @@ impl Paw {
                     history.state() == meow_paw::app::LogStreamState::Unavailable,
                     |panel| panel.child(retry),
                 );
-            let panel = panel
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(FAINT))
-                                .child(self.locale.message(Message::Filter)),
+            let level_filters = div().flex().flex_wrap().gap_2().children(
+                LogLevelFilter::ALL
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, level)| {
+                        let selected = self.log_level == level;
+                        subscription_button(
+                            ("log-level-filter", index),
+                            self.locale.message(level.label()),
+                            selected,
+                            cx,
                         )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.log_filter).cleanable(true)),
-                        ),
-                )
-                .child(
-                    div().flex().flex_wrap().gap_2().children(
-                        LogLevelFilter::ALL
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, level)| {
-                                let selected = self.log_level == level;
-                                subscription_button(
-                                    ("log-level-filter", index),
-                                    self.locale.message(level.label()),
-                                    selected,
-                                    cx,
-                                )
-                                .toggled(selected)
-                                .px_3()
-                                .py_1()
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.log_level = level;
-                                        cx.notify();
-                                    },
-                                ))
-                            }),
+                        .toggled(selected)
+                        .px_3()
+                        .py_1()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.log_level = level;
+                            cx.notify();
+                        }))
+                    }),
+            );
+            let panel = panel.child(
+                div()
+                    .id("log-filters-toolbar")
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(level_filters)
+                    .child(
+                        div()
+                            .id("logs-filter-field")
+                            .test_support()
+                            .flex_1()
+                            .min_w(px(132.))
+                            .child(Input::new(&self.log_filter).cleanable(true)),
                     ),
-                );
+            );
             if entries.is_empty() && (paused || guidance.is_none()) {
                 return panel.child(empty_state(
                     self.locale.message(if paused {
