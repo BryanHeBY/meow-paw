@@ -5448,24 +5448,25 @@ impl Paw {
             |p| p.display().to_string(),
         );
         let system = settings_card(self.locale.message(Message::System), "icons/settings.svg")
-            .child(
-                div()
-                    .px_4()
-                    .pb_2()
-                    .text_xs()
-                    .text_color(rgb(FAINT))
-                    .child(self.locale.message(Message::SettingsReadOnly)),
-            )
+            .id("settings-system-card")
+            .test_support()
             .child(form_row(
                 self.locale.message(Message::TunMode),
                 self.locale.message(Message::TunDescription),
                 chip(self.locale.message(Message::Unavailable), FAINT, BG),
-            ))
-            .child(form_row(
-                self.locale.message(Message::LocalListener),
-                self.locale.message(Message::ListenerDescription),
-                chip(self.locale.message(Message::Loopback), BLUE, SOFT_BLUE),
             ));
+        #[cfg(any(target_os = "linux", windows))]
+        let system = system.child(
+            div()
+                .id("settings-system-proxy")
+                .test_support()
+                .child(self.system_proxy_settings(cx)),
+        );
+        let system = system.child(form_row(
+            self.locale.message(Message::LocalListener),
+            self.locale.message(Message::ListenerDescription),
+            chip(self.locale.message(Message::Loopback), BLUE, SOFT_BLUE),
+        ));
         let shown_path = binary.clone();
         let path_detail = div()
             .id("engine-path-preview")
@@ -5625,8 +5626,6 @@ impl Paw {
                     row.child(div().text_xs().child(self.locale.message(notice)))
                 }),
         );
-        #[cfg(any(target_os = "linux", windows))]
-        let engine = engine.child(self.system_proxy_settings(cx));
         let reduce_motion = self.preferences.reduce_motion();
         let app = settings_card("Meow Paw", "icons/house.svg")
             .child(form_row(

@@ -1656,6 +1656,42 @@ fn profile_file_picker_and_pending_rule_read_publish_native_semantics(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn settings_lists_the_proxy_under_system_even_when_unavailable(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    cx.update(gpui_kit::init);
+    let (_, ui) = cx.add_window_view(|window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Settings, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| paw.desktop = None);
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    for width in [1120., 760.] {
+        ui.simulate_resize(size(px(width), px(738.)));
+        ui.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            let system = window.find("settings-system-card").bounds();
+            let proxy = window.find("settings-system-proxy");
+            assert!(proxy.visible());
+            let proxy = proxy.bounds();
+            assert!(proxy.origin.x >= system.origin.x);
+            assert!(proxy.origin.x + proxy.size.width <= system.origin.x + system.size.width);
+            assert!(proxy.origin.y > system.origin.y);
+            assert!(proxy.origin.y + proxy.size.height < system.origin.y + system.size.height);
+            assert!(window.try_find("managed-system-proxy-action").is_none());
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn logs_severity_and_search_share_a_responsive_filter_row(cx: &mut TestAppContext) {
     use super::LogLevelFilter;
     use gpui_kit::{px, size};

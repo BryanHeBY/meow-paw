@@ -61,12 +61,11 @@ def fixture(binary: Path, meow: Path):
             win = eventually(lambda: one_window(app), "visible Settings window")
             ports = eventually(lambda: running_ports(app), "owned Meow listeners")
             assert read() == {} and not journal.exists(), "startup changed desktop proxy"
-            # Fixed viewport/locale for this visual smoke fixture. Scroll
-            # Settings to its bottom, then explicitly click Enable.
-            sp.run(["xdotool", "mousemove", "--window", str(win), "555", "673",
-                    "click", "--repeat", "8", "5"], check=True)
+            # The Settings System card keeps the opt-in action visible without
+            # requiring scrolling. Use the native 1120x738 English coordinates.
+            sp.run(["xdotool", "windowsize", "--sync", str(win), "1120", "738"], check=True)
             time.sleep(.8)
-            sp.run(["xdotool", "mousemove", "--window", str(win), "430", "692",
+            sp.run(["xdotool", "mousemove", "--window", str(win), "437", "377",
                     "click", "1"], check=True)
             eventually(lambda: read().get("mode") == "'manual'", "explicit enable", 18)
             expected = read()
