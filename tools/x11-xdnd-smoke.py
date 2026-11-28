@@ -72,8 +72,8 @@ def switch_fixture(binary, sender):
     # The content differs as well as the name: one saved path must never be
     # mistaken for the other even if the native file drop order regresses.
     inputs = (
-        ("fixture-alpha.yaml", b"mode: direct\nlog-level: info\n", "uri-first", (305, 390)),
-        ("fixture-beta.yaml", b"mode: rule\nlog-level: warning\n", "plain-first", (752, 390)),
+        ("fixture-alpha.yaml", b"mode: direct\nlog-level: info\n", "uri-first", (305, 346)),
+        ("fixture-beta.yaml", b"mode: rule\nlog-level: warning\n", "plain-first", (752, 346)),
     )
     app = sp.Popen([binary, "--page", "profiles", "--locale", "en", "--no-tray"],
                    stdout=sp.DEVNULL)
@@ -105,7 +105,7 @@ def switch_fixture(binary, sender):
             registered.append(str(path))
         assert saved().get("profile") is None, "importing YAML copies must not select one"
 
-        # Real English 1120×738 Paw screenshot: two cards share y~327..420;
+        # Real English 1120×738 Paw screenshot: two cards share y~282..376;
         # their "Use on next start" controls are at x233..377 and x681..825.
         # Don't silently click around if a future layout moves either control.
         for expected, (name, payload, _, (x, y)) in zip(registered, inputs, strict=True):

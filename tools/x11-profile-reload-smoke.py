@@ -17,8 +17,8 @@ from x11_smoke import child_ids, eventually, stop, wm_close
 ORIGIN_BODY = b"paw-hot-reload-origin"
 # The active-session cards differ from stopped cards (additional status and
 # actions). These two centers are from the English 1120x738 live Profiles view.
-ALPHA_APPLY = (731, 424)
-BETA_APPLY = (281, 531)
+ALPHA_APPLY = (731, 381)
+BETA_APPLY = (281, 487)
 # The frontend polls the engine snapshot every 300 ms. Give the card positions
 # time to reflect the acknowledged state without retrying any UI click.
 UI_SETTLE_SECONDS = 0.7
