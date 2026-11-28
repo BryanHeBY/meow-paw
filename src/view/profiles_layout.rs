@@ -16,7 +16,10 @@ impl Layout {
         }
     }
 
-    pub(super) fn cards(self, mut cards: impl Iterator<Item = Stateful<Div>>) -> Stateful<Div> {
+    pub(super) fn cards(
+        self,
+        mut cards: impl Iterator<Item = impl IntoElement>,
+    ) -> impl IntoElement {
         let mut grid = div()
             .id("profiles-grid")
             .test_support()
@@ -33,9 +36,9 @@ impl Layout {
                 .min_w_0()
                 .items_start()
                 .gap(px(GAP))
-                .child(card.flex_1().min_w_0());
+                .child(div().flex_1().min_w_0().child(card));
             let row = if let Some(next) = cards.next() {
-                row.child(next.flex_1().min_w_0())
+                row.child(div().flex_1().min_w_0().child(next))
             } else {
                 // Preserve the same column width for an odd last profile.
                 row.child(div().flex_1().min_w_0())
