@@ -4039,7 +4039,8 @@ impl Paw {
                     let comparison = self.snapshot.group_probe.as_ref().filter(|g| {
                         g.group == *name && probe_url.as_ref() == Some(g.results.url())
                     });
-                    let running = comparison.is_some_and(|g| g.active);
+                    let cancelling = comparison.filter(|g| g.active).map(|g| g.receipt());
+                    let running = cancelling.is_some();
                     let compare_name = name.clone();
                     let labels = match self.locale {
                         Locale::En => (
@@ -4078,9 +4079,9 @@ impl Paw {
                     .disabled(!(running || (ownership_available && route_count != 0 && !probe_busy)))
                     .on_click(cx.listener(move |paw, _, window, cx| {
                         cx.stop_propagation();
-                        if running {
+                        if let Some(receipt) = cancelling {
                             if let Some(desktop) = &paw.desktop {
-                                desktop.cancel_group_probe();
+                                desktop.edit_group_probe(receipt, meow_paw::app::GroupProbeAction::Cancel);
                             }
                         } else {
                             paw.expanded_groups.insert(compare_name.clone());
@@ -4296,7 +4297,7 @@ impl Paw {
                                                 )
                                             })
                                             .count();
-                                        panel.child(div().text_xs().text_color(rgb(FAINT)).child(
+                                        let summary = div().text_xs().text_color(rgb(FAINT)).child(
                                             format!(
                                                 "{done}/{} · {}",
                                                 g.results.rows().len(),
@@ -4308,7 +4309,14 @@ impl Paw {
                                                     labels.7
                                                 }
                                             ),
-                                        ))
+                                        );
+                                        panel.child(
+                                            div().flex().flex_wrap().items_center().justify_between().gap_2()
+                                                .child(summary)
+                                                .when(!g.active && !self.snapshot.apply_pending(), |row| {
+                                                    row.child(self.clear_group_comparison_button(name, g.receipt(), cx))
+                                                }),
+                                        )
                                     })
                                     .when_some(comparison, |panel, g| {
                                         panel.children(g.results.rows().iter().map(

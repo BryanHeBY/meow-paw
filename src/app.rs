@@ -609,7 +609,27 @@ pub struct GroupComparison {
     mode: Option<RoutingMode>,
 }
 
+/// Opaque identity of the exact comparison rendered by the UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GroupProbeReceipt {
+    epoch: u64,
+    run_id: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupProbeAction {
+    Cancel,
+    Clear,
+}
+
 impl GroupComparison {
+    pub fn receipt(&self) -> GroupProbeReceipt {
+        GroupProbeReceipt {
+            epoch: self.results.epoch,
+            run_id: self.results.run_id,
+        }
+    }
+
     /// Whether this completed comparison still belongs to the current snapshot.
     pub fn is_current_completed(
         &self,
@@ -1053,8 +1073,16 @@ impl Desktop {
         Ok(())
     }
 
-    pub fn cancel_group_probe(&self) {
-        change(&self.snapshot, interrupt_group_probe);
+    /// Cancels or discards only the rendered comparison. An already dispatched
+    /// controller request cannot be recalled; its late result will not be applied.
+    pub fn edit_group_probe(&self, receipt: GroupProbeReceipt, action: GroupProbeAction) {
+        let mut s = self.snapshot.lock().expect("snapshot poisoned");
+        if !self.stop.load(Ordering::Acquire)
+            && !self.quit.load(Ordering::Acquire)
+            && apply_group_probe_action(&mut s, receipt, action)
+        {
+            s.revision = s.revision.wrapping_add(1);
+        }
     }
 
     pub fn invalidate_group_probe(&self) {
@@ -2163,6 +2191,31 @@ fn finish_provider_refresh(
         }
         error => format!("Provider refresh failed: {error}"),
     });
+}
+
+fn apply_group_probe_action(
+    s: &mut Snapshot,
+    receipt: GroupProbeReceipt,
+    action: GroupProbeAction,
+) -> bool {
+    let Some(group) = &s.group_probe else {
+        return false;
+    };
+    if receipt != group.receipt()
+        || receipt.epoch != s.probe_epoch
+        || receipt.run_id != s.group_run_id
+        || group.mode != s.mode
+        || !matches!(s.engine, EngineStatus::Running { .. })
+        || s.apply_pending()
+    {
+        return false;
+    }
+    match action {
+        GroupProbeAction::Cancel if group.active => interrupt_group_probe(s),
+        GroupProbeAction::Clear if !group.active => s.group_probe = None,
+        _ => return false,
+    }
+    true
 }
 
 fn interrupt_group_probe(s: &mut Snapshot) {
@@ -3614,6 +3667,92 @@ mod tests {
             assert!(!g.active && g.interrupted);
             assert_eq!(g.results.rows()[0].1, Some(ProxyProbeStatus::Running));
         }
+    }
+
+    #[test]
+    fn group_comparison_actions_match_run_and_preserve_other_measurements() {
+        use GroupProbeAction::{Cancel, Clear};
+        let url = parse_probe_url("https://127.0.0.1:1234/compare").unwrap();
+        let target = ProxyProbeTarget {
+            name: "fixture node".into(),
+            origin: Origin::Local,
+        };
+        let comparison = |group: &str, epoch, run_id| GroupComparison {
+            group: group.to_owned(),
+            results: GroupProbeResults::new(epoch, run_id, url.clone(), vec![target.clone()])
+                .unwrap(),
+            active: true,
+            interrupted: false,
+            mode: Some(RoutingMode::Rule),
+        };
+        let mut snapshot = Snapshot {
+            engine: EngineStatus::Running { mixed_port: 7890 },
+            probe_epoch: 7,
+            group_run_id: 42,
+            mode: Some(RoutingMode::Rule),
+            group_probe: Some(comparison("first", 7, 42)),
+            ..Default::default()
+        };
+        snapshot.probes.begin(url.clone(), target.clone());
+        finish_proxy_probe(
+            &mut snapshot,
+            7,
+            target.clone(),
+            ProxyProbeStatus::Measured(16),
+        );
+        let first = snapshot.group_probe.as_ref().unwrap().receipt();
+        assert!(!apply_group_probe_action(&mut snapshot, first, Clear));
+
+        // A queued click cannot affect a newer comparison on a different group
+        // in the same engine, or one stale against the next engine generation.
+        snapshot.group_run_id = 43;
+        snapshot.group_probe = Some(comparison("second", 7, 43));
+        let second = snapshot.group_probe.as_ref().unwrap().receipt();
+        assert!(!apply_group_probe_action(&mut snapshot, first, Cancel));
+        assert!(!apply_group_probe_action(&mut snapshot, first, Clear));
+        snapshot.probe_epoch = 8;
+        assert!(!apply_group_probe_action(&mut snapshot, second, Cancel));
+        snapshot.probe_epoch = 7;
+        snapshot.mode = Some(RoutingMode::Direct);
+        assert!(!apply_group_probe_action(&mut snapshot, second, Cancel));
+        snapshot.mode = Some(RoutingMode::Rule);
+
+        assert!(snapshot.group_probe.as_mut().unwrap().results.begin(0));
+        assert!(apply_group_probe_action(&mut snapshot, second, Cancel));
+        assert!(!apply_group_probe_action(&mut snapshot, second, Cancel));
+        assert!(snapshot.group_probe.as_ref().unwrap().interrupted);
+        assert!(apply_group_probe_action(&mut snapshot, second, Clear));
+        finish_group_probe(
+            &mut snapshot,
+            7,
+            43,
+            &url,
+            0,
+            &target,
+            ProxyProbeStatus::Measured(99),
+        );
+        assert!(snapshot.group_probe.is_none());
+        assert!(!apply_group_probe_action(&mut snapshot, second, Clear));
+        assert_eq!(
+            snapshot.probes.status(&url, &target),
+            Some(ProxyProbeStatus::Measured(16))
+        );
+
+        // Clearing a completed result also removes its Delay-sort override.
+        snapshot.group_run_id = 44;
+        let mut done = comparison("second", 7, 44);
+        assert!(done.results.begin(0));
+        assert!(
+            done.results
+                .finish(7, 44, 0, &target, ProxyProbeStatus::Measured(20))
+        );
+        done.active = false;
+        let receipt = done.receipt();
+        assert!(done.is_current_completed(&snapshot, "second", Some(&url)));
+        snapshot.group_probe = Some(done);
+        assert!(!apply_group_probe_action(&mut snapshot, second, Clear));
+        assert!(apply_group_probe_action(&mut snapshot, receipt, Clear));
+        assert!(snapshot.group_probe.is_none());
     }
 
     #[test]
