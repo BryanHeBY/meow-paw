@@ -59,12 +59,12 @@ pub(super) fn card(id: &'static str, icon: &'static str, title: &'static str) ->
 }
 
 #[cfg(any(target_os = "linux", windows))]
-type Mode = meow_paw::engine::controller::RoutingMode;
+pub(super) type Mode = meow_paw::engine::controller::RoutingMode;
 #[cfg(any(target_os = "linux", windows))]
-type ModeReceipt = (u64, u64, Mode);
+pub(super) type ModeReceipt = (u64, u64, Mode);
 
 #[cfg(any(target_os = "linux", windows))]
-fn mode_receipt(snapshot: &meow_paw::app::Snapshot) -> Option<ModeReceipt> {
+pub(super) fn mode_receipt(snapshot: &meow_paw::app::Snapshot) -> Option<ModeReceipt> {
     use meow_paw::app::EngineStatus;
     if !matches!(snapshot.engine, EngineStatus::Running { .. })
         || snapshot.apply_pending()

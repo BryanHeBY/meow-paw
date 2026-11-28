@@ -20,6 +20,7 @@ use std::time::Duration;
 
 mod file_picker;
 mod home_dashboard;
+mod home_routes;
 mod local_yaml_import;
 #[cfg(any(target_os = "linux", windows))]
 mod proxy_group_navigation;
@@ -599,7 +600,7 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", windows))]
     proxy_probe_settings_open: bool,
     #[cfg(any(target_os = "linux", windows))]
-    locate_route: Option<(String, String)>,
+    locate_route: Option<home_routes::LocateRoute>,
     #[cfg(any(target_os = "linux", windows))]
     snapshot: meow_paw::app::Snapshot,
 }
@@ -2415,58 +2416,6 @@ impl Paw {
         local_profile_display_name(path)
     }
 
-    fn overview_route(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        #[cfg(any(target_os = "linux", windows))]
-        let (detail, selections, excess) = if self.state().2.is_some()
-            && self.snapshot.applying_profile.is_none()
-            && !self.snapshot.inventory_stale
-        {
-            overview_route_summary(self.snapshot.mode, self.snapshot.inventory.as_deref())
-        } else {
-            (Message::OverviewRouteUnavailable, Vec::new(), 0)
-        };
-        #[cfg(not(any(target_os = "linux", windows)))]
-        let (detail, selections, excess): (Message, Vec<String>, usize) =
-            (Message::OverviewRouteUnavailable, Vec::new(), 0);
-        let mut preview = div().min_w_0();
-        if selections.is_empty() {
-            preview = preview.child("—");
-        } else {
-            for selection in selections {
-                preview = preview.child(
-                    div()
-                        .min_w_0()
-                        .h(px(16.))
-                        .overflow_hidden()
-                        .truncate()
-                        .child(selection),
-                );
-            }
-            if excess > 0 {
-                preview = preview.child(self.locale.overview_route_excess(excess));
-            }
-        }
-        home_dashboard::card(
-            "home-route-card",
-            Page::Proxies.icon(),
-            self.locale.message(Message::OverviewCurrentRoute),
-        )
-        .child(form_row_with_detail(
-            self.locale.message(detail),
-            preview,
-            subscription_button(
-                "home-proxies",
-                self.locale.message(Message::Proxies),
-                false,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.navigate_to(Page::Proxies);
-                cx.notify();
-            })),
-        ))
-    }
-
     fn local_profile_path_toggle(
         &self,
         profile: &std::path::Path,
@@ -3960,7 +3909,7 @@ impl Paw {
         header_tools: &mut Option<Div>,
     ) -> Div {
         #[cfg(any(target_os = "linux", windows))]
-        let locate_route = self.locate_route.take();
+        let locate_route = self.take_route_locator(cx);
         #[cfg(any(target_os = "linux", windows))]
         if let Some(inventory) = self.snapshot.inventory.as_ref() {
             let value = self.search.read(cx).value();
@@ -4046,8 +3995,8 @@ impl Paw {
                         .as_deref()
                         .filter(|selected| members.iter().any(|(_, member)| member == selected));
                     let route_anchor = visible_selection.and_then(|selected| {
-                        let (wanted_group, wanted_member) = locate_route.as_ref()?;
-                        (open && name == wanted_group && selected == wanted_member).then(|| {
+                        let wanted = &locate_route.as_ref()?.selection;
+                        (open && *name == wanted.group && selected == wanted.member).then(|| {
                             let anchor = ScrollAnchor::for_handle(self.proxy_group_scroll.clone());
                             anchor.scroll_to(window, cx);
                             anchor
@@ -4149,7 +4098,7 @@ impl Paw {
                         cx.stop_propagation();
                         if let Some(member) = locate_member.as_ref() {
                             paw.expanded_groups.insert(locate_group.clone());
-                            paw.locate_route = Some((locate_group.clone(), member.clone()));
+                            paw.locate_route = Some(home_routes::LocateRoute::from_proxies(&locate_group, member));
                             cx.notify();
                         }
                     }));
@@ -6606,57 +6555,6 @@ fn overview_refresh_path<'a>(
 }
 
 #[cfg(any(target_os = "linux", windows))]
-fn overview_route_summary(
-    mode: Option<meow_paw::engine::controller::RoutingMode>,
-    inventory: Option<&meow_paw::engine::controller::Inventory>,
-) -> (Message, Vec<String>, usize) {
-    use meow_paw::engine::controller::RoutingMode;
-    const PREVIEW_LIMIT: usize = 3;
-    match mode {
-        Some(RoutingMode::Direct) => (Message::OverviewDirectRoute, Vec::new(), 0),
-        Some(mode @ (RoutingMode::Rule | RoutingMode::Global)) => {
-            let mut selections = Vec::new();
-            let mut excess = 0;
-            if let Some(inventory) = inventory {
-                for (name, group) in mode_groups(inventory, Some(mode)) {
-                    if group.hidden
-                        || name.trim().is_empty()
-                        || (mode == RoutingMode::Global && name.as_str() != "GLOBAL")
-                    {
-                        continue;
-                    }
-                    if let Some(value) = group
-                        .now
-                        .as_deref()
-                        .filter(|value| !value.trim().is_empty())
-                    {
-                        if selections.len() < PREVIEW_LIMIT {
-                            selections.push(format!("{name} → {value}"));
-                        } else {
-                            excess += 1;
-                        }
-                    }
-                }
-            }
-            if selections.is_empty() {
-                (Message::OverviewRouteUnavailable, selections, 0)
-            } else {
-                (
-                    if mode == RoutingMode::Global {
-                        Message::OverviewGlobalSelection
-                    } else {
-                        Message::OverviewRouteSelections
-                    },
-                    selections,
-                    excess,
-                )
-            }
-        }
-        None => (Message::OverviewRouteUnavailable, Vec::new(), 0),
-    }
-}
-
-#[cfg(any(target_os = "linux", windows))]
 fn mode_groups(
     inventory: &meow_paw::engine::controller::Inventory,
     mode: Option<meow_paw::engine::controller::RoutingMode>,
@@ -7893,7 +7791,7 @@ mod tests {
     #[test]
     #[cfg(any(target_os = "linux", windows))]
     fn overview_routes_report_mode_and_group_selections_without_guessing() {
-        use super::overview_route_summary;
+        use super::home_routes::{Selection, overview_route_summary};
         use meow_paw::engine::controller::{Inventory, Proxy, RoutingMode};
         use meow_paw::i18n::Message;
         let mut inventory = Inventory::default();
@@ -7931,7 +7829,7 @@ mod tests {
             overview_route_summary(Some(RoutingMode::Global), Some(&inventory)),
             (
                 Message::OverviewGlobalSelection,
-                vec!["GLOBAL → chosen".into()],
+                vec![Selection::new("GLOBAL", "chosen")],
                 0
             )
         );
@@ -7939,7 +7837,7 @@ mod tests {
             overview_route_summary(Some(RoutingMode::Rule), Some(&inventory)),
             (
                 Message::OverviewRouteSelections,
-                vec!["work → node".into()],
+                vec![Selection::new("work", "node")],
                 0
             )
         );
@@ -7952,7 +7850,7 @@ mod tests {
     #[test]
     #[cfg(any(target_os = "linux", windows))]
     fn overview_rule_preview_is_bounded_sorted_and_counts_only_available_groups() {
-        use super::overview_route_summary;
+        use super::home_routes::{Selection, overview_route_summary};
         use meow_paw::engine::controller::{Inventory, Proxy, RoutingMode};
         use meow_paw::i18n::Message;
 
@@ -7989,9 +7887,9 @@ mod tests {
             (
                 Message::OverviewRouteSelections,
                 vec![
-                    "group-00 → node-00".into(),
-                    "group-01 → node-01".into(),
-                    "group-02 → node-02".into()
+                    Selection::new("group-00", "node-00"),
+                    Selection::new("group-01", "node-01"),
+                    Selection::new("group-02", "node-02")
                 ],
                 27,
             )
@@ -8003,7 +7901,10 @@ mod tests {
             overview_route_summary(Some(RoutingMode::Rule), Some(&inventory)),
             (
                 Message::OverviewRouteSelections,
-                vec!["group-00 → node-00".into(), "group-01 → node-01".into()],
+                vec![
+                    Selection::new("group-00", "node-00"),
+                    Selection::new("group-01", "node-01")
+                ],
                 0,
             )
         );
@@ -8017,7 +7918,7 @@ mod tests {
     #[test]
     #[cfg(any(target_os = "linux", windows))]
     fn overview_global_reports_only_visible_global_selection() {
-        use super::overview_route_summary;
+        use super::home_routes::{Selection, overview_route_summary};
         use meow_paw::engine::controller::{Inventory, Proxy, RoutingMode};
         use meow_paw::i18n::Message;
 
@@ -8040,7 +7941,7 @@ mod tests {
             overview_route_summary(Some(RoutingMode::Global), Some(&inventory)),
             (
                 Message::OverviewGlobalSelection,
-                vec!["GLOBAL → work".into()],
+                vec![Selection::new("GLOBAL", "work")],
                 0
             )
         );
