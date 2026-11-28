@@ -2550,13 +2550,38 @@ impl Paw {
             self.file_picker_caption(file_picker::Kind::Profile, Message::AttachLocalYaml),
         )
         .on_click(cx.listener(|this, _, _, cx| this.choose_file(file_picker::Kind::Profile, cx)));
+        let can_add_subscription = self.preferences.subscription_dir().is_some()
+            && !self.subscription_entry_open
+            && !self.subscription_busy
+            && self.subscription_rename.is_none();
+        let add_subscription = can_add_subscription.then(|| {
+            subscription_button(
+                "import-subscription",
+                self.locale.message(Message::AddSubscription),
+                false,
+                cx,
+            )
+            .track_focus(&self.subscription_add_focus)
+            .on_click(cx.listener(|paw, _, window, cx| {
+                paw.subscription_entry_open = true;
+                paw.subscription_notice = None;
+                paw.subscription_url
+                    .as_ref()
+                    .unwrap()
+                    .focus_handle(cx)
+                    .focus(window, cx);
+                cx.notify();
+            }))
+        });
         let import = div()
             .flex()
+            .flex_wrap()
             .gap_2()
             .items_center()
             .child(
                 div()
-                    .flex_1()
+                    .flex_basis(px(160.))
+                    .flex_grow(1.)
                     .min_w_0()
                     .px_3()
                     .py_2()
@@ -2571,7 +2596,17 @@ impl Paw {
                     .test_support()
                     .child(selected_name.clone().test_text(selected_name)),
             )
-            .child(div().flex_shrink_0().child(browse));
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_2()
+                    .id("profiles-source-actions")
+                    .child(browse)
+                    .children(add_subscription),
+            );
         let selected = self.profile.as_ref();
         let mut profiles = self.preferences.profiles().iter().collect::<Vec<_>>();
         if let Some(path) = selected
@@ -2591,122 +2626,98 @@ impl Paw {
             .child(import)
             .children(self.file_picker_status(file_picker::Kind::Profile))
             .children(self.local_yaml_import_panel(cx));
-        if self.preferences.subscription_dir().is_some() {
-            if self.subscription_entry_open {
-                page =
-                    page.child(
-                        card()
-                            .id("subscription-entry")
-                            .on_key_down(cx.listener(|paw, event: &KeyDownEvent, window, cx| {
-                                // Leave input keystrokes to the input's IME and editing handlers.
-                                if event.keystroke.key == "escape"
-                                    && !paw.subscription_busy
-                                    && !event.keystroke.modifiers.modified()
-                                    && !paw
-                                        .subscription_url
-                                        .as_ref()
-                                        .unwrap()
-                                        .focus_handle(cx)
-                                        .is_focused(window)
-                                {
-                                    paw.cancel_subscription(window, cx);
-                                    cx.stop_propagation();
-                                }
-                            }))
+        if self.preferences.subscription_dir().is_some() && self.subscription_entry_open {
+            page = page.child(
+                card()
+                    .id("subscription-entry")
+                    .on_key_down(cx.listener(|paw, event: &KeyDownEvent, window, cx| {
+                        // Leave input keystrokes to the input's IME and editing handlers.
+                        if event.keystroke.key == "escape"
+                            && !paw.subscription_busy
+                            && !event.keystroke.modifiers.modified()
+                            && !paw
+                                .subscription_url
+                                .as_ref()
+                                .unwrap()
+                                .focus_handle(cx)
+                                .is_focused(window)
+                        {
+                            paw.cancel_subscription(window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(section_label(self.locale.message(Message::SubscriptionUrl)))
+                    .child(
+                        div()
                             .flex()
-                            .flex_col()
+                            .flex_wrap()
+                            .items_center()
                             .gap_2()
-                            .child(section_label(self.locale.message(Message::SubscriptionUrl)))
+                            .child(div().flex_basis(px(260.)).flex_grow(1.).min_w_0().child(
+                                Input::new(self.subscription_url.as_ref().unwrap()).cleanable(true),
+                            ))
                             .child(
                                 div()
                                     .flex()
-                                    .flex_wrap()
-                                    .items_center()
+                                    .flex_shrink_0()
                                     .gap_2()
                                     .child(
-                                        div().flex_basis(px(260.)).flex_grow(1.).min_w_0().child(
-                                            Input::new(self.subscription_url.as_ref().unwrap())
-                                                .cleanable(true),
+                                        subscription_button(
+                                            "confirm-subscription",
+                                            self.locale.message(Message::ImportSubscription),
+                                            true,
+                                            cx,
+                                        )
+                                        .disabled(self.subscription_busy)
+                                        .on_click(
+                                            cx.listener(|paw, _, _, cx| {
+                                                paw.import_subscription(cx)
+                                            }),
                                         ),
                                     )
                                     .child(
-                                        div()
-                                            .flex()
-                                            .flex_shrink_0()
-                                            .gap_2()
-                                            .child(
-                                                subscription_button(
-                                                    "confirm-subscription",
-                                                    self.locale
-                                                        .message(Message::ImportSubscription),
-                                                    true,
-                                                    cx,
-                                                )
-                                                .disabled(self.subscription_busy)
-                                                .on_click(cx.listener(|paw, _, _, cx| {
-                                                    paw.import_subscription(cx)
-                                                })),
-                                            )
-                                            .child(
-                                                subscription_button(
-                                                    "cancel-subscription",
-                                                    self.locale
-                                                        .message(Message::CancelSubscription),
-                                                    false,
-                                                    cx,
-                                                )
-                                                .disabled(self.subscription_busy)
-                                                .on_click(cx.listener(|paw, _, window, cx| {
-                                                    paw.cancel_subscription(window, cx)
-                                                })),
-                                            ),
+                                        subscription_button(
+                                            "cancel-subscription",
+                                            self.locale.message(Message::CancelSubscription),
+                                            false,
+                                            cx,
+                                        )
+                                        .disabled(self.subscription_busy)
+                                        .on_click(
+                                            cx.listener(|paw, _, window, cx| {
+                                                paw.cancel_subscription(window, cx)
+                                            }),
+                                        ),
                                     ),
-                            )
-                            .when_some(
-                                subscription_form_status(
-                                    self.subscription_busy,
-                                    self.subscription_busy_message,
-                                    self.subscription_notice,
-                                ),
-                                |form, message| {
-                                    form.child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(rgb(
-                                                if self.subscription_busy
-                                                    || message == Message::SubscriptionSaved
-                                                {
-                                                    FAINT
-                                                } else {
-                                                    0xb42318
-                                                },
-                                            ))
-                                            .child(self.locale.message(message)),
-                                    )
-                                },
                             ),
-                    );
-            } else if !self.subscription_busy && self.subscription_rename.is_none() {
-                page = page.child(
-                    subscription_button(
-                        "import-subscription",
-                        self.locale.message(Message::AddSubscription),
-                        false,
-                        cx,
                     )
-                    .track_focus(&self.subscription_add_focus)
-                    .on_click(cx.listener(|paw, _, window, cx| {
-                        paw.subscription_entry_open = true;
-                        paw.subscription_notice = None;
-                        paw.subscription_url
-                            .as_ref()
-                            .unwrap()
-                            .focus_handle(cx)
-                            .focus(window, cx);
-                        cx.notify();
-                    })),
-                );
-            }
+                    .when_some(
+                        subscription_form_status(
+                            self.subscription_busy,
+                            self.subscription_busy_message,
+                            self.subscription_notice,
+                        ),
+                        |form, message| {
+                            form.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(
+                                        if self.subscription_busy
+                                            || message == Message::SubscriptionSaved
+                                        {
+                                            FAINT
+                                        } else {
+                                            0xb42318
+                                        },
+                                    ))
+                                    .child(self.locale.message(message)),
+                            )
+                        },
+                    ),
+            );
         }
         if !self.subscription_entry_open
             && self.subscription_rename.is_none()
