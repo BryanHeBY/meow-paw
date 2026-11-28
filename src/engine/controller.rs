@@ -105,6 +105,8 @@ pub struct Traffic {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Connection {
     pub id: String,
+    #[serde(default, deserialize_with = "optional_connection_start")]
+    pub start: Option<String>,
     #[serde(default, deserialize_with = "optional_u64")]
     pub upload: Option<u64>,
     #[serde(default, deserialize_with = "optional_u64")]
@@ -138,6 +140,15 @@ fn nullable_destination<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<String, D::Error> {
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn optional_connection_start<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::String(start) if !start.is_empty() && start.len() <= 128 => Some(start),
+        _ => None,
+    })
 }
 
 fn optional_u64<'de, D: serde::Deserializer<'de>>(

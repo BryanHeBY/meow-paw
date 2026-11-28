@@ -1,7 +1,9 @@
 //! Window-independent application state for the first managed desktop workflow.
 
+mod close_matching;
 mod system_proxy;
 mod telemetry;
+pub use close_matching::{CLOSE_MATCHING_LIMIT, CloseMatching, CloseMatchingProgress};
 pub use system_proxy::ProxyState;
 use system_proxy::{ProxyAction, ProxyControl};
 use telemetry::Telemetry;
@@ -497,6 +499,8 @@ pub struct Snapshot {
     pub traffic: Option<Traffic>,
     pub traffic_history: TrafficHistory,
     pub connections: Option<Arc<Vec<Connection>>>,
+    pub close_matching: Option<CloseMatchingProgress>,
+    close_matching_serial: u64,
     pub connection_history: ConnectionHistory,
     pub last_update: Option<Instant>,
     pub action_error: Option<String>,
@@ -878,6 +882,7 @@ enum Command {
         epoch: u64,
         id: String,
     },
+    CloseMatching(CloseMatching),
     RetryLogs(u64, LogHistory),
 }
 
@@ -1165,6 +1170,7 @@ impl Desktop {
     pub fn stop(&self) {
         change(&self.snapshot, |s| {
             self.stop.store(true, Ordering::Release);
+            close_matching::expire(s);
             s.stop_result = None;
             s.apply_reservation = None;
             s.group_probe = None;
@@ -1389,6 +1395,19 @@ fn run(
                     },
                 );
                 telemetry.invalidate();
+            }
+            Ok(Command::CloseMatching(review)) => {
+                if let Some(active) = session.as_ref() {
+                    close_matching::execute(
+                        snapshot,
+                        generation,
+                        &review,
+                        cancelled,
+                        || active.controller.connections(),
+                        |id| active.controller.close_connection(id),
+                    );
+                    telemetry.invalidate();
+                }
             }
             Ok(_) if cancelled() => continue,
             Ok(Command::RetryLogs(epoch, history)) => {
@@ -2070,6 +2089,7 @@ fn route_selection_current(
 }
 
 fn clear_connection_history(snapshot: &mut Snapshot) {
+    close_matching::expire(snapshot);
     snapshot.connection_history = ConnectionHistory {
         generation: snapshot.probe_epoch,
         ..ConnectionHistory::default()

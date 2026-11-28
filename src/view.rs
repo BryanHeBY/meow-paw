@@ -31,6 +31,8 @@ mod session_affordance;
 mod system_proxy_control;
 
 #[cfg(any(target_os = "linux", windows))]
+mod connection_close_review;
+#[cfg(any(target_os = "linux", windows))]
 mod connection_order;
 #[cfg(any(target_os = "linux", windows))]
 mod connection_table;
@@ -574,6 +576,13 @@ pub struct Paw {
     connection_order: ConnectionOrder,
     #[cfg(any(target_os = "linux", windows))]
     connection_order_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
+    connection_close_review: Option<std::sync::Arc<connection_close_review::MatchingReview>>,
+    #[cfg(any(target_os = "linux", windows))]
+    connection_close_review_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
+    connection_close_cancel_focus: FocusHandle,
+
     log_filter: Entity<InputState>,
     _log_filter_changes: Subscription,
     #[cfg(any(target_os = "linux", windows))]
@@ -988,6 +997,13 @@ pub fn open(
             connection_order: ConnectionOrder::default(),
             #[cfg(any(target_os = "linux", windows))]
             connection_order_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
+            connection_close_review: None,
+            #[cfg(any(target_os = "linux", windows))]
+            connection_close_review_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
+            connection_close_cancel_focus: cx.focus_handle(),
+
             log_filter,
             _log_filter_changes: log_filter_changes,
             #[cfg(any(target_os = "linux", windows))]
@@ -4844,7 +4860,8 @@ impl Paw {
                 .when_some(filtered_count, |toolbar, count| {
                     toolbar.child(chip(count, BLUE, SOFT_BLUE))
                 })
-                .child(order);
+                .child(order)
+                .children(self.matching_close_action(&query, &results, cx));
             let layout = connection_table::Layout::for_viewport(viewport);
             let selected_index = self.connection_detail.as_ref().and_then(|selection| {
                 detail_row_index(selection, &self.snapshot, self.closed_connections_open)
@@ -4955,6 +4972,7 @@ impl Paw {
             };
             return page
                 .child(toolbar)
+                .children(self.matching_close_panel(cx))
                 .when(self.closed_connections_open, |page| {
                     page.child(div().text_sm().text_color(rgb(FAINT)).child(
                         self.locale.closed_connection_history_detail(
@@ -6053,6 +6071,8 @@ impl Render for Paw {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(any(target_os = "linux", windows))]
         self.reconcile_connection_detail(cx);
+        #[cfg(any(target_os = "linux", windows))]
+        self.expire_matching_review(cx);
         #[cfg(any(target_os = "linux", windows))]
         self.expire_home_proxy_review();
         let compact = window.viewport_size().width < px(820.);

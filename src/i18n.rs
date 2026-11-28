@@ -302,6 +302,12 @@ pub enum Message {
     RuleColumn,
     CloseConnection,
     CloseConnectionAction,
+    CloseMatchingReview,
+    CloseMatchingConfirm,
+    CloseMatchingPending,
+    CloseMatchingUnavailable,
+    CloseMatchingCancel,
+    CloseMatchingScope,
     ConnectionDetails,
     CloseDetails,
     Transport,
@@ -398,6 +404,40 @@ impl Locale {
             Self::En if count == 1 => format!("{count} more group"),
             Self::En => format!("{count} more groups"),
             Self::ZhCn => format!("另有 {count} 个代理组"),
+        }
+    }
+
+    pub fn close_matching_count(self, count: usize) -> String {
+        match self {
+            Self::En if count == 1 => "Review 1 matching connection".into(),
+            Self::En => format!("Review {count} matching connections"),
+            Self::ZhCn => format!("确认 {count} 个匹配的连接"),
+        }
+    }
+
+    pub fn close_matching_limit(self, max: usize) -> String {
+        match self {
+            Self::En => format!(
+                "Narrow the filter to {max} connections or fewer to close matching connections."
+            ),
+            Self::ZhCn => format!("请将筛选结果缩小至 {max} 个连接以内，再关闭匹配项。"),
+        }
+    }
+
+    pub fn close_matching_report(
+        self,
+        accepted: usize,
+        gone: usize,
+        failed: usize,
+        unattempted: usize,
+    ) -> String {
+        match self {
+            Self::En => format!(
+                "Close requests: {accepted} accepted · {gone} skipped · {failed} failed · {unattempted} not attempted"
+            ),
+            Self::ZhCn => format!(
+                "关闭请求：已接受 {accepted} · 已跳过 {gone} · 失败 {failed} · 未尝试 {unattempted}"
+            ),
         }
     }
 
@@ -854,6 +894,15 @@ fn english(key: Message) -> &'static str {
         Message::RuleColumn => "RULE",
         Message::CloseConnection => "Close",
         Message::CloseConnectionAction => "Close connection",
+        Message::CloseMatchingReview => "Close matching…",
+        Message::CloseMatchingConfirm => "Close reviewed connections",
+        Message::CloseMatchingPending => "Closing reviewed connections…",
+        Message::CloseMatchingUnavailable => "Matching close unavailable",
+        Message::CloseMatchingCancel => "Cancel",
+        Message::CloseMatchingScope => {
+            "Only these active connections are included. New or unmatched connections will not be closed."
+        }
+
         Message::ConnectionDetails => "Details",
         Message::CloseDetails => "Close details",
         Message::Transport => "Transport",
@@ -1220,6 +1269,13 @@ fn chinese(key: Message) -> &'static str {
         Message::RuleColumn => "规则",
         Message::CloseConnection => "关闭",
         Message::CloseConnectionAction => "关闭连接",
+        Message::CloseMatchingReview => "关闭匹配项…",
+        Message::CloseMatchingConfirm => "关闭已确认的连接",
+        Message::CloseMatchingPending => "正在关闭已确认的连接…",
+        Message::CloseMatchingUnavailable => "无法关闭匹配项",
+        Message::CloseMatchingCancel => "取消",
+        Message::CloseMatchingScope => "仅处理下方列出的活动连接，不会关闭新出现或不匹配的连接。",
+
         Message::ConnectionDetails => "详情",
         Message::CloseDetails => "关闭详情",
         Message::Transport => "传输协议",
