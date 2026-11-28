@@ -22,8 +22,8 @@ mod file_picker;
 mod home_dashboard;
 mod home_routes;
 mod local_yaml_import;
-#[cfg(any(target_os = "linux", windows))]
 mod profiles_layout;
+#[cfg(any(target_os = "linux", windows))]
 mod proxy_group_navigation;
 #[cfg(any(target_os = "linux", windows))]
 mod proxy_toolbar;
