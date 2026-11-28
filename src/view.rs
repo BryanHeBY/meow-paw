@@ -23,6 +23,7 @@ mod home_dashboard;
 mod local_yaml_import;
 #[cfg(any(target_os = "linux", windows))]
 mod proxy_group_navigation;
+mod session_affordance;
 #[cfg(any(target_os = "linux", windows))]
 mod system_proxy_control;
 
@@ -1089,14 +1090,7 @@ impl Paw {
     fn state(&self) -> (&'static str, u32, Option<u16>) {
         #[cfg(any(target_os = "linux", windows))]
         {
-            use meow_paw::app::EngineStatus;
-            match &self.snapshot.engine {
-                EngineStatus::Running { mixed_port } => ("Running", GREEN, Some(*mixed_port)),
-                EngineStatus::Starting => ("Starting", BLUE, None),
-                EngineStatus::Stopping => ("Stopping", BLUE, None),
-                EngineStatus::Error(_) => ("Needs attention", 0xa83a33, None),
-                EngineStatus::Stopped => ("Stopped", FAINT, None),
-            }
+            session_phase(&self.snapshot.engine)
         }
         #[cfg(not(any(target_os = "linux", windows)))]
         {
@@ -1255,60 +1249,9 @@ impl Paw {
             .collect()
     }
 
-    fn actions(&self, cx: &mut Context<Self>) -> Div {
-        let (phase, _, _) = self.state();
-        let ready = self.desktop_available();
-        let supported = cfg!(any(target_os = "linux", windows));
-        let enabled = supported && phase != "Stopping";
-        let running = phase == "Running" || phase == "Starting";
-        let label = self.locale.message(if running {
-            Message::StopSession
-        } else if phase == "Stopping" {
-            Message::Stopping
-        } else if supported && !ready {
-            Message::ChooseEngine
-        } else if supported && self.profile.is_none() {
-            Message::ChooseProfile
-        } else {
-            Message::StartSession
-        });
-        div().child(
-            SemanticButton::new("session-control")
-                .disabled(!enabled)
-                .accessibility_label(label)
-                .rounded_md()
-                .px_4()
-                .py_2()
-                .bg(rgb(if enabled { BLUE } else { LINE }))
-                .text_color(rgb(if enabled { 0xffffff } else { FAINT }))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(label)
-                .when(enabled, |button| {
-                    button
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(0x1149ae)))
-                        .focus_visible(|style| style.border_2().border_color(rgb(0x9eb9ee)))
-                        .on_click(cx.listener(move |this, event, _, cx| {
-                            if matches!(event, ClickEvent::Keyboard(_)) {
-                                cx.stop_propagation();
-                            }
-                            if running {
-                                this.stop();
-                            } else if !ready {
-                                this.navigate_to(Page::Settings);
-                            } else if this.profile.is_none() {
-                                this.navigate_to(Page::Profiles);
-                                this.load_subscription_metadata(cx);
-                            } else {
-                                this.start();
-                            }
-                            cx.notify();
-                        }))
-                }),
-        )
-    }
-
     fn proxy_header(&self, cx: &mut Context<Self>) -> Div {
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let _ = cx;
         #[cfg(any(target_os = "linux", windows))]
         {
             use meow_paw::engine::controller::RoutingMode;
@@ -1383,7 +1326,7 @@ impl Paw {
                     );
             }
         }
-        self.actions(cx)
+        self.session_header_status()
     }
 
     fn read_rules(&mut self) {
@@ -2047,13 +1990,9 @@ impl Paw {
     fn overview(&self, layout: home_dashboard::Layout, cx: &mut Context<Self>) -> Div {
         let (phase, color, port) = self.state();
         let raw_phase = phase;
-        let phase = self.locale.message(match phase {
-            "Running" => Message::Running,
-            "Starting" => Message::OverviewStarting,
-            "Stopping" => Message::Stopping,
-            "Needs attention" => Message::OverviewNeedsAttention,
-            _ => Message::OverviewStopped,
-        });
+        let phase = self
+            .locale
+            .message(session_affordance::phase_message(phase));
         let session_state = chip(phase, color, if port.is_some() { 0xe2f6ec } else { BG });
         let address = port.map_or_else(
             || {
@@ -2231,7 +2170,7 @@ impl Paw {
             .child(status_row(
                 self.locale.message(Message::MeowEngine),
                 div().flex().child(session_state),
-                div().into_any_element(),
+                self.home_session_action(cx),
             ))
             .child(status_row(
                 self.locale.message(Message::LocalListener),
@@ -6245,7 +6184,7 @@ impl Render for Paw {
                             .child(if self.page == Page::Proxies {
                                 self.proxy_header(cx)
                             } else {
-                                self.actions(cx)
+                                self.session_header_status()
                             }),
                     )
                     .child(
@@ -6604,6 +6543,18 @@ fn empty_state(title: &'static str, detail: &'static str) -> Div {
                 .child(title),
         )
         .child(div().text_sm().text_color(rgb(FAINT)).child(detail))
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn session_phase(engine: &meow_paw::app::EngineStatus) -> (&'static str, u32, Option<u16>) {
+    use meow_paw::app::EngineStatus;
+    match engine {
+        EngineStatus::Running { mixed_port } => ("Running", GREEN, Some(*mixed_port)),
+        EngineStatus::Starting => ("Starting", BLUE, None),
+        EngineStatus::Stopping => ("Stopping", BLUE, None),
+        EngineStatus::Error(_) => ("Needs attention", 0xa83a33, None),
+        EngineStatus::Stopped => ("Stopped", FAINT, None),
+    }
 }
 
 fn overview_missing_profile_message(phase: &str, running: bool) -> Message {
