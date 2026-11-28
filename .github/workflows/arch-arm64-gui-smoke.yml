@@ -1,0 +1,47 @@
+name: Arch Linux ARM installed GUI smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      producer_run:
+        description: Successful Arch Linux ARM package run ID
+        required: true
+        type: string
+      producer_artifact:
+        description: Exact meow-paw-arch-aarch64 artifact ID
+        required: true
+        type: string
+      paw_sha:
+        description: Expected full Paw source commit
+        required: true
+        type: string
+      core_sha:
+        description: Expected full Meow gitlink commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installed-gui:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Test producer-artifact verification
+        run: python3 -I -B tests/test_arch_gui_artifact.py -q
+
+      - name: Verify, install and open the exact native package in isolated X11
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAW_PRODUCER_RUN: ${{ inputs.producer_run }}
+          PAW_PRODUCER_ARTIFACT: ${{ inputs.producer_artifact }}
+          PAW_EXPECTED_SHA: ${{ inputs.paw_sha }}
+          PAW_EXPECTED_CORE: ${{ inputs.core_sha }}
+        run: bash packaging/arch/installed-gui-ci.sh

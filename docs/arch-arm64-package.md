@@ -51,3 +51,20 @@ ELFs, validates the desktop shortcut and package file list, installs the
 package with Pacman in its disposable Arch userland, checks shared libraries
 and runs the installed sidecar's version command. It does not test a GPU,
 interactive Wayland/Hyprland, tray, or a live proxy session.
+
+## Verify an already-built package opens a window
+
+The separate **Arch Linux ARM installed GUI smoke** workflow takes the
+successful producer run ID, the exact artifact ID, and both full commits
+reported by the producer. It verifies the GitHub ZIP digest, the package
+checksum, and the producer's Meow gitlink. It does not build another package
+or publish a release. It installs that package only inside another disposable
+native Arch Linux ARM userland. The consumer rootfs hash is logged
+separately because the distribution is rolling.
+
+The smoke test uses private Xvfb and Mesa CPU rendering with no external
+network, hardware GPU device, host session bus or saved preferences.
+It opens Settings via the packaged launcher and checks the mapped window's
+title, owned PID, viewport and clean native close without starting Meow. This
+is a software X11 startup check only, not an Omarchy, Hyprland, hardware GPU,
+tray, portal, proxy or TUN acceptance test.
