@@ -1692,6 +1692,53 @@ fn settings_lists_the_proxy_under_system_even_when_unavailable(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn logs_give_wrapped_messages_the_full_narrow_row(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    use meow_paw::engine::controller::LogEntry;
+
+    cx.update(gpui_kit::init);
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Logs, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| {
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
+            paw.snapshot.logs = Some(Default::default());
+            paw.log_review.toggle_pause(|| vec![LogEntry {
+                time: "12:30:45".into(),
+                level: "warn".into(),
+                message: "A synthetic diagnostic message with enough words to wrap in the log viewport. ".repeat(7),
+            }]);
+        });
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    for width in [1120., 760.] {
+        ui.simulate_resize(size(px(width), px(738.)));
+        ui.update(|window, cx| {
+            window.render_frame(cx);
+            let metadata = window.find(("log-entry-metadata", 0usize)).bounds();
+            let message = window.find(("log-entry-message", 0usize)).bounds();
+            assert!(message.origin.x + message.size.width <= px(width));
+            assert!(message.size.height > px(24.), "{width}px: {message:?}");
+            if width < 900. {
+                assert_eq!(metadata.origin.x, message.origin.x);
+                assert!(metadata.origin.y + metadata.size.height <= message.origin.y);
+                assert!(message.size.width > metadata.size.width);
+            } else {
+                assert_eq!(metadata.origin.y, message.origin.y);
+                assert!(metadata.origin.x + metadata.size.width <= message.origin.x);
+            }
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn logs_severity_and_search_share_a_responsive_filter_row(cx: &mut TestAppContext) {
     use super::LogLevelFilter;
     use gpui_kit::{px, size};

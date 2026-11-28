@@ -427,6 +427,13 @@ fn log_review_context_changed(
         || new.logs.is_none()
 }
 
+// Whole-window policy, not content width: keep stacked rows on both
+// sides of the sidebar's compact breakpoint. Restore columns at 900 px.
+#[cfg(any(target_os = "linux", windows))]
+fn stack_log_entry_metadata(viewport: Pixels) -> bool {
+    viewport < px(900.)
+}
+
 #[cfg(any(target_os = "linux", windows))]
 fn log_stream_guidance(
     state: meow_paw::app::LogStreamState,
@@ -1690,7 +1697,7 @@ impl Paw {
         }
     }
 
-    fn logs(&self, cx: &mut Context<Self>) -> Div {
+    fn logs(&self, viewport: Pixels, cx: &mut Context<Self>) -> Div {
         #[cfg(any(target_os = "linux", windows))]
         if let Some(history) = self.snapshot.logs.as_ref() {
             let entries = self.log_review.entries(|| history.recent());
@@ -1870,42 +1877,52 @@ impl Paw {
                     self.locale.message(Message::LogFilterDetail),
                 ));
             }
-            return panel.child(card().children(visible.into_iter().map(|entry| {
-                let color = match entry.level.as_str() {
-                    "error" => 0xa83a33,
-                    "warn" => STREAM_UP,
-                    _ => BLUE,
-                };
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(rgb(LINE))
-                    .child(
-                        div()
-                            .w(px(70.))
-                            .flex_shrink_0()
-                            .text_sm()
-                            .text_color(rgb(FAINT))
-                            .child(entry.time.clone()),
-                    )
-                    .child(div().w(px(56.)).flex_shrink_0().child(chip(
-                        entry.level.clone(),
-                        color,
-                        BG,
-                    )))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_sm()
-                            .child(entry.message.clone()),
-                    )
-            })));
+            let stacked = stack_log_entry_metadata(viewport);
+            return panel.child(card().children(visible.into_iter().enumerate().map(
+                |(index, entry)| {
+                    let color = match entry.level.as_str() {
+                        "error" => 0xa83a33,
+                        "warn" => STREAM_UP,
+                        _ => BLUE,
+                    };
+                    let metadata = div()
+                        .id(("log-entry-metadata", index))
+                        .test_support()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap_2()
+                        .when(!stacked, |metadata| metadata.w(px(138.)))
+                        .child(
+                            div()
+                                .when(!stacked, |time| time.w(px(70.)))
+                                .text_sm()
+                                .text_color(rgb(FAINT))
+                                .child(entry.time.clone()),
+                        )
+                        .child(chip(entry.level.clone(), color, BG));
+                    let message = div()
+                        .id(("log-entry-message", index))
+                        .test_support()
+                        .min_w_0()
+                        .when(stacked, |message| message.w_full())
+                        .when(!stacked, |message| message.flex_1())
+                        .text_sm()
+                        .child(entry.message.clone());
+                    div()
+                        .flex()
+                        .items_start()
+                        .when(stacked, |row| row.flex_col().gap_1())
+                        .when(!stacked, |row| row.gap_3())
+                        .py_2()
+                        .border_b_1()
+                        .border_color(rgb(LINE))
+                        .child(metadata)
+                        .child(message)
+                },
+            )));
         }
-        let _ = cx;
+        let _ = (viewport, cx);
         empty_state(
             self.locale.message(Message::NoRunningSession),
             self.locale.message(Message::StartToViewLogs),
@@ -6056,7 +6073,7 @@ impl Render for Paw {
             Page::Profiles => self.profiles(cx),
             Page::Connections => self.connections(window.viewport_size().width, cx),
             Page::Rules => self.rules(window.viewport_size().width, cx),
-            Page::Logs => self.logs(cx),
+            Page::Logs => self.logs(window.viewport_size().width, cx),
             Page::Unlock => self.unlock(cx),
             Page::Settings => self.settings(window.viewport_size().width >= px(960.), cx),
         };
@@ -8713,6 +8730,16 @@ mod tests {
         assert!(!Level::Info.matches("information"));
         assert!(filter_logs(&[], "", Level::All).is_empty());
         assert_eq!(entries, original);
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", windows))]
+    fn log_entry_layout_switches_at_the_viewport_boundary() {
+        use super::stack_log_entry_metadata;
+        use gpui_kit::px;
+
+        assert!(stack_log_entry_metadata(px(899.)));
+        assert!(!stack_log_entry_metadata(px(900.)));
     }
 
     #[test]
