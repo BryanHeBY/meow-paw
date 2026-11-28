@@ -83,6 +83,17 @@ pub(super) fn rail(locale: Locale, viewport_height: Pixels, anchors: Vec<GroupAn
         .when(use_menu, |rail| rail.child(menu(locale, anchors, true)))
 }
 
+pub(super) fn compact_slot(locale: Locale, anchors: Vec<GroupAnchor>) -> Div {
+    // Header tools should not move when filtering or Direct removes groups.
+    // An empty layout slot has no interactive or accessible control.
+    div()
+        .size(px(28.))
+        .flex_shrink_0()
+        .when(!anchors.is_empty(), |slot| {
+            slot.child(menu(locale, anchors, true))
+        })
+}
+
 pub(super) fn menu(locale: Locale, anchors: Vec<GroupAnchor>, icon_only: bool) -> impl IntoElement {
     let label = locale.message(Message::JumpToGroup);
     Button::new("proxy-jump-menu")

@@ -4592,20 +4592,19 @@ impl Paw {
                 }))
             };
             let viewport = window.viewport_size();
-            let jump_menu = if group_anchors.is_empty() {
-                None
-            } else if viewport.width < px(820.) {
-                Some(proxy_group_navigation::menu(
+            let jump_menu = if viewport.width < px(820.) {
+                Some(proxy_group_navigation::compact_slot(
                     self.locale,
                     group_anchors,
-                    true,
                 ))
             } else {
-                *navigator = Some(proxy_group_navigation::rail(
-                    self.locale,
-                    viewport.height,
-                    group_anchors,
-                ));
+                if !group_anchors.is_empty() {
+                    *navigator = Some(proxy_group_navigation::rail(
+                        self.locale,
+                        viewport.height,
+                        group_anchors,
+                    ));
+                }
                 None
             };
             *header_tools = Some(

@@ -1675,10 +1675,14 @@ fn compact_proxy_toolbar_search_opens_clears_and_restores_focus(cx: &mut TestApp
         gpui_kit::base::Root::new(paw, window, cx)
     });
     let paw = holder.borrow_mut().take().unwrap();
+    ui.simulate_resize(gpui_kit::size(gpui_kit::px(760.), gpui_kit::px(540.)));
     ui.update(|window, cx| {
         window.activate_window();
         window.render_frame(cx);
         assert!(window.try_find("proxy-search-clear").is_none());
+        assert!(window.try_find("proxy-jump-menu").is_some());
+        let rule_x = window.find(("routing-mode", 0usize)).bounds().origin.x;
+        let search_x = window.find("proxy-search-toggle").bounds().origin.x;
         assert_eq!(
             window.find("proxy-search-toggle").label(),
             Some("Search proxy groups and nodes (Ctrl+F)"),
@@ -1696,6 +1700,15 @@ fn compact_proxy_toolbar_search_opens_clears_and_restores_focus(cx: &mut TestApp
         window.render_frame(cx);
         assert!(window.try_find("group:Daily Proxy").is_none());
         assert!(window.try_find("proxy-search-clear").is_some());
+        assert!(window.try_find("proxy-jump-menu").is_none());
+        assert_eq!(
+            window.find(("routing-mode", 0usize)).bounds().origin.x,
+            rule_x
+        );
+        assert_eq!(
+            window.find("proxy-search-toggle").bounds().origin.x,
+            search_x
+        );
         assert_eq!(
             window.find("proxy-search-clear").label(),
             Some("Clear and close search"),
@@ -1717,5 +1730,19 @@ fn compact_proxy_toolbar_search_opens_clears_and_restores_focus(cx: &mut TestApp
         assert!(input.read(cx).value().is_empty());
         assert!(window.try_find("proxy-search-clear").is_none());
         assert_eq!(window.find("proxy-search-toggle").focused(), Some(true));
+        paw.update(cx, |paw, cx| {
+            paw.snapshot.mode = Some(RoutingMode::Direct);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("proxy-jump-menu").is_none());
+        assert_eq!(
+            window.find(("routing-mode", 0usize)).bounds().origin.x,
+            rule_x
+        );
+        assert_eq!(
+            window.find("proxy-search-toggle").bounds().origin.x,
+            search_x
+        );
     });
 }
