@@ -141,6 +141,7 @@ impl Paw {
         .min_h(px(22.))
         .flex()
         .items_center()
+        .justify_start()
         .gap_1()
         .rounded_sm()
         .text_color(rgb(BLUE))
