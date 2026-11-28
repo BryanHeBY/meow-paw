@@ -23,6 +23,8 @@ mod home_dashboard;
 mod local_yaml_import;
 #[cfg(any(target_os = "linux", windows))]
 mod proxy_group_navigation;
+#[cfg(any(target_os = "linux", windows))]
+mod system_proxy_control;
 
 #[cfg(any(target_os = "linux", windows))]
 mod connection_order;
@@ -523,6 +525,12 @@ pub struct Paw {
     mixed_port_notice: Option<Message>,
     #[cfg(any(target_os = "linux", windows))]
     quit_after_stop: bool,
+    #[cfg(any(target_os = "linux", windows))]
+    home_proxy_review: Option<system_proxy_control::EnableTicket>,
+    #[cfg(any(target_os = "linux", windows))]
+    home_proxy_action_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
+    home_proxy_cancel_focus: FocusHandle,
     language_choice_focus: [FocusHandle; 3],
     engine_browse_focus: FocusHandle,
     engine_reveal_focus: FocusHandle,
@@ -892,6 +900,12 @@ pub fn open(
             mixed_port_notice: None,
             #[cfg(any(target_os = "linux", windows))]
             quit_after_stop: false,
+            #[cfg(any(target_os = "linux", windows))]
+            home_proxy_review: None,
+            #[cfg(any(target_os = "linux", windows))]
+            home_proxy_action_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
+            home_proxy_cancel_focus: cx.focus_handle(),
             language_choice_focus: std::array::from_fn(|_| cx.focus_handle()),
             engine_browse_focus: cx.focus_handle(),
             engine_reveal_focus: cx.focus_handle(),
@@ -988,6 +1002,7 @@ impl Paw {
         if let Some(desktop) = &self.desktop {
             if !self.quit_after_stop {
                 self.quit_after_stop = true;
+                self.home_proxy_review = None;
                 self.snapshot.stop_result = None;
                 desktop.stop();
             }
@@ -1032,6 +1047,7 @@ impl Paw {
     fn stop(&mut self) {
         #[cfg(any(target_os = "linux", windows))]
         if let Some(desktop) = &self.desktop {
+            self.home_proxy_review = None;
             desktop.stop();
         }
     }
@@ -2018,6 +2034,16 @@ impl Paw {
             )
     }
 
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn home_proxy_control(&self, label: Message, cx: &mut Context<Self>) -> AnyElement {
+        subscription_button("home-proxy-settings", self.locale.message(label), false, cx)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.navigate_to(Page::Settings);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     fn overview(&self, layout: home_dashboard::Layout, cx: &mut Context<Self>) -> Div {
         let (phase, color, port) = self.state();
         let raw_phase = phase;
@@ -2164,38 +2190,18 @@ impl Paw {
         );
         let route = self.overview_route(cx);
         #[cfg(any(target_os = "linux", windows))]
-        let (proxy_status, proxy_port) = {
-            use meow_paw::app::ProxyState;
-            let state = if self.desktop.is_some() {
-                self.snapshot.system_proxy
-            } else {
-                ProxyState::Unavailable
-            };
-            let port = match state {
-                ProxyState::On(port) => Some(port),
-                _ => None,
-            };
-            (
-                overview_proxy_status(
-                    state,
-                    self.desktop
-                        .as_ref()
-                        .and(self.snapshot.system_proxy_error.as_deref()),
-                ),
-                port,
-            )
-        };
+        let (proxy_status, proxy_error) = overview_proxy_status(
+            self.visible_proxy_state(),
+            self.desktop
+                .as_ref()
+                .and(self.snapshot.system_proxy_error.as_deref()),
+        );
         #[cfg(not(any(target_os = "linux", windows)))]
-        let (proxy_status, proxy_port): (
-            (Message, Option<Message>),
-            Option<std::num::NonZeroU16>,
-        ) = ((Message::SystemProxyUnavailable, None), None);
-        let (proxy_status, proxy_error) = proxy_status;
+        let (proxy_status, proxy_error) = (Message::SystemProxyUnavailable, None);
         let proxy_action = overview_proxy_action(proxy_status, proxy_error);
+        // The local listener row already shows the owned address. Repeating
+        // it next to a longer restore action clips the port in this card.
         let mut proxy_text = self.locale.message(proxy_status).to_owned();
-        if let Some(port) = proxy_port {
-            proxy_text.push_str(&format!(" · 127.0.0.1:{port}"));
-        }
         if let Some(error) = proxy_error {
             proxy_text.push_str(" · ");
             proxy_text.push_str(self.locale.message(error));
@@ -2235,18 +2241,10 @@ impl Paw {
             .child(status_row(
                 self.locale.message(Message::SystemProxy),
                 div().child(proxy_text),
-                subscription_button(
-                    "home-proxy-settings",
-                    self.locale.message(proxy_action),
-                    false,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.navigate_to(Page::Settings);
-                    cx.notify();
-                }))
-                .into_any_element(),
+                self.home_proxy_control(proxy_action, cx),
             ));
+        #[cfg(any(target_os = "linux", windows))]
+        let network = network.children(self.home_proxy_consent_panel(cx));
         let network = home_dashboard::card(
             "home-network-card",
             Page::Settings.icon(),
@@ -3352,6 +3350,10 @@ impl Paw {
 
     fn navigate_to(&mut self, page: Page) {
         if self.page != page {
+            #[cfg(any(target_os = "linux", windows))]
+            {
+                self.home_proxy_review = None;
+            }
             self.revealed_local_profile_path = None;
             self.file_picker.leave_page();
             self.file_picker_task = None;
@@ -5149,14 +5151,9 @@ impl Paw {
 
     #[cfg(any(target_os = "linux", windows))]
     fn system_proxy_settings(&self, cx: &mut Context<Self>) -> Div {
-        use meow_paw::app::{EngineStatus, ProxyState};
-        use meow_paw::system_proxy::Consent;
+        use meow_paw::app::ProxyState;
 
-        let state = if self.desktop.is_some() {
-            self.snapshot.system_proxy
-        } else {
-            ProxyState::Unavailable
-        };
+        let state = self.visible_proxy_state();
         let status = match state {
             ProxyState::Checking => Message::SystemProxyChecking,
             ProxyState::Unavailable => Message::SystemProxyUnavailable,
@@ -5165,15 +5162,7 @@ impl Paw {
             ProxyState::Recovery => Message::SystemProxyRecovery,
             ProxyState::Blocked => Message::SystemProxyBlocked,
         };
-        let ready =
-            matches!(self.snapshot.engine, EngineStatus::Running { .. }) && !self.quit_after_stop;
-        let action = match state {
-            ProxyState::Off if ready => Some((Message::SystemProxyEnable, 0)),
-            ProxyState::On(_) => Some((Message::SystemProxyDisable, 1)),
-            ProxyState::Recovery => Some((Message::SystemProxyRestore, 1)),
-            ProxyState::Blocked => Some((Message::SystemProxyRefresh, 2)),
-            _ => None,
-        };
+        let action = self.settings_proxy_action();
         div()
             .mx_4()
             .py_3()
@@ -5202,27 +5191,17 @@ impl Paw {
                 },
                 |row, port| row.child(div().text_xs().child(format!("127.0.0.1:{port}"))),
             )
-            .when_some(action, |row, (label, action)| {
+            .when_some(action, |row, action| {
                 row.child(
                     div().child(
                         subscription_button(
                             "managed-system-proxy-action",
-                            self.locale.message(label),
+                            self.locale.message(action.message()),
                             false,
                             cx,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(desktop) = &this.desktop {
-                                let result = match action {
-                                    0 => desktop.enable_system_proxy(Consent::GrantedByUser),
-                                    1 => desktop.restore_system_proxy(),
-                                    _ => desktop.refresh_system_proxy(),
-                                };
-                                if let Err(error) = result {
-                                    this.snapshot.system_proxy_error = Some(error.to_string());
-                                }
-                            }
-                            cx.notify();
+                            this.dispatch_system_proxy(action, Page::Settings, cx);
                         })),
                     ),
                 )
@@ -6204,6 +6183,8 @@ impl Render for Paw {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(any(target_os = "linux", windows))]
         self.reconcile_connection_detail(cx);
+        #[cfg(any(target_os = "linux", windows))]
+        self.expire_home_proxy_review();
         let compact = window.viewport_size().width < px(820.);
         #[cfg(any(target_os = "linux", windows))]
         if self.page != Page::Proxies {

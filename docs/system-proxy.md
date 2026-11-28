@@ -43,8 +43,11 @@ against concurrent unrelated applications; the backend rechecks immediately
 before each native write and verifies results afterward.
 
 The backend unit tests simulate restart and conflict without writing the
-running desktop proxy. Use **Settings → Meow Engine → System proxy** in the desktop app. Enabling
-is never remembered as a launch preference. The control checks the currently
+running desktop proxy. Use **Home → Network → System proxy** for the explicit
+session enable confirmation or to disable a proxy Paw owns. **Settings →
+Meow Engine → System proxy** also exposes the backend details and manual crash
+recovery. “Not managed by Paw” does not claim that the desktop proxy is off.
+Enabling is never remembered as a launch preference. The control checks the currently
 owned Meow process, authenticated loopback controller, and kernel socket ownership of its exact
 IPv4 loopback mixed port
 before applying and rechecks after applying. Stop and explicit Quit attempt

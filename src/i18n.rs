@@ -171,6 +171,10 @@ pub enum Message {
     SystemProxyRecovery,
     SystemProxyBlocked,
     SystemProxyEnable,
+    SystemProxyReviewEnable,
+    SystemProxyConsentPrompt,
+    SystemProxyConfirmEnable,
+    SystemProxyCancelEnable,
     SystemProxyDisable,
     SystemProxyRestore,
     SystemProxyRefresh,
@@ -509,7 +513,7 @@ fn english(key: Message) -> &'static str {
         Message::OverviewAppliedProfile => "Applied profile",
         Message::OverviewAwaitingProfile => "Awaiting profile confirmation",
         Message::OverviewProxyChecking => "Checking",
-        Message::OverviewProxyOff => "Paw proxy off",
+        Message::OverviewProxyOff => "Not managed by Paw",
         Message::OverviewProxyOwned => "On for Paw",
         Message::OverviewProxyRecovery => "Recovery record present",
         Message::OverviewProxyUnknown => "Ownership unknown",
@@ -579,7 +583,9 @@ fn english(key: Message) -> &'static str {
         }
         Message::SystemProxyChecking => "Checking desktop support…",
         Message::SystemProxyUnavailable => "Not supported in this desktop session.",
-        Message::SystemProxyOff => "Off. Start Meow before enabling.",
+        Message::SystemProxyOff => {
+            "Not enabled by Paw. Other desktop proxy settings may still be in use."
+        }
         Message::SystemProxyOn => "On for this Paw session.",
         Message::SystemProxyActive => "On",
         Message::SystemProxyRecovery => {
@@ -587,6 +593,12 @@ fn english(key: Message) -> &'static str {
         }
         Message::SystemProxyBlocked => "Could not confirm desktop proxy ownership.",
         Message::SystemProxyEnable => "Enable system proxy",
+        Message::SystemProxyReviewEnable => "Enable…",
+        Message::SystemProxyConsentPrompt => {
+            "Paw will temporarily replace this account’s desktop proxy, including settings from other apps. When the settings still belong to Paw, disabling or stopping restores the previous values."
+        }
+        Message::SystemProxyConfirmEnable => "Enable for this session",
+        Message::SystemProxyCancelEnable => "Cancel",
         Message::SystemProxyDisable => "Disable and restore",
         Message::SystemProxyRestore => "Restore previous settings",
         Message::SystemProxyRefresh => "Check again",
@@ -639,7 +651,7 @@ fn english(key: Message) -> &'static str {
         Message::Nodes => "nodes",
         Message::System => "System",
         Message::SystemProxyDescription => {
-            "Paw only changes the desktop proxy if you explicitly enable it in Settings."
+            "Paw only changes the desktop proxy when you explicitly enable it."
         }
         Message::TunMode => "TUN mode",
         Message::TunDescription => "A virtual network interface is not available in this build.",
@@ -910,7 +922,7 @@ fn chinese(key: Message) -> &'static str {
         Message::OverviewAppliedProfile => "已应用配置",
         Message::OverviewAwaitingProfile => "等待确认配置",
         Message::OverviewProxyChecking => "正在检查",
-        Message::OverviewProxyOff => "Paw 代理已关闭",
+        Message::OverviewProxyOff => "Paw 未接管",
         Message::OverviewProxyOwned => "Paw 已启用",
         Message::OverviewProxyRecovery => "发现恢复记录",
         Message::OverviewProxyUnknown => "归属未知",
@@ -978,12 +990,18 @@ fn chinese(key: Message) -> &'static str {
         }
         Message::SystemProxyChecking => "正在检查桌面支持…",
         Message::SystemProxyUnavailable => "当前桌面会话不支持。",
-        Message::SystemProxyOff => "已关闭。启用前请先启动 Meow。",
+        Message::SystemProxyOff => "Paw 未接管；其他桌面代理设置可能仍在生效。",
         Message::SystemProxyOn => "已为当前 Paw 会话启用。",
         Message::SystemProxyActive => "已启用",
         Message::SystemProxyRecovery => "发现恢复记录。仅在系统设置仍匹配时才会恢复。",
         Message::SystemProxyBlocked => "无法确认桌面代理归属。",
         Message::SystemProxyEnable => "启用系统代理",
+        Message::SystemProxyReviewEnable => "启用…",
+        Message::SystemProxyConsentPrompt => {
+            "Paw 会临时替换当前账号的桌面代理，包括其他应用设置的代理。只要这些设置仍由 Paw 管理，关闭代理或停止会话时就会恢复原值。"
+        }
+        Message::SystemProxyConfirmEnable => "在此会话启用",
+        Message::SystemProxyCancelEnable => "取消",
         Message::SystemProxyDisable => "关闭并恢复",
         Message::SystemProxyRestore => "恢复之前的设置",
         Message::SystemProxyRefresh => "重新检查",
@@ -1025,7 +1043,7 @@ fn chinese(key: Message) -> &'static str {
         Message::Node => "个节点",
         Message::Nodes => "个节点",
         Message::System => "系统",
-        Message::SystemProxyDescription => "仅在你于设置中主动启用时，Paw 才会修改桌面代理。",
+        Message::SystemProxyDescription => "只有主动启用时，Paw 才会修改桌面代理。",
         Message::TunMode => "TUN 模式",
         Message::TunDescription => "此版本不支持虚拟网络接口。",
         Message::ListenerDescription => "只有配置为使用 Paw 的应用才会通过它连接。",
@@ -1433,7 +1451,11 @@ mod tests {
                 "等待确认配置",
             ),
             (Message::OverviewProxyChecking, "Checking", "正在检查"),
-            (Message::OverviewProxyOff, "Paw proxy off", "Paw 代理已关闭"),
+            (
+                Message::OverviewProxyOff,
+                "Not managed by Paw",
+                "Paw 未接管",
+            ),
             (Message::OverviewProxyOwned, "On for Paw", "Paw 已启用"),
             (
                 Message::OverviewProxyRecovery,
@@ -2144,8 +2166,8 @@ mod tests {
             (Message::System, "System", "系统"),
             (
                 Message::SystemProxyDescription,
-                "Paw only changes the desktop proxy if you explicitly enable it in Settings.",
-                "仅在你于设置中主动启用时，Paw 才会修改桌面代理。",
+                "Paw only changes the desktop proxy when you explicitly enable it.",
+                "只有主动启用时，Paw 才会修改桌面代理。",
             ),
             (Message::TunMode, "TUN mode", "TUN 模式"),
             (
