@@ -199,6 +199,9 @@ pub enum Message {
     LanguageSaveFailed,
     TrayBehavior,
     TrayDescription,
+    TrayDisabled,
+    TrayUnavailable,
+    TrayQuitDescription,
     ApplicationVersion,
     QuitApplication,
     QuitDescription,
@@ -715,6 +718,11 @@ fn english(key: Message) -> &'static str {
         Message::TrayDescription => {
             "Closing the window keeps Paw running when a desktop tray is available."
         }
+        Message::TrayDisabled => "Tray disabled",
+        Message::TrayUnavailable => "Tray unavailable",
+        Message::TrayQuitDescription => {
+            "Closing the window requests Quit instead of hiding to the tray."
+        }
         Message::ApplicationVersion => "Application version",
         Message::QuitApplication => "Quit application",
         Message::QuitDescription => "Quitting also stops the managed engine.",
@@ -1101,6 +1109,9 @@ fn chinese(key: Message) -> &'static str {
         Message::LanguageSaveFailed => "无法保存语言选择。已保存的选择未更改。",
         Message::TrayBehavior => "托盘行为",
         Message::TrayDescription => "桌面托盘可用时，关闭窗口后 Paw 继续运行。",
+        Message::TrayDisabled => "托盘已禁用",
+        Message::TrayUnavailable => "托盘不可用",
+        Message::TrayQuitDescription => "关闭窗口会请求退出，而不是隐藏到托盘。",
         Message::ApplicationVersion => "应用版本",
         Message::QuitApplication => "退出应用",
         Message::QuitDescription => "退出时也会停止托管的引擎。",

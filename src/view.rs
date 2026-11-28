@@ -5627,6 +5627,8 @@ impl Paw {
                 }),
         );
         let reduce_motion = self.preferences.reduce_motion();
+        let (tray_status, tray_detail, tray_ready) =
+            crate::tray::settings_messages(cx.try_global::<crate::tray::SettingsSignals>());
         let app = settings_card("Meow Paw", "icons/house.svg")
             .child(form_row(
                 self.locale.message(Message::ReduceMotion),
@@ -5661,8 +5663,12 @@ impl Paw {
             })
             .child(form_row(
                 self.locale.message(Message::TrayBehavior),
-                self.locale.message(Message::TrayDescription),
-                chip(self.locale.message(Message::KeepRunning), BLUE, SOFT_BLUE),
+                self.locale.message(tray_detail),
+                chip(
+                    self.locale.message(tray_status),
+                    if tray_ready { BLUE } else { FAINT },
+                    if tray_ready { SOFT_BLUE } else { BG },
+                ),
             ))
             .child(form_row(
                 self.locale.message(Message::ApplicationVersion),

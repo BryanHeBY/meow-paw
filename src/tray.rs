@@ -25,6 +25,65 @@ impl Signals {
     }
 }
 
+/// Read-only presentation of the same native readiness used by the close guard.
+pub(crate) struct SettingsSignals(pub Arc<Signals>);
+
+impl gpui_kit::Global for SettingsSignals {}
+
+pub(crate) fn settings_messages(
+    signals: Option<&SettingsSignals>,
+) -> (meow_paw::i18n::Message, meow_paw::i18n::Message, bool) {
+    use meow_paw::i18n::Message;
+    match signals {
+        Some(signals) if signals.0.ready() => {
+            (Message::KeepRunning, Message::TrayDescription, true)
+        }
+        Some(_) => (
+            Message::TrayUnavailable,
+            Message::TrayQuitDescription,
+            false,
+        ),
+        None => (Message::TrayDisabled, Message::TrayQuitDescription, false),
+    }
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+    use meow_paw::i18n::Message;
+
+    #[test]
+    fn tray_badge_follows_current_native_readiness() {
+        let signals = SettingsSignals(Arc::new(Signals::default()));
+        assert_eq!(
+            settings_messages(None),
+            (Message::TrayDisabled, Message::TrayQuitDescription, false)
+        );
+        assert_eq!(
+            settings_messages(Some(&signals)),
+            (
+                Message::TrayUnavailable,
+                Message::TrayQuitDescription,
+                false
+            )
+        );
+        signals.0.ready.store(true, Ordering::Release);
+        assert_eq!(
+            settings_messages(Some(&signals)),
+            (Message::KeepRunning, Message::TrayDescription, true)
+        );
+        signals.0.ready.store(false, Ordering::Release);
+        assert_eq!(
+            settings_messages(Some(&signals)),
+            (
+                Message::TrayUnavailable,
+                Message::TrayQuitDescription,
+                false
+            )
+        );
+    }
+}
+
 pub fn start(locale: meow_paw::i18n::Locale) -> Arc<Signals> {
     let signals = Arc::new(Signals::default());
     #[cfg(target_os = "linux")]

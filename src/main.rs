@@ -115,6 +115,9 @@ fn main() {
         // or restores desktop proxy ownership.
         cx.set_quit_mode(QuitMode::Explicit);
         let tray = use_tray.then(|| tray::start(locale));
+        if let Some(signals) = &tray {
+            cx.set_global(tray::SettingsSignals(Arc::clone(signals)));
+        }
         let initial_tray = tray.clone();
         let (_handle, paw) = gpui_kit::open_window(window_options(cx), cx, move |window, cx| {
             window.set_window_title(locale.message(Message::AppTitle));
@@ -252,6 +255,7 @@ fn retain_when_tray_is_ready(
         }
     });
     let mut retry_reopen = Instant::now();
+    let mut observed_tray = None;
     cx.spawn(async move |cx| {
         let _observer = observer;
         loop {
@@ -261,6 +265,11 @@ fn retain_when_tray_is_ready(
             cx.update(|cx| {
                 let quit = signals.take_quit();
                 let available = signals.ready();
+                // Settings reads the same atomic bit as the native close guard.
+                if observed_tray != Some(available) {
+                    observed_tray = Some(available);
+                    paw.update(cx, |_, cx| cx.notify());
+                }
                 let show = (signals.take_show() && available) || (quit && visible.get().is_none());
                 // The tray may disappear after the close callback checked
                 // it but before our next poll. Reopen our controls regardless
