@@ -23,6 +23,7 @@ mod home_dashboard;
 mod home_routes;
 mod local_yaml_import;
 #[cfg(any(target_os = "linux", windows))]
+mod profiles_layout;
 mod proxy_group_navigation;
 #[cfg(any(target_os = "linux", windows))]
 mod proxy_toolbar;
@@ -2543,7 +2544,7 @@ impl Paw {
         }
     }
 
-    fn profiles(&self, cx: &mut Context<Self>) -> Div {
+    fn profiles(&self, layout: profiles_layout::Layout, cx: &mut Context<Self>) -> Div {
         use gpui_kit::base::TestTextExt;
 
         let selected_name: SharedString = self.profile.as_ref().map_or_else(
@@ -2595,11 +2596,20 @@ impl Paw {
                     .bg(rgb(SURFACE))
                     .border_color(rgb(LINE))
                     .text_sm()
-                    .text_color(rgb(FAINT))
-                    .truncate()
+                    .text_color(rgb(INK))
+                    .font_weight(FontWeight::MEDIUM)
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .id("profiles-selected-label")
                     .test_support()
-                    .child(selected_name.clone().test_text(selected_name)),
+                    .child(line_icon(Page::Profiles.icon(), BLUE, 15.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(selected_name.clone().test_text(selected_name)),
+                    ),
             )
             .child(
                 div()
@@ -2612,6 +2622,40 @@ impl Paw {
                     .child(browse)
                     .children(add_subscription),
             );
+        let filter = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(section_label(
+                self.locale.message(Message::ProfileNameFilter),
+            ))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.profile_filter)
+                        .id("profiles-filter-field")
+                        .cleanable(true),
+                ),
+            );
+        let toolbar = card()
+            .id("profiles-toolbar")
+            .test_support()
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(import)
+            .child(filter)
+            .when(self.state().2.is_some(), |toolbar| {
+                toolbar.child(
+                    div()
+                        .border_t_1()
+                        .border_color(rgb(LINE))
+                        .pt_2()
+                        .text_sm()
+                        .text_color(rgb(FAINT))
+                        .child(self.locale.message(Message::LiveApplyWarning)),
+                )
+            });
         let selected = self.profile.as_ref();
         let mut profiles = self.preferences.profiles().iter().collect::<Vec<_>>();
         if let Some(path) = selected
@@ -2628,7 +2672,7 @@ impl Paw {
             .flex()
             .flex_col()
             .gap_3()
-            .child(import)
+            .child(toolbar)
             .children(self.file_picker_status(file_picker::Kind::Profile))
             .children(self.local_yaml_import_panel(cx));
         if self.preferences.subscription_dir().is_some() && self.subscription_entry_open {
@@ -2738,32 +2782,6 @@ impl Paw {
                 },
             ));
         }
-        if self.state().2.is_some() {
-            page = page.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(FAINT))
-                    .child(self.locale.message(Message::LiveApplyWarning)),
-            );
-        }
-        page = page.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(FAINT))
-                        .child(self.locale.message(Message::ProfileNameFilter)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Input::new(&self.profile_filter).cleanable(true)),
-                ),
-        );
         if profile_list_state(profiles.len(), 0) == ProfileListState::Empty {
             page = page.child(empty_state(
                 self.locale.message(Message::NoLocalProfiles),
@@ -2857,10 +2875,8 @@ impl Paw {
                         applying == Some(profile),
                         next,
                     )))
-                    .flex_basis(px(300.))
-                    .flex_grow(1.)
                     .min_w_0()
-                    .p_3()
+                    .p_4()
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -3298,7 +3314,7 @@ impl Paw {
                             ),
                     )
             });
-            page = page.child(div().flex().flex_wrap().gap_3().children(cards));
+            page = page.child(layout.cards(cards));
         }
         #[cfg(any(target_os = "linux", windows))]
         if !self.snapshot.diagnostics.is_empty() {
@@ -6098,7 +6114,10 @@ impl Render for Paw {
             Page::Proxies => {
                 self.proxies(window, cx, &mut proxy_navigator, &mut proxy_header_tools)
             }
-            Page::Profiles => self.profiles(cx),
+            Page::Profiles => self.profiles(
+                profiles_layout::Layout::from_viewport(window.viewport_size().width, compact),
+                cx,
+            ),
             Page::Connections => self.connections(window.viewport_size().width, cx),
             Page::Rules => self.rules(window.viewport_size().width, cx),
             Page::Logs => self.logs(window.viewport_size().width, cx),

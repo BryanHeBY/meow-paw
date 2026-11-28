@@ -309,3 +309,80 @@ fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mu
         );
     });
 }
+
+#[gpui_kit::test]
+fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mut TestAppContext) {
+    use gpui_kit::{SharedString, px, size};
+
+    cx.update(gpui_kit::init);
+    let files = tempfile::tempdir().unwrap();
+    let names = [
+        "A-\u{65e5}\u{5e38}-Operations-Long-Long-Long-Long-Long-Long.yaml",
+        "B-\u{529e}\u{516c}-Office.yaml",
+        "C-\u{5907}\u{7528}-Backup.yaml",
+    ];
+    let paths = names.map(|name| files.path().join(name));
+    for path in &paths {
+        std::fs::write(path, "rules: []\n").unwrap();
+    }
+    let ids = paths
+        .each_ref()
+        .map(|p| SharedString::from(format!("profile-card:{p:?}")));
+
+    for locale in [Locale::En, Locale::ZhCn] {
+        let mut preferences = Preferences::discover(false).0;
+        for path in &paths {
+            preferences.remember(false, path).unwrap();
+        }
+        let selected = paths[0].clone();
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                None,
+                Some(selected),
+                (Page::Profiles, locale),
+                false,
+                (preferences, None),
+                window,
+                cx,
+            );
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        for (width, columns) in [(640., false), (760., true), (1120., true)] {
+            ui.simulate_resize(size(px(width), px(1080.)));
+            ui.update(|window, cx| {
+                window.activate_window();
+                window.render_frame(cx);
+                let toolbar = window.find("profiles-toolbar").bounds();
+                let label = window.find("profiles-selected-label").bounds();
+                let filter = window.find("profiles-filter-field").bounds();
+                assert!(label.origin.y < filter.origin.y);
+                assert!(label.origin.x >= toolbar.origin.x);
+                assert!(
+                    filter.origin.x + filter.size.width <= toolbar.origin.x + toolbar.size.width
+                );
+
+                let mut cards = ids.each_ref().map(|id| window.find(id.clone()).bounds());
+                cards.sort_by(|a, b| {
+                    a.origin
+                        .y
+                        .partial_cmp(&b.origin.y)
+                        .unwrap()
+                        .then_with(|| a.origin.x.partial_cmp(&b.origin.x).unwrap())
+                });
+                let [first, second, third] = cards;
+                assert!(toolbar.origin.y + toolbar.size.height <= first.origin.y);
+                assert_eq!(first.origin.x, third.origin.x);
+                assert!((first.size.width - third.size.width).as_f32().abs() <= 1.);
+                assert!(third.origin.y >= first.origin.y + first.size.height);
+                assert!(second.origin.x + second.size.width <= px(width));
+                if columns {
+                    assert_eq!(first.origin.y, second.origin.y);
+                    assert!(second.origin.x >= first.origin.x + first.size.width);
+                } else {
+                    assert_eq!(first.origin.x, second.origin.x);
+                    assert!(second.origin.y >= first.origin.y + first.size.height);
+                }
+            });
+        }
+    }
+}
