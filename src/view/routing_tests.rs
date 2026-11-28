@@ -1656,6 +1656,106 @@ fn profile_file_picker_and_pending_rule_read_publish_native_semantics(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn connection_toolbar_keeps_counts_truthful_and_focusable(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    use meow_paw::engine::controller::Connection;
+
+    cx.update(gpui_kit::init);
+    let holder = Rc::new(RefCell::new(None));
+    let result = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Connections, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        *result.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    let row: Connection = serde_json::from_value(serde_json::json!({
+        "id": "fixture-a",
+        "metadata": {"host": "example.test", "network": "tcp"},
+        "rule": "Domain",
+        "chains": ["DIRECT"],
+    }))
+    .unwrap();
+
+    for width in [1120., 760.] {
+        ui.simulate_resize(size(px(width), px(738.)));
+        ui.update(|window, cx| {
+            paw.update(cx, |paw, cx| {
+                paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
+                paw.snapshot.connections = None;
+                paw.closed_connections_open = false;
+                cx.notify();
+            });
+            window.activate_window();
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("connections-active-tab").label(),
+                Some("Active")
+            );
+            assert_eq!(
+                window.find("connections-closed-tab").label(),
+                Some("Closed 0")
+            );
+            assert!(window.try_find("connections-filter-field").is_none());
+
+            paw.update(cx, |paw, cx| {
+                paw.snapshot.connections = Some(vec![row.clone()].into());
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("connections-active-tab").label(),
+                Some("Active 1")
+            );
+            let closed = window.find("connections-closed-tab").bounds();
+            let search = window.find("connections-filter-field").bounds();
+            let sort = window.find("connection-order").bounds();
+            assert!(search.size.width >= px(130.), "{width}px: {search:?}");
+            assert!(closed.origin.x + closed.size.width <= search.origin.x);
+            assert!(search.origin.x + search.size.width <= sort.origin.x);
+            assert!(sort.origin.x + sort.size.width <= px(width));
+            assert!(closed.origin.y <= search.origin.y + px(6.));
+            assert!(search.origin.y <= closed.origin.y + px(6.));
+
+            window.press("ctrl-f", cx);
+            window.render_frame(cx);
+            let input = paw.read(cx).connection_filter.clone();
+            assert!(input.focus_handle(cx).is_focused(window));
+            input.update(cx, |input, cx| input.set_value("missing", window, cx));
+            window.render_frame(cx);
+            assert!(input.focus_handle(cx).is_focused(window));
+            assert_eq!(
+                window.find("connections-active-tab").label(),
+                Some("Active 1")
+            );
+            let search = window.find("connections-filter-field").bounds();
+            assert!(
+                search.size.width >= px(130.),
+                "{width}px filtered: {search:?}"
+            );
+
+            window.click("connections-closed-tab", cx);
+            window.render_frame(cx);
+            assert!(paw.read(cx).closed_connections_open);
+            assert_eq!(input.read(cx).value().as_ref(), "missing");
+            window.click("connections-active-tab", cx);
+            window.render_frame(cx);
+            assert!(!paw.read(cx).closed_connections_open);
+            assert_eq!(input.read(cx).value().as_ref(), "missing");
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
     use meow_paw::engine::controller::Rule;

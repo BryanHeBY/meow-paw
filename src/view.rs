@@ -758,7 +758,12 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
             .default_value(query)
     });
     let query = paw.read(cx).connection_filter.read(cx).value();
-    let connection_filter = cx.new(|cx| InputState::new(window, cx).default_value(query));
+    let connection_label = paw.read(cx).locale.message(Message::Filter);
+    let connection_filter = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(connection_label)
+            .default_value(query)
+    });
     let query = paw.read(cx).log_filter.read(cx).value();
     let log_filter = cx.new(|cx| InputState::new(window, cx).default_value(query));
     let query = paw.read(cx).probe_url.read(cx).value();
@@ -831,7 +836,8 @@ pub fn open(
     let rule_filter = cx.new(|cx| {
         InputState::new(window, cx).placeholder(locale.message(Message::RulePayloadFilter))
     });
-    let connection_filter = cx.new(|cx| InputState::new(window, cx));
+    let connection_filter =
+        cx.new(|cx| InputState::new(window, cx).placeholder(locale.message(Message::Filter)));
     let log_filter = cx.new(|cx| InputState::new(window, cx));
     let probe_url = cx.new(|cx| InputState::new(window, cx));
     let subscription_url = cx.new(|cx| InputState::new(window, cx));
@@ -4760,9 +4766,15 @@ impl Paw {
             self.snapshot.engine,
             meow_paw::app::EngineStatus::Running { .. }
         ) {
+            let active_label = self.locale.message(Message::ActiveTab);
+            let active_label = self.snapshot.connections.as_ref().map_or_else(
+                || active_label.to_owned(),
+                |live| format!("{active_label} {}", live.len()),
+            );
+            let closed_count = self.snapshot.connection_history.recent().len();
             let active_tab = subscription_button(
                 "connections-active-tab",
-                self.locale.message(Message::ActiveTab),
+                active_label,
                 !self.closed_connections_open,
                 cx,
             )
@@ -4779,7 +4791,7 @@ impl Paw {
             }));
             let closed_tab = subscription_button(
                 "connections-closed-tab",
-                self.locale.message(Message::ClosedTab),
+                format!("{} {closed_count}", self.locale.message(Message::ClosedTab)),
                 self.closed_connections_open,
                 cx,
             )
@@ -4794,19 +4806,21 @@ impl Paw {
                 this.closed_connections_open = true;
                 cx.notify();
             }));
-            let mut page = div()
+            let toolbar = div()
+                .id("connections-toolbar")
                 .flex()
-                .flex_col()
-                .gap_3()
-                .child(div().flex().gap_2().child(active_tab).child(closed_tab));
-            if self.closed_connections_open {
-                page =
-                    page.child(div().text_sm().text_color(rgb(FAINT)).child(
-                        self.locale.closed_connection_history_detail(
-                            meow_paw::app::CLOSED_CONNECTION_LIMIT,
-                        ),
-                    ));
-            }
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .child(active_tab)
+                        .child(closed_tab),
+                );
+            let page = div().flex().flex_col().gap_3();
             let rows: Vec<_> = if self.closed_connections_open {
                 self.snapshot
                     .connection_history
@@ -4816,7 +4830,7 @@ impl Paw {
             } else if let Some(list) = &self.snapshot.connections {
                 list.iter().map(|row| (None, row)).collect()
             } else {
-                return page.child(empty_state(
+                return page.child(toolbar).child(empty_state(
                     self.locale.message(Message::LiveConnectionsUnavailable),
                     self.locale
                         .message(Message::LiveConnectionsUnavailableDetail),
@@ -4829,19 +4843,15 @@ impl Paw {
                 &query,
                 self.connection_order,
             );
-            let count = if self.closed_connections_open {
-                self.locale
-                    .closed_connection_count(results.len(), rows.len(), !query.is_empty())
-            } else if query.is_empty() {
-                format!(
-                    "{} {}",
-                    rows.len(),
-                    self.locale.message(Message::ActiveConnections)
-                )
-            } else {
-                self.locale
-                    .connection_match_count(results.len(), rows.len())
-            };
+            let filtered_count = (!query.is_empty()).then(|| {
+                if self.closed_connections_open {
+                    self.locale
+                        .closed_connection_count(results.len(), rows.len(), true)
+                } else {
+                    self.locale
+                        .connection_match_count(results.len(), rows.len())
+                }
+            });
             let order = semantic_secondary_button(
                 "connection-order",
                 self.locale.message(self.connection_order.message()),
@@ -4856,24 +4866,18 @@ impl Paw {
                 this.connection_order = this.connection_order.next();
                 cx.notify();
             }));
-            let toolbar = div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_3()
+            let toolbar = toolbar
                 .child(
                     div()
-                        .text_sm()
-                        .text_color(rgb(FAINT))
-                        .child(self.locale.message(Message::Filter)),
-                )
-                .child(
-                    div()
+                        .id("connections-filter-field")
+                        .test_support()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(132.))
                         .child(Input::new(&self.connection_filter).cleanable(true)),
                 )
-                .child(chip(count, BLUE, SOFT_BLUE))
+                .when_some(filtered_count, |toolbar, count| {
+                    toolbar.child(chip(count, BLUE, SOFT_BLUE))
+                })
                 .child(order);
             let layout = connection_table::Layout::for_viewport(viewport);
             let selected_index = self.connection_detail.as_ref().and_then(|selection| {
@@ -4983,7 +4987,16 @@ impl Paw {
                         item
                     }))
             };
-            return page.child(toolbar).child(table);
+            return page
+                .child(toolbar)
+                .when(self.closed_connections_open, |page| {
+                    page.child(div().text_sm().text_color(rgb(FAINT)).child(
+                        self.locale.closed_connection_history_detail(
+                            meow_paw::app::CLOSED_CONNECTION_LIMIT,
+                        ),
+                    ))
+                })
+                .child(table);
         }
         let _ = (viewport, cx);
         empty_state(
@@ -6374,7 +6387,7 @@ fn line_icon(path: &'static str, color: u32, side: f32) -> impl IntoElement {
 
 fn subscription_button(
     id: impl Into<ElementId>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     primary: bool,
     cx: &App,
 ) -> Button {
