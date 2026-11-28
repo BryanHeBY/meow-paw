@@ -1619,7 +1619,7 @@ fn profile_file_picker_and_pending_rule_read_publish_native_semantics(cx: &mut T
         assert_eq!(browse.role(), Some(gpui_kit::Role::Button));
         assert_eq!(
             browse.label(),
-            Some(Locale::ZhCn.message(Message::ImportLocalYaml))
+            Some(Locale::ZhCn.message(Message::AttachLocalYaml))
         );
 
         paw.update(cx, |paw, cx| {
