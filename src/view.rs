@@ -751,7 +751,12 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
     let query = paw.read(cx).profile_filter.read(cx).value();
     let profile_filter = cx.new(|cx| InputState::new(window, cx).default_value(query));
     let query = paw.read(cx).rule_filter.read(cx).value();
-    let rule_filter = cx.new(|cx| InputState::new(window, cx).default_value(query));
+    let rule_label = paw.read(cx).locale.message(Message::RulePayloadFilter);
+    let rule_filter = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(rule_label)
+            .default_value(query)
+    });
     let query = paw.read(cx).connection_filter.read(cx).value();
     let connection_filter = cx.new(|cx| InputState::new(window, cx).default_value(query));
     let query = paw.read(cx).log_filter.read(cx).value();
@@ -823,7 +828,9 @@ pub fn open(
     install_provider_panel_keys(cx);
     let search = cx.new(|cx| InputState::new(window, cx));
     let profile_filter = cx.new(|cx| InputState::new(window, cx));
-    let rule_filter = cx.new(|cx| InputState::new(window, cx));
+    let rule_filter = cx.new(|cx| {
+        InputState::new(window, cx).placeholder(locale.message(Message::RulePayloadFilter))
+    });
     let connection_filter = cx.new(|cx| InputState::new(window, cx));
     let log_filter = cx.new(|cx| InputState::new(window, cx));
     let probe_url = cx.new(|cx| InputState::new(window, cx));
@@ -1362,7 +1369,7 @@ impl Paw {
         }
     }
 
-    fn rules(&self, cx: &mut Context<Self>) -> Div {
+    fn rules(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
         #[cfg(any(target_os = "linux", windows))]
         if self.state().2.is_some() {
             let button =
@@ -1398,17 +1405,26 @@ impl Paw {
                 this.rule_sets_read_failed = false;
                 cx.notify();
             }));
-            let page = div().flex().flex_col().gap_3().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(div().flex().gap_2().child(rules_tab).child(rule_sets_tab))
-                    .when(!self.rule_sets_open, |row| row.child(button)),
-            );
+            let page = div().flex().flex_col().gap_3();
+            // On very narrow windows keep the input useful instead of compressing it
+            // between the fixed-width actions and count.
+            let wrap = width < px(740.);
+            let actions = div()
+                .id("rules-toolbar")
+                .flex()
+                .when(wrap, |row| row.flex_wrap())
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .gap_2()
+                        .child(rules_tab)
+                        .child(rule_sets_tab),
+                );
             if self.rule_sets_open {
-                return page.child(self.rule_sets(cx));
+                return page.child(actions).child(self.rule_sets(cx));
             }
             return match &self.snapshot.rules {
                 Some(rules) => {
@@ -1420,19 +1436,17 @@ impl Paw {
                         self.rule_page,
                         PAGE_SIZE,
                     );
-                    let toolbar = div()
+                    let filter = div()
                         .flex()
+                        .flex_1()
+                        .when(wrap, |filter| filter.flex_basis(px(280.)))
+                        .min_w_0()
                         .items_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(FAINT))
-                                .child(self.locale.message(Message::RulePayloadFilter)),
-                        )
+                        .gap_2()
                         .child(
                             div()
                                 .id("rules-payload-search")
+                                .test_support()
                                 .flex_1()
                                 .min_w_0()
                                 .child(Input::new(&self.rule_filter).cleanable(true)),
@@ -1442,6 +1456,7 @@ impl Paw {
                             BLUE,
                             SOFT_BLUE,
                         ));
+                    let toolbar = actions.child(filter).child(button);
                     let table = if results.is_empty() {
                         empty_state(
                             self.locale.message(Message::NoMatchingRules),
@@ -1536,13 +1551,15 @@ impl Paw {
                     };
                     page.child(toolbar).child(table)
                 }
-                None => page.child(empty_state(
-                    self.locale.message(Message::NoRuleSnapshot),
-                    self.locale.message(Message::RefreshRulesDetail),
-                )),
+                None => page
+                    .child(actions.justify_between().child(button))
+                    .child(empty_state(
+                        self.locale.message(Message::NoRuleSnapshot),
+                        self.locale.message(Message::RefreshRulesDetail),
+                    )),
             };
         }
-        let _ = cx;
+        let _ = (width, cx);
         empty_state(
             self.locale.message(Message::NoRunningSession),
             self.locale.message(Message::StartToViewRules),
@@ -6071,7 +6088,7 @@ impl Render for Paw {
             }
             Page::Profiles => self.profiles(cx),
             Page::Connections => self.connections(window.viewport_size().width, cx),
-            Page::Rules => self.rules(cx),
+            Page::Rules => self.rules(window.viewport_size().width, cx),
             Page::Logs => self.logs(cx),
             Page::Unlock => self.unlock(cx),
             Page::Settings => self.settings(window.viewport_size().width >= px(960.), cx),

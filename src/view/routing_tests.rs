@@ -1656,6 +1656,92 @@ fn profile_file_picker_and_pending_rule_read_publish_native_semantics(cx: &mut T
 }
 
 #[gpui_kit::test]
+fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    use meow_paw::engine::controller::Rule;
+
+    cx.update(gpui_kit::init);
+    let holder = Rc::new(RefCell::new(None));
+    let result = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Rules, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        *result.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+
+    for width in [1120., 760.] {
+        ui.simulate_resize(size(px(width), px(738.)));
+        ui.update(|window, cx| {
+            paw.update(cx, |paw, cx| {
+                paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
+                paw.snapshot.rules = Some(
+                    vec![Rule {
+                        kind: "Domain".into(),
+                        payload: "fixture.example".into(),
+                        proxy: "DIRECT".into(),
+                    }]
+                    .into(),
+                );
+                paw.rule_sets_open = false;
+                cx.notify();
+            });
+            window.activate_window();
+            window.render_frame(cx);
+
+            let sets = window.find("rule-sets-tab").bounds();
+            let filter = window.find("rules-payload-search").bounds();
+            assert_eq!(
+                window.find("input-state").label(),
+                Some(Locale::En.message(Message::RulePayloadFilter)),
+            );
+            let refresh = window.find("refresh-rules").bounds();
+            assert!(sets.origin.x + sets.size.width <= filter.origin.x);
+            assert!(filter.origin.x + filter.size.width <= refresh.origin.x);
+            assert!(
+                filter.size.width >= px(128.),
+                "{width}px: filter {filter:?}, sets {sets:?}, refresh {refresh:?}"
+            );
+            let filter_center = filter.origin.y + filter.size.height / 2.;
+            let refresh_center = refresh.origin.y + refresh.size.height / 2.;
+            assert!(
+                filter_center <= refresh_center + px(12.)
+                    && refresh_center <= filter_center + px(12.),
+                "{width}px: filter {filter:?}, refresh {refresh:?}",
+            );
+            assert!(refresh.origin.x + refresh.size.width <= px(width));
+
+            window.press("ctrl-f", cx);
+            window.render_frame(cx);
+            let input = paw.read(cx).rule_filter.clone();
+            assert!(input.focus_handle(cx).is_focused(window));
+            input.update(cx, |input, cx| input.set_value("missing", window, cx));
+            window.render_frame(cx);
+            assert!(input.focus_handle(cx).is_focused(window));
+            assert_eq!(window.find("refresh-rules").bounds(), refresh);
+
+            window.click("rule-sets-tab", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("rules-payload-search").is_none());
+            assert!(window.try_find("refresh-rules").is_none());
+            assert!(window.try_find("read-rule-sets").is_some());
+            window.click("rules-tab", cx);
+            window.render_frame(cx);
+            assert_eq!(input.read(cx).value().as_ref(), "missing");
+            assert!(window.try_find("rules-payload-search").is_some());
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn compact_proxy_toolbar_search_opens_clears_and_restores_focus(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let holder = Rc::new(RefCell::new(None));
