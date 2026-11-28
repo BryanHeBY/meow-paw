@@ -23,6 +23,8 @@ mod home_dashboard;
 mod local_yaml_import;
 #[cfg(any(target_os = "linux", windows))]
 mod proxy_group_navigation;
+#[cfg(any(target_os = "linux", windows))]
+mod proxy_toolbar;
 mod session_affordance;
 #[cfg(any(target_os = "linux", windows))]
 mod system_proxy_control;
@@ -587,6 +589,12 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", windows))]
     proxy_providers_focus: FocusHandle,
     #[cfg(any(target_os = "linux", windows))]
+    proxy_search_open: bool,
+    #[cfg(any(target_os = "linux", windows))]
+    proxy_search_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
+    proxy_search_clear_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
     home_engine_details_focus: FocusHandle,
     #[cfg(any(target_os = "linux", windows))]
     proxy_probe_settings_open: bool,
@@ -648,17 +656,25 @@ fn register_page_filter_shortcut(
     // has focus. Scope this interceptor to the originating window and
     // keep it alive only as long as this view.
     cx.intercept_keystrokes(move |event, window, cx| {
-        if window.window_handle().window_id() == window_id
-            && event.keystroke.key == "f"
-            && event.keystroke.modifiers
+        if window.window_handle().window_id() != window_id {
+            return;
+        }
+        let modifiers = event.keystroke.modifiers;
+        let handled = match event.keystroke.key.as_str() {
+            "f" if modifiers
                 == (Modifiers {
                     control: true,
                     ..Modifiers::default()
-                })
-            && paw
-                .update(cx, |paw, cx| paw.focus_page_filter(window, cx))
-                .unwrap_or(false)
-        {
+                }) =>
+            {
+                paw.update(cx, |paw, cx| paw.focus_page_filter(window, cx))
+            }
+            "escape" if modifiers == Modifiers::default() => {
+                paw.update(cx, |paw, cx| paw.dismiss_proxy_search_shortcut(window, cx))
+            }
+            _ => return,
+        };
+        if handled.unwrap_or(false) {
             cx.stop_propagation();
         }
     })
@@ -860,6 +876,12 @@ pub fn open(
             proxy_group_scroll: ScrollHandle::new(),
             #[cfg(any(target_os = "linux", windows))]
             proxy_providers_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
+            proxy_search_open: false,
+            #[cfg(any(target_os = "linux", windows))]
+            proxy_search_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
+            proxy_search_clear_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", windows))]
             home_engine_details_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", windows))]
@@ -3901,6 +3923,7 @@ impl Paw {
         window: &mut Window,
         cx: &mut Context<Self>,
         navigator: &mut Option<Div>,
+        header_tools: &mut Option<Div>,
     ) -> Div {
         #[cfg(any(target_os = "linux", windows))]
         let locate_route = self.locate_route.take();
@@ -3913,7 +3936,6 @@ impl Paw {
             let columns = route_columns(window.viewport_size().width);
             use meow_paw::app::{ProxyProbeStatus, ProxyProbeTarget, parse_probe_url};
             let default_probe_url = self.probe_url.read(cx).value();
-            let default_probe_ready = parse_probe_url(&default_probe_url).is_some();
             let ownership_available =
                 !self.snapshot.inventory_stale && inventory.provider_error.is_none();
             let history_delays = if ownership_available {
@@ -4569,28 +4591,6 @@ impl Paw {
                     Locale::ZhCn => "比较需手动启动，每个符合条件的节点测试一次；未知或有歧义的节点会被跳过。节点健康检测可能改变自动路由的实际选择。",
                 }))
             };
-            let probe_caption = match (
-                self.proxy_probe_settings_open,
-                default_probe_ready,
-                self.locale,
-            ) {
-                (true, _, Locale::En) => "Hide latency test settings",
-                (false, true, Locale::En) => "Latency test settings",
-                (false, false, Locale::En) => "Set latency test URL",
-                (true, _, Locale::ZhCn) => "收起延迟测试设置",
-                (false, true, Locale::ZhCn) => "延迟测试设置",
-                (false, false, Locale::ZhCn) => "设置延迟测试地址",
-            };
-            let probe_control =
-                semantic_secondary_button("proxy-probe-settings-toggle", probe_caption).on_click(
-                    cx.listener(|paw, event, _, cx| {
-                        if matches!(event, ClickEvent::Keyboard(_)) {
-                            cx.stop_propagation();
-                        }
-                        paw.proxy_probe_settings_open = !paw.proxy_probe_settings_open;
-                        cx.notify();
-                    }),
-                );
             let viewport = window.viewport_size();
             let jump_menu = if group_anchors.is_empty() {
                 None
@@ -4598,7 +4598,7 @@ impl Paw {
                 Some(proxy_group_navigation::menu(
                     self.locale,
                     group_anchors,
-                    false,
+                    true,
                 ))
             } else {
                 *navigator = Some(proxy_group_navigation::rail(
@@ -4608,106 +4608,26 @@ impl Paw {
                 ));
                 None
             };
-            let filter = div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .min_w(px(230.))
-                .flex_1()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(FAINT))
-                        .child(self.locale.message(Message::Filter)),
+            *header_tools = Some(
+                self.proxy_toolbar_tools(
+                    ownership_available.then_some(inventory.providers.len()),
+                    cx,
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Input::new(&self.search).cleanable(true)),
-                )
-                .child(chip(
-                    format!("{count} {}", self.locale.message(Message::Groups)),
-                    BLUE,
-                    SOFT_BLUE,
-                ));
-            let caption = if ownership_available {
-                format!(
-                    "{} ({})",
-                    self.locale.message(Message::ManageProviders),
-                    inventory.providers.len()
-                )
-            } else {
-                self.locale.message(Message::ManageProviders).to_owned()
-            };
-            let controls = div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(probe_control)
-                .children(jump_menu)
-                .child(
-                    semantic_secondary_button("proxy-providers-toggle", caption)
-                        .track_focus(&self.proxy_providers_focus)
-                        .on_click(cx.listener(|paw, event, window, cx| {
-                            if matches!(event, ClickEvent::Keyboard(_)) {
-                                cx.stop_propagation();
-                            }
-                            paw.proxy_providers_focus.focus(window, cx);
-                            let owner = cx.entity();
-                            let close_focus = cx.focus_handle();
-                            let content_close_focus = close_focus.clone();
-                            let panel = cx.new(|cx| {
-                                cx.observe(&owner, |_: &mut ProviderPanel, _, cx| cx.notify())
-                                    .detach();
-                                ProviderPanel {
-                                    owner: owner.clone(),
-                                    close_focus: content_close_focus,
-                                    bulk_focus: cx.focus_handle(),
-                                    refresh_focus: HashMap::new(),
-                                }
-                            });
-                            let locale = paw.locale;
-                            window.open_dialog(cx, move |dialog, _, _| {
-                                dialog
-                                    .title(locale.message(Message::Providers))
-                                    .w(px(640.))
-                                    .bg(rgb(SURFACE))
-                                    .text_color(rgb(INK))
-                                    .close_button(false)
-                                    .child(panel.clone())
-                                    .footer(
-                                        div().key_context(PROVIDER_PANEL_CONTEXT).child(
-                                            semantic_secondary_button(
-                                                "provider-panel-close",
-                                                locale.message(Message::CloseConnection),
-                                            )
-                                            .track_focus(&close_focus)
-                                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                                        ),
-                                    )
-                            });
-                        })),
-                )
-                .when_some(self.snapshot.refreshing_provider.as_ref(), |row, name| {
-                    row.child(div().text_sm().text_color(rgb(FAINT)).child(format!(
-                        "{} {name}",
-                        self.locale.message(Message::ProviderRefreshing),
-                    )))
-                });
-            let toolbar = div()
-                .flex()
-                .gap_2()
-                .when(viewport.width < px(950.), |bar| bar.flex_col())
-                .when(viewport.width >= px(950.), |bar| bar.items_center())
-                .child(filter)
-                .child(controls);
+                .children(jump_menu),
+            );
             let page = div()
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(toolbar)
+                .when(self.proxy_search_open || !query.is_empty(), |page| {
+                    page.child(self.proxy_search_row(count, !query.is_empty(), cx))
+                })
+                .when_some(self.snapshot.refreshing_provider.as_ref(), |page, name| {
+                    page.child(div().text_sm().text_color(rgb(FAINT)).child(format!(
+                        "{} {name}",
+                        self.locale.message(Message::ProviderRefreshing),
+                    )))
+                })
                 .when(self.snapshot.inventory_stale || inventory.provider_error.is_some(), |page| {
                     page.child(div().text_sm().text_color(rgb(FAINT)).child(
                         match (self.snapshot.inventory_stale, self.locale) {
@@ -4742,7 +4662,7 @@ impl Paw {
                 page.children(groups)
             };
         }
-        let _ = (window, cx, navigator);
+        let _ = (window, cx, navigator, header_tools);
         #[cfg(any(target_os = "linux", windows))]
         if self.snapshot.apply_pending() {
             return proxy_apply_pending(self.locale);
@@ -6130,12 +6050,15 @@ impl Render for Paw {
             self.locate_route = None;
         }
         let mut proxy_navigator = None;
+        let mut proxy_header_tools = None;
         let body = match self.page {
             Page::Overview => self.overview(
                 home_dashboard::Layout::from_viewport(window.viewport_size().width, compact),
                 cx,
             ),
-            Page::Proxies => self.proxies(window, cx, &mut proxy_navigator),
+            Page::Proxies => {
+                self.proxies(window, cx, &mut proxy_navigator, &mut proxy_header_tools)
+            }
             Page::Profiles => self.profiles(cx),
             Page::Connections => self.connections(window.viewport_size().width, cx),
             Page::Rules => self.rules(cx),
@@ -6182,7 +6105,13 @@ impl Render for Paw {
                                     .child(self.locale.message(self.page.message())),
                             )
                             .child(if self.page == Page::Proxies {
-                                self.proxy_header(cx)
+                                div()
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(self.proxy_header(cx))
+                                    .children(proxy_header_tools)
                             } else {
                                 self.session_header_status()
                             }),
@@ -6230,7 +6159,7 @@ impl Render for Paw {
 
 #[cfg(any(target_os = "linux", windows))]
 impl Paw {
-    fn focus_page_filter(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn focus_page_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !page_filter_rendered(
             self.page,
             &self.snapshot,
@@ -6269,7 +6198,10 @@ impl Paw {
             return false;
         }
         let input = match self.page {
-            Page::Proxies => &self.search,
+            Page::Proxies => {
+                self.open_proxy_search(window, cx);
+                return true;
+            }
             Page::Profiles => &self.profile_filter,
             Page::Rules => &self.rule_filter,
             Page::Connections => &self.connection_filter,

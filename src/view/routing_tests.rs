@@ -3,8 +3,8 @@ use super::{Page, Paw, open, provider_refresh_button};
 use crate::preferences::Preferences;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled,
-    TestAppContext, Window, div,
+    AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement, ParentElement, Render,
+    Styled, TestAppContext, Window, div,
 };
 use meow_paw::{
     app::{Desktop, EngineStatus},
@@ -858,6 +858,7 @@ fn locating_the_selected_route_expands_its_group_and_scrolls(cx: &mut TestAppCon
         gpui_kit::base::Root::new(paw, window, cx)
     });
     let paw = holder.borrow_mut().take().unwrap();
+    ui.simulate_resize(gpui_kit::size(gpui_kit::px(1120.), gpui_kit::px(540.)));
     ui.update(|window, cx| {
         window.activate_window();
         window.render_frame(cx);
@@ -872,9 +873,14 @@ fn locating_the_selected_route_expands_its_group_and_scrolls(cx: &mut TestAppCon
         let paw = paw.read(cx);
         assert!(paw.expanded_groups.contains("Group A"));
         assert!(!paw.expanded_groups.contains("Group B"));
+        let scrolled = paw.proxy_group_scroll.offset().y;
+        let selected = window.find("proxy:Group A:60");
+        let center = selected.bounds().center();
+        assert_eq!(selected.checked(), Some(true));
         assert!(
-            paw.proxy_group_scroll.offset().y < starting - gpui_kit::px(200.),
-            "the selected deep candidate must scroll into view"
+            scrolled < starting && center.y > gpui_kit::px(65.)
+                && center.y < window.viewport_size().height,
+            "the selected deep candidate must scroll into the visible pane: {starting:?} → {scrolled:?}, target {center:?}",
         );
         assert!(
             paw.locate_route.is_none(),
@@ -1646,5 +1652,70 @@ fn profile_file_picker_and_pending_rule_read_publish_native_semantics(cx: &mut T
         assert!(!paw.read(cx).rule_sets_read_failed);
         window.press("shift-tab", cx);
         assert!(!focus.is_focused(window));
+    });
+}
+
+#[gpui_kit::test]
+fn compact_proxy_toolbar_search_opens_clears_and_restores_focus(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let holder = Rc::new(RefCell::new(None));
+    let holder2 = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Proxies, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        super::seed_proxy_fixture(&paw, cx);
+        *holder2.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        assert!(window.try_find("proxy-search-clear").is_none());
+        assert_eq!(
+            window.find("proxy-search-toggle").label(),
+            Some("Search proxy groups and nodes (Ctrl+F)"),
+        );
+        window.press("ctrl-f", cx);
+        window.render_frame(cx);
+        assert!(
+            paw.read(cx).proxy_search_open,
+            "shortcut did not open the search"
+        );
+        assert!(window.try_find("proxy-search-clear").is_some());
+        let input = paw.read(cx).search.clone();
+        assert!(input.focus_handle(cx).is_focused(window));
+        input.update(cx, |input, cx| input.set_value("no-such-group", window, cx));
+        window.render_frame(cx);
+        assert!(window.try_find("group:Daily Proxy").is_none());
+        assert!(window.try_find("proxy-search-clear").is_some());
+        assert_eq!(
+            window.find("proxy-search-clear").label(),
+            Some("Clear and close search"),
+        );
+        window.click("proxy-search-clear", cx);
+        window.render_frame(cx);
+        assert!(input.read(cx).value().is_empty());
+        assert!(window.try_find("proxy-search-clear").is_none());
+        assert_eq!(window.find("proxy-search-toggle").focused(), Some(true));
+
+        window.click("proxy-search-toggle", cx);
+        window.render_frame(cx);
+        assert!(input.focus_handle(cx).is_focused(window));
+        input.update(cx, |input, cx| input.set_value("Work", window, cx));
+        window.render_frame(cx);
+        assert!(window.try_find("group:Daily Proxy").is_none());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(input.read(cx).value().is_empty());
+        assert!(window.try_find("proxy-search-clear").is_none());
+        assert_eq!(window.find("proxy-search-toggle").focused(), Some(true));
     });
 }
