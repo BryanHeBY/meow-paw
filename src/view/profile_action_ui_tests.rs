@@ -229,3 +229,83 @@ fn local_path_disclosure_is_compact_reversible_and_owned_by_exact_profile(cx: &m
         assert_eq!(paw.read(cx).profile.as_ref(), Some(&right));
     });
 }
+
+#[gpui_kit::test]
+fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mut TestAppContext) {
+    use meow_paw::{
+        subscription::Download,
+        subscription_store::{RefreshPolicy, SubscriptionStore},
+    };
+
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().unwrap();
+    let current = temp.path().join("Current.yaml");
+    std::fs::write(&current, "mode: direct\n").unwrap();
+    let mut preferences = Preferences::discover(false).0;
+    preferences.remember(false, &current).unwrap();
+    let holder = Rc::new(RefCell::new(None));
+    let capture = holder.clone();
+    let running = current.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            Some(running.clone()),
+            (Page::Profiles, Locale::En),
+            false,
+            (preferences, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| {
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
+            paw.snapshot.profile = Some(running);
+            paw.subscription_entry_open = true;
+            paw.subscription_busy = true;
+        });
+        *capture.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    let mut store = SubscriptionStore::new(temp.path().join("subscriptions"));
+    let marker = "fixture-only-marker";
+    let url = format!("https://127.0.0.1/profile?token={marker}");
+    let id = store
+        .import(
+            &url,
+            Download {
+                yaml: "proxies: [{name: Fixture, type: direct}]\n".into(),
+                suggested_interval_minutes: Some(120),
+            },
+            RefreshPolicy::default(),
+        )
+        .unwrap();
+    let path = store.record_path(id);
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        let input = paw.read(cx).subscription_url.clone().unwrap();
+        input.update(cx, |input, cx| input.set_value(url, window, cx));
+        paw.update(cx, |paw, cx| {
+            paw.finish_subscription_import(
+                Ok((path.clone(), store.metadata(id).ok())),
+                paw.subscription_url_revision,
+                Some(window),
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        let state = paw.read(cx);
+        assert!(!state.subscription_entry_open);
+        assert!(input.read(cx).value().is_empty());
+        assert_eq!(state.subscription_paths, vec![path]);
+        assert_eq!(state.subscription_notice, Some(Message::SubscriptionSaved));
+        assert_eq!(state.profile.as_ref(), Some(&current));
+        assert_eq!(state.snapshot.profile.as_ref(), Some(&current));
+        assert!(state.snapshot.applying_profile.is_none());
+        assert!(
+            gpui_kit::base::test_support::texts(window)
+                .iter()
+                .all(|text| !text.text().contains(marker))
+        );
+    });
+}

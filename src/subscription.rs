@@ -37,14 +37,19 @@ pub struct Download {
 
 pub fn fetch(input: &str) -> Result<Download, DownloadError> {
     let url = parse_url(input)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent = fetch_client_builder().build().into();
+    fetch_with(&agent, &url)
+}
+
+fn fetch_client_builder() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(4)
         .timeout_global(Some(Duration::from_secs(20)))
-        .build()
-        .into();
-    fetch_with(&agent, &url)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod https_import_test;
 
 pub(crate) fn parse_url(input: &str) -> Result<Url, DownloadError> {
     let url = Url::parse(input.trim()).map_err(|_| DownloadError::InvalidUrl)?;
