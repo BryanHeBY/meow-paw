@@ -70,3 +70,12 @@ content (with a mapped blank-window negative control), then checks clean
 native close without starting Meow. This
 is a software X11 startup check only, not an Omarchy, Hyprland, hardware GPU,
 tray, portal, proxy or TUN acceptance test.
+
+The optional `exercise_bundled_core` input keeps that empty startup check
+and then opens Home with a fresh synthetic local profile. It clicks Start,
+requires Paw's own child to be the installed sibling Meow, and checks that
+child's loopback listener actually proxies HTTP to a private loopback origin.
+It then clicks Stop and requires the child and listener to disappear before
+closing Paw. It never sets `MEOW_BIN`, contacts the internet, or enables
+system proxy or TUN. Leave the option off when testing older artifacts
+whose Home controls differ.

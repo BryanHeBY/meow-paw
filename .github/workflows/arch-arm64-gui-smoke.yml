@@ -20,6 +20,11 @@ on:
         required: true
         type: string
 
+      exercise_bundled_core:
+        description: Also start and stop bundled Meow with a synthetic loopback profile
+        type: boolean
+        default: false
+
 permissions:
   contents: read
   actions: read
@@ -44,4 +49,5 @@ jobs:
           PAW_PRODUCER_ARTIFACT: ${{ inputs.producer_artifact }}
           PAW_EXPECTED_SHA: ${{ inputs.paw_sha }}
           PAW_EXPECTED_CORE: ${{ inputs.core_sha }}
+          PAW_SMOKE_BUNDLED_CORE: ${{ inputs.exercise_bundled_core }}
         run: bash packaging/arch/installed-gui-ci.sh

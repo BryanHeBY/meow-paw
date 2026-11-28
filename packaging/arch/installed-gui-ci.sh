@@ -7,6 +7,8 @@ set -euo pipefail
 }
 : "${RUNNER_TEMP:?}" "${PAW_PRODUCER_RUN:?}" "${PAW_PRODUCER_ARTIFACT:?}"
 : "${PAW_EXPECTED_SHA:?}" "${PAW_EXPECTED_CORE:?}" "${GH_TOKEN:?}"
+smoke_core=${PAW_SMOKE_BUNDLED_CORE:-false}
+[[ $smoke_core == true || $smoke_core == false ]]
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"
 work=$(mktemp -d "$RUNNER_TEMP/paw-arm-gui.XXXXXXXX")
@@ -42,9 +44,9 @@ archrun useradd --create-home --shell /bin/bash smoke
 # Finish the installed package check and use X11 in a stricter namespace:
 # no external interface, devices, host user sockets or producer credentials.
 sudo unshare --fork --pid --ipc --uts --mount --net --propagation private \
-  bash --noprofile --norc -se -- "$root" "$package" <<'PRIVATE'
+  bash --noprofile --norc -se -- "$root" "$package" "$smoke_core" <<'PRIVATE'
 set -euo pipefail
-root=$1 package=$2
+root=$1 package=$2 smoke_core=$3
 ip link set lo up
 [[ $(ip -o link show | wc -l) -eq 1 ]]
 mount -t proc proc "$root/proc"
@@ -71,6 +73,7 @@ chroot "$root" /usr/bin/runuser -u smoke -- /usr/bin/env -i \
   XDG_STATE_HOME=/home/smoke/state XDG_RUNTIME_DIR=/home/smoke/run \
   DBUS_SESSION_BUS_ADDRESS=unix:path=/run/no-session-bus \
   DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/no-system-bus \
+  PAW_SMOKE_BUNDLED_CORE="$smoke_core" \
   VK_DRIVER_FILES="${icds[0]}" LIBGL_ALWAYS_SOFTWARE=1 PYTHONDONTWRITEBYTECODE=1 \
   /usr/bin/xvfb-run -a -s '-screen 0 1280x900x24 -nolisten tcp' \
   /usr/bin/python -B /gui-smoke/installed-gui-smoke.py
