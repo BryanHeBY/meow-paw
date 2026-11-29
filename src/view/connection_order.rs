@@ -1,6 +1,54 @@
 use super::{connection_transport, destination_label, route_matches};
-use meow_paw::{engine::controller::Connection, i18n::Message};
+use meow_paw::{
+    engine::controller::Connection,
+    i18n::{Locale, Message},
+};
 use std::cmp::Reverse;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ConnectionProtocol {
+    #[default]
+    All,
+    Tcp,
+    Udp,
+}
+
+impl ConnectionProtocol {
+    pub(super) fn next(self) -> Self {
+        match self {
+            Self::All => Self::Tcp,
+            Self::Tcp => Self::Udp,
+            Self::Udp => Self::All,
+        }
+    }
+
+    pub(super) fn label(self, locale: Locale) -> &'static str {
+        match (self, locale) {
+            (Self::All, Locale::En) => "Protocol: All",
+            (Self::All, Locale::ZhCn) => "协议：全部",
+            (Self::Tcp, Locale::En) => "Protocol: TCP",
+            (Self::Tcp, Locale::ZhCn) => "协议：TCP",
+            (Self::Udp, Locale::En) => "Protocol: UDP",
+            (Self::Udp, Locale::ZhCn) => "协议：UDP",
+        }
+    }
+
+    pub(super) fn matches(self, c: &Connection) -> bool {
+        match self {
+            Self::All => true,
+            Self::Tcp => c
+                .metadata
+                .network
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case("tcp")),
+            Self::Udp => c
+                .metadata
+                .network
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case("udp")),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum ConnectionOrder {
@@ -69,12 +117,15 @@ pub(super) fn matching_connections<'a>(
     connections: impl Iterator<Item = &'a Connection>,
     query: &str,
     order: ConnectionOrder,
+    protocol: ConnectionProtocol,
 ) -> Vec<ConnectionListRow<'a>> {
     let mut rows: Vec<_> = connections
         .enumerate()
         .filter_map(|(index, connection)| {
             let (destination, route) = labels(connection);
-            matches_labels(connection, &destination, &route, query).then_some(ConnectionListRow {
+            (protocol.matches(connection)
+                && matches_labels(connection, &destination, &route, query))
+            .then_some(ConnectionListRow {
                 index,
                 connection,
                 destination,
@@ -129,7 +180,7 @@ mod tests {
             row("unspecified", "", None, None),
         ];
         let indices = |order| {
-            matching_connections(sample.iter(), "", order)
+            matching_connections(sample.iter(), "", order, ConnectionProtocol::All)
                 .into_iter()
                 .map(|row| row.index)
                 .collect::<Vec<_>>()
@@ -138,7 +189,12 @@ mod tests {
         assert_eq!(indices(ConnectionOrder::Destination), [1, 2, 0, 3]);
         assert_eq!(indices(ConnectionOrder::TotalData), [0, 1, 2, 3]);
 
-        let filtered = matching_connections(sample.iter(), "alpha", ConnectionOrder::Destination);
+        let filtered = matching_connections(
+            sample.iter(),
+            "alpha",
+            ConnectionOrder::Destination,
+            ConnectionProtocol::All,
+        );
         assert_eq!(
             filtered.iter().map(|row| row.index).collect::<Vec<_>>(),
             [1, 2]
@@ -146,6 +202,63 @@ mod tests {
         assert!(std::ptr::eq(filtered[1].connection, &sample[2]));
         assert_eq!(filtered[1].connection.id, "duplicate");
         assert_eq!(filtered[1].destination, "ALPHA");
+    }
+
+    #[test]
+    fn protocol_and_text_compose_with_stable_order_for_either_list() {
+        let mut sample = [
+            row("tcp-z", "match-z", Some(1), Some(1)),
+            row("udp", "match-a", Some(5), Some(5)),
+            row("tcp-a", "match-a", Some(5), Some(5)),
+            row("missing", "match-b", None, None),
+            row("unknown", "match-c", None, None),
+            row("other", "other", Some(0), Some(0)),
+        ];
+        for (row, network) in sample.iter_mut().zip([
+            Some("TcP"),
+            Some("uDp"),
+            Some("TCP"),
+            None,
+            Some("quic"),
+            Some("tcp"),
+        ]) {
+            row.metadata.network = network.map(str::to_owned);
+        }
+        {
+            let rows = &sample[..];
+            let indices = |query, protocol, order| {
+                matching_connections(rows.iter(), query, order, protocol)
+                    .iter()
+                    .map(|row| row.index)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                indices("", ConnectionProtocol::All, ConnectionOrder::Original),
+                [0, 1, 2, 3, 4, 5]
+            );
+            assert_eq!(
+                indices(
+                    "match",
+                    ConnectionProtocol::Tcp,
+                    ConnectionOrder::Destination
+                ),
+                [2, 0]
+            );
+            assert_eq!(
+                indices("match", ConnectionProtocol::Udp, ConnectionOrder::Original),
+                [1]
+            );
+            assert_eq!(
+                indices("", ConnectionProtocol::Tcp, ConnectionOrder::TotalData),
+                [2, 0, 5]
+            );
+            assert_eq!(
+                indices("match", ConnectionProtocol::All, ConnectionOrder::Original),
+                [0, 1, 2, 3, 4]
+            );
+        }
+        assert_eq!(ConnectionProtocol::All.label(Locale::En), "Protocol: All");
+        assert_eq!(ConnectionProtocol::All.label(Locale::ZhCn), "协议：全部");
     }
 
     #[test]
@@ -159,7 +272,12 @@ mod tests {
             row("above-max", "f", Some(1), Some(u64::MAX)),
             row("second-zero", "g", Some(0), Some(0)),
         ];
-        let ordered = matching_connections(sample.iter(), "", ConnectionOrder::TotalData);
+        let ordered = matching_connections(
+            sample.iter(),
+            "",
+            ConnectionOrder::TotalData,
+            ConnectionProtocol::All,
+        );
         assert_eq!(
             ordered.into_iter().map(|row| row.index).collect::<Vec<_>>(),
             [1, 5, 4, 2, 6, 0, 3],

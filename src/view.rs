@@ -38,7 +38,9 @@ mod connection_order;
 #[cfg(any(target_os = "linux", windows))]
 mod connection_table;
 #[cfg(any(target_os = "linux", windows))]
-use connection_order::{ConnectionOrder, matches_connection, matching_connections};
+use connection_order::{
+    ConnectionOrder, ConnectionProtocol, matches_connection, matching_connections,
+};
 
 const BG: u32 = 0xeff2f6;
 const CHROME: u32 = 0xf8faff;
@@ -576,6 +578,10 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", windows))]
     connection_order: ConnectionOrder,
     #[cfg(any(target_os = "linux", windows))]
+    connection_protocol: ConnectionProtocol,
+    #[cfg(any(target_os = "linux", windows))]
+    connection_protocol_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
     connection_order_focus: FocusHandle,
     #[cfg(any(target_os = "linux", windows))]
     connection_close_review: Option<std::sync::Arc<connection_close_review::MatchingReview>>,
@@ -996,6 +1002,10 @@ pub fn open(
             _connection_filter_changes: connection_filter_changes,
             #[cfg(any(target_os = "linux", windows))]
             connection_order: ConnectionOrder::default(),
+            #[cfg(any(target_os = "linux", windows))]
+            connection_protocol: ConnectionProtocol::default(),
+            #[cfg(any(target_os = "linux", windows))]
+            connection_protocol_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", windows))]
             connection_order_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", windows))]
@@ -4775,7 +4785,9 @@ impl Paw {
                         .value()
                         .trim()
                         .to_lowercase();
-                    row.is_some_and(|row| matches_connection(row, &query))
+                    row.is_some_and(|row| {
+                        self.connection_protocol.matches(row) && matches_connection(row, &query)
+                    })
                 });
         if !visible {
             self.connection_detail = None;
@@ -4806,6 +4818,7 @@ impl Paw {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.active_connections_tab_focus.focus(window, cx);
                 if this.closed_connections_open {
+                    this.connection_close_review = None;
                     this.connection_detail = None;
                     this.connection_detail_return = None;
                 }
@@ -4823,6 +4836,7 @@ impl Paw {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.closed_connections_tab_focus.focus(window, cx);
                 if !this.closed_connections_open {
+                    this.connection_close_review = None;
                     this.connection_detail = None;
                     this.connection_detail_return = None;
                 }
@@ -4865,16 +4879,19 @@ impl Paw {
                 rows.iter().map(|(_, row)| *row),
                 &query,
                 self.connection_order,
+                self.connection_protocol,
             );
-            let filtered_count = (!query.is_empty()).then(|| {
-                if self.closed_connections_open {
-                    self.locale
-                        .closed_connection_count(results.len(), rows.len(), true)
-                } else {
-                    self.locale
-                        .connection_match_count(results.len(), rows.len())
-                }
-            });
+            let filtered_count = (!query.is_empty()
+                || self.connection_protocol != ConnectionProtocol::All)
+                .then(|| {
+                    if self.closed_connections_open {
+                        self.locale
+                            .closed_connection_count(results.len(), rows.len(), true)
+                    } else {
+                        self.locale
+                            .connection_match_count(results.len(), rows.len())
+                    }
+                });
             let order = semantic_secondary_button(
                 "connection-order",
                 self.locale.message(self.connection_order.message()),
@@ -4889,6 +4906,21 @@ impl Paw {
                 this.connection_order = this.connection_order.next();
                 cx.notify();
             }));
+            let protocol = semantic_secondary_button(
+                "connection-protocol",
+                self.connection_protocol.label(self.locale),
+            )
+            .flex_shrink_0()
+            .track_focus(&self.connection_protocol_focus)
+            .on_click(cx.listener(|this, event, window, cx| {
+                if matches!(event, ClickEvent::Keyboard(_)) {
+                    cx.stop_propagation();
+                }
+                this.connection_protocol_focus.focus(window, cx);
+                this.connection_protocol = this.connection_protocol.next();
+                this.connection_close_review = None;
+                cx.notify();
+            }));
             let toolbar = toolbar
                 .child(
                     div()
@@ -4901,7 +4933,23 @@ impl Paw {
                 .when_some(filtered_count, |toolbar, count| {
                     toolbar.child(chip(count, BLUE, SOFT_BLUE))
                 })
+                .child(protocol)
                 .child(order)
+                .when(
+                    query.is_empty()
+                        && self.connection_protocol != ConnectionProtocol::All
+                        && !self.closed_connections_open,
+                    |toolbar| {
+                        toolbar.child(div().text_xs().text_color(rgb(FAINT)).child(
+                            match self.locale {
+                                Locale::En => {
+                                    "Enter a search to review closing matching connections."
+                                }
+                                Locale::ZhCn => "输入搜索内容后可查看并关闭匹配的连接。",
+                            },
+                        ))
+                    },
+                )
                 .children(self.matching_close_action(&query, &results, cx));
             let layout = connection_table::Layout::for_viewport(viewport);
             let selected_index = self.connection_detail.as_ref().and_then(|selection| {
@@ -8236,7 +8284,9 @@ mod tests {
     #[test]
     #[cfg(any(target_os = "linux", windows))]
     fn connection_filter_matches_destination_route_rule_and_transport_for_any_pane() {
-        use super::{ConnectionOrder, matches_connection, matching_connections};
+        use super::{
+            ConnectionOrder, ConnectionProtocol, matches_connection, matching_connections,
+        };
         use meow_paw::engine::controller::{Connection, Metadata};
         use serde_json::json;
 
@@ -8262,7 +8312,14 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let search = |query| matching_connections(rows.iter(), query, ConnectionOrder::Original);
+        let search = |query| {
+            matching_connections(
+                rows.iter(),
+                query,
+                ConnectionOrder::Original,
+                ConnectionProtocol::All,
+            )
+        };
         for query in ["example.test:443", "proxy / 出口", "domain-suffix", "tcp"] {
             let results = search(query);
             assert_eq!(results.len(), 1);

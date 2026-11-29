@@ -6,25 +6,55 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub(super) struct MatchingReview {
     query: String,
+    protocol: ConnectionProtocol,
     command: CloseMatching,
     destinations: Vec<String>,
 }
 
+fn matching_scope_is_current(
+    active: bool,
+    query: &str,
+    protocol: ConnectionProtocol,
+    reviewed_query: &str,
+    reviewed_protocol: ConnectionProtocol,
+) -> bool {
+    active && !query.is_empty() && query == reviewed_query && protocol == reviewed_protocol
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_scope_requires_same_active_nonblank_query_and_protocol() {
+        let current = |active, query, protocol| {
+            matching_scope_is_current(active, query, protocol, "example", ConnectionProtocol::Tcp)
+        };
+        assert!(current(true, "example", ConnectionProtocol::Tcp));
+        assert!(!current(false, "example", ConnectionProtocol::Tcp));
+        assert!(!current(true, "", ConnectionProtocol::Tcp));
+        assert!(!current(true, "other", ConnectionProtocol::Tcp));
+        assert!(!current(true, "example", ConnectionProtocol::All));
+        assert!(!current(true, "example", ConnectionProtocol::Udp));
+    }
+}
+
 impl Paw {
     fn can_confirm_matching(&self, review: &MatchingReview, cx: &App) -> bool {
-        self.page == Page::Connections
-            && !self.closed_connections_open
-            && !self.quit_pending()
-            && self
+        matching_scope_is_current(
+            self.page == Page::Connections && !self.closed_connections_open && !self.quit_pending(),
+            &self
                 .connection_filter
                 .read(cx)
                 .value()
                 .trim()
-                .to_lowercase()
-                == review.query
-            && self
-                .snapshot
-                .can_confirm_matching_connections(&review.command)
+                .to_lowercase(),
+            self.connection_protocol,
+            &review.query,
+            review.protocol,
+        ) && self
+            .snapshot
+            .can_confirm_matching_connections(&review.command)
     }
 
     pub(super) fn expire_matching_review(&mut self, cx: &App) {
@@ -63,6 +93,7 @@ impl Paw {
         let pending = self.snapshot.close_matching == Some(CloseMatchingProgress::Running);
         let review = command.map(|command| MatchingReview {
             query: query.to_owned(),
+            protocol: self.connection_protocol,
             command,
             destinations: results.iter().map(|row| row.destination.clone()).collect(),
         });

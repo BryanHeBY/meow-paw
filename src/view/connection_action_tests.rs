@@ -323,3 +323,87 @@ fn actual_connection_table_shows_truthful_transfer_totals_in_both_layouts(cx: &m
         assert!(window.try_find(("connection-row-upload", 1usize)).is_none());
     });
 }
+
+#[gpui_kit::test]
+fn protocol_control_filters_and_retains_focus_across_tabs_and_widths(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    use meow_paw::{
+        app::EngineStatus,
+        engine::controller::{Connection, Metadata},
+    };
+    cx.update(gpui_kit::init);
+    let holder = Rc::new(RefCell::new(None));
+    let saved = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Connections, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| {
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 1234 };
+            paw.snapshot.connections = Some(Arc::new(
+                [Some("tCp"), Some("UDP"), None, Some("other")]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, network)| Connection {
+                        id: format!("row-{i}"),
+                        metadata: Metadata {
+                            host: "match.invalid".into(),
+                            network: network.map(str::to_owned),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    })
+                    .collect(),
+            ));
+        });
+        saved.replace(Some(paw.clone()));
+        let rows = cx.new(|_| ConnectionRows(paw));
+        gpui_kit::base::Root::new(rows, window, cx)
+    });
+    let paw = holder.take().unwrap();
+    for width in [760., 1120.] {
+        ui.simulate_resize(size(px(width), px(738.)));
+        ui.update(|window, cx| {
+            window.activate_window();
+            paw.update(cx, |paw, _| {
+                paw.connection_protocol = super::ConnectionProtocol::All
+            });
+            window.render_frame(cx);
+            let focus = paw.read(cx).connection_protocol_focus.clone();
+            focus.focus(window, cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("connection-protocol").label(),
+                Some("Protocol: TCP")
+            );
+            assert_eq!(window.focused(cx).as_ref(), Some(&focus));
+            assert!(window.try_find(("connection-details", 0usize)).is_some());
+            assert!(window.try_find(("connection-details", 1usize)).is_none());
+            assert!(window.try_find("connections-close-matching").is_none());
+            window.press("space", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("connection-protocol").label(),
+                Some("Protocol: UDP")
+            );
+            assert!(window.try_find(("connection-details", 1usize)).is_some());
+            assert!(window.try_find(("connection-details", 2usize)).is_none());
+            window.click("connections-closed-tab", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("connection-protocol").label(),
+                Some("Protocol: UDP")
+            );
+            window.click("connections-active-tab", cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("connection-details", 1usize)).is_some());
+        });
+    }
+}
