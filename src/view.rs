@@ -27,6 +27,8 @@ mod profiles_layout;
 mod proxy_group_navigation;
 #[cfg(any(target_os = "linux", windows))]
 mod proxy_toolbar;
+#[cfg(any(target_os = "linux", windows))]
+mod rule_provider_refresh;
 mod session_affordance;
 #[cfg(any(target_os = "linux", windows))]
 mod system_proxy_control;
@@ -1697,6 +1699,11 @@ impl Paw {
     #[cfg(any(target_os = "linux", windows))]
     fn rule_sets(&self, cx: &mut Context<Self>) -> Div {
         let pending = self.snapshot.rule_provider_pending;
+        let refreshing = matches!(
+            self.snapshot.rule_provider_refresh,
+            meow_paw::app::RuleProviderRefresh::Queued(_)
+                | meow_paw::app::RuleProviderRefresh::Running(_)
+        );
         let read = subscription_button(
             "read-rule-sets",
             self.locale.message(if pending {
@@ -1708,7 +1715,7 @@ impl Paw {
             cx,
         )
         .track_focus(&self.rule_sets_read_focus)
-        .disabled(pending)
+        .disabled(pending || refreshing)
         .when(pending, |read| read.opacity(0.65))
         .on_click(cx.listener(|this, _, _, cx| {
             if this.snapshot.rule_provider_pending {
@@ -1741,7 +1748,7 @@ impl Paw {
                 div()
                     .text_sm()
                     .text_color(rgb(FAINT))
-                    .child(self.locale.message(Message::RuleSetsReadOnly)),
+                    .child(self.locale.message(Message::RuleSetRefreshScope)),
             );
         if self.rule_sets_read_failed || self.snapshot.rule_provider_error.is_some() {
             panel = panel.child(
@@ -1770,38 +1777,52 @@ impl Paw {
                     .text_color(rgb(FAINT))
                     .child(self.locale.message(Message::RuleSetsEmpty)),
             ),
-            Some(providers) => panel.children(providers.iter().map(|(name, provider)| {
-                let hidden = self.locale.message(Message::RuleSetRedacted);
-                let safe = |value: &str| safe_rule_set_text(value, hidden);
-                let mut details = format!(
-                    "{} / {} · {}: {}",
-                    safe(&provider.behavior),
-                    safe(&provider.format),
-                    self.locale.message(Message::RuleSetSource),
-                    safe(&provider.vehicle_type)
-                );
-                if let Some(count) = provider.rule_count {
-                    details.push_str(&format!(
-                        " · {}: {}",
-                        self.locale.message(Message::RuleSetCount),
-                        count
-                    ));
-                }
-                if let Some(updated) = &provider.updated_at {
-                    details.push_str(&format!(
-                        " · {}: {}",
-                        self.locale.message(Message::RuleSetUpdated),
-                        safe(updated)
-                    ));
-                }
-                div()
-                    .border_t_1()
-                    .border_color(rgb(LINE))
-                    .pt_2()
-                    .min_w_0()
-                    .child(div().font_weight(FontWeight::MEDIUM).child(safe(name)))
-                    .child(div().text_sm().text_color(rgb(FAINT)).child(details))
-            })),
+            Some(providers) => panel.children(providers.iter().enumerate().map(
+                |(index, (name, provider))| {
+                    let hidden = self.locale.message(Message::RuleSetRedacted);
+                    let safe = |value: &str| safe_rule_set_text(value, hidden);
+                    let mut details = format!(
+                        "{} / {} · {}: {}",
+                        safe(&provider.behavior),
+                        safe(&provider.format),
+                        self.locale.message(Message::RuleSetSource),
+                        safe(&provider.vehicle_type)
+                    );
+                    if let Some(count) = provider.rule_count {
+                        details.push_str(&format!(
+                            " · {}: {}",
+                            self.locale.message(Message::RuleSetCount),
+                            count
+                        ));
+                    }
+                    if let Some(updated) = &provider.updated_at {
+                        details.push_str(&format!(
+                            " · {}: {}",
+                            self.locale.message(Message::RuleSetUpdated),
+                            safe(updated)
+                        ));
+                    }
+                    let label = safe(name);
+                    let refresh = self.rule_set_refresh(name, &label, index, cx);
+                    div()
+                        .border_t_1()
+                        .border_color(rgb(LINE))
+                        .pt_2()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .justify_between()
+                                .gap_2()
+                                .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(label))
+                                .child(refresh),
+                        )
+                        .child(div().text_sm().text_color(rgb(FAINT)).child(details))
+                        .children(self.rule_set_refresh_feedback(name))
+                },
+            )),
         }
     }
 

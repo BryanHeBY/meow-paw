@@ -317,7 +317,7 @@ pub enum Message {
     RuleSets,
     ReadRuleSets,
     ReadingRuleSets,
-    RuleSetsReadOnly,
+    RuleSetRefreshScope,
     RuleSetsNotLoaded,
     RuleSetsEmpty,
     RuleSetsUnavailable,
@@ -913,7 +913,9 @@ fn english(key: Message) -> &'static str {
         Message::RuleSets => "Rule sets",
         Message::ReadRuleSets => "Read rule sets",
         Message::ReadingRuleSets => "Reading rule sets…",
-        Message::RuleSetsReadOnly => "Read-only · This list does not update providers.",
+        Message::RuleSetRefreshScope => {
+            "Refresh a remote (HTTP) or local file rule set without reloading the profile. Inline rule sets cannot be refreshed."
+        }
         Message::RuleSetsNotLoaded => "Rule sets have not been loaded.",
         Message::RuleSetsEmpty => "No rule sets found.",
         Message::RuleSetsUnavailable => "Could not read rule sets from the controller.",
@@ -1286,7 +1288,9 @@ fn chinese(key: Message) -> &'static str {
         Message::RuleSets => "规则集",
         Message::ReadRuleSets => "读取规则集",
         Message::ReadingRuleSets => "正在读取规则集…",
-        Message::RuleSetsReadOnly => "只读 · 此列表不会更新提供者。",
+        Message::RuleSetRefreshScope => {
+            "可刷新 HTTP 或本地文件规则集，无需重载配置。内联规则集无法刷新。"
+        }
         Message::RuleSetsNotLoaded => "尚未加载规则集。",
         Message::RuleSetsEmpty => "未找到规则集。",
         Message::RuleSetsUnavailable => "无法从控制器读取规则集。",
@@ -1767,9 +1771,9 @@ mod tests {
                 "正在读取规则集…",
             ),
             (
-                Message::RuleSetsReadOnly,
-                "Read-only · This list does not update providers.",
-                "只读 · 此列表不会更新提供者。",
+                Message::RuleSetRefreshScope,
+                "Refresh a remote (HTTP) or local file rule set without reloading the profile. Inline rule sets cannot be refreshed.",
+                "可刷新 HTTP 或本地文件规则集，无需重载配置。内联规则集无法刷新。",
             ),
             (
                 Message::RuleSetsNotLoaded,

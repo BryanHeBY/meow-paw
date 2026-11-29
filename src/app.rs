@@ -1,9 +1,11 @@
 //! Window-independent application state for the first managed desktop workflow.
 
 mod close_matching;
+mod rule_provider_refresh;
 mod system_proxy;
 mod telemetry;
 pub use close_matching::{CLOSE_MATCHING_LIMIT, CloseMatching, CloseMatchingProgress};
+pub use rule_provider_refresh::{RuleProviderRefresh, RuleProviderRefreshOutcome};
 pub use system_proxy::ProxyState;
 use system_proxy::{ProxyAction, ProxyControl};
 use telemetry::Telemetry;
@@ -495,6 +497,7 @@ pub struct Snapshot {
     pub rule_provider_error: Option<String>,
     /// A requested read is running or waiting for an older session's read to finish.
     pub rule_provider_pending: bool,
+    pub rule_provider_refresh: RuleProviderRefresh,
     pub logs: Option<LogHistory>,
     pub traffic: Option<Traffic>,
     pub traffic_history: TrafficHistory,
@@ -1171,6 +1174,21 @@ impl Desktop {
         self.send(Command::ReadRuleProviders)
     }
 
+    pub fn refresh_rule_provider(&self, epoch: u64, name: &str) -> io::Result<()> {
+        let mut snapshot = self.snapshot.lock().expect("snapshot poisoned");
+        if self.stop.load(Ordering::Acquire)
+            || self.quit.load(Ordering::Acquire)
+            || !rule_provider_refresh::reserve(&mut snapshot, epoch, name)
+        {
+            return Err(Error::new(
+                ErrorKind::WouldBlock,
+                "Rule set is no longer refreshable or the session is busy",
+            ));
+        }
+        snapshot.revision = snapshot.revision.wrapping_add(1);
+        Ok(())
+    }
+
     pub fn close_connection(&self, epoch: u64, id: String) -> io::Result<()> {
         let s = self.snapshot.lock().expect("snapshot poisoned");
         validate_connection_close(
@@ -1203,7 +1221,8 @@ impl Desktop {
             s.apply_reservation = None;
             s.group_probe = None;
             s.unlock.reset();
-            clear_rule_provider_state(s);
+            clear_rule_provider_read_state(s);
+            s.rule_provider_refresh.cancel_queued();
         });
     }
 
@@ -1222,6 +1241,12 @@ impl Desktop {
             return Err(Error::new(
                 ErrorKind::WouldBlock,
                 PROVIDER_REFRESH_UNCERTAIN,
+            ));
+        }
+        if s.rule_provider_refresh.blocks_apply() {
+            return Err(Error::new(
+                ErrorKind::WouldBlock,
+                RULE_PROVIDER_REFRESH_BUSY,
             ));
         }
         if s.apply_reservation.is_some() {
@@ -1303,6 +1328,7 @@ fn run(
     let mut refresh_job: Option<ProviderRefreshJob> = None;
     let (rule_provider_tx, rule_provider_rx) = mpsc::channel();
     let mut rule_provider_inflight = None;
+    let mut rule_provider_update = rule_provider_refresh::Worker::new();
     let (probe_tx, probe_rx) = mpsc::channel();
     let (unlock_tx, unlock_rx) = mpsc::channel();
     let mut probe_inflight = false;
@@ -1531,12 +1557,16 @@ fn run(
                     // In-place config apply keeps the same controller credential.
                     // An already-issued PUT cannot be recalled safely, so refuse
                     // apply rather than let it cross into the new config.
-                    if (refresh_inflight == Some(generation) || s.provider_refresh_uncertain)
+                    if (refresh_inflight == Some(generation)
+                        || s.provider_refresh_uncertain
+                        || s.rule_provider_refresh.blocks_apply())
                         && s.apply_reservation == Some(reservation)
                     {
                         s.apply_reservation = None;
                         s.action_error = Some(if s.provider_refresh_uncertain {
                             PROVIDER_REFRESH_UNCERTAIN.into()
+                        } else if s.rule_provider_refresh.blocks_apply() {
+                            RULE_PROVIDER_REFRESH_BUSY.into()
                         } else {
                             "A provider refresh is still finishing; try applying again.".into()
                         });
@@ -1814,6 +1844,8 @@ fn run(
         while let Ok(completion) = unlock_rx.try_recv() {
             change(snapshot, |s| s.unlock.finish(completion));
         }
+
+        rule_provider_update.poll(snapshot, session.as_ref(), generation, cancelled);
 
         while let Ok((epoch, result)) = rule_provider_rx.try_recv() {
             if release_rule_provider_read(&mut rule_provider_inflight, epoch) && !cancelled() {
@@ -2124,7 +2156,15 @@ fn clear_connection_history(snapshot: &mut Snapshot) {
     };
 }
 
+const RULE_PROVIDER_REFRESH_BUSY: &str =
+    "Rule refresh is still running or unconfirmed. Check Rule sets before applying.";
+
 fn clear_rule_provider_state(snapshot: &mut Snapshot) {
+    clear_rule_provider_read_state(snapshot);
+    snapshot.rule_provider_refresh = RuleProviderRefresh::Idle;
+}
+
+fn clear_rule_provider_read_state(snapshot: &mut Snapshot) {
     snapshot.rule_providers = None;
     snapshot.rule_provider_error = None;
     snapshot.rule_provider_pending = false;
@@ -2134,6 +2174,7 @@ fn begin_rule_provider_read(snapshot: &mut Snapshot, epoch: u64) -> bool {
     if epoch != snapshot.probe_epoch
         || !matches!(snapshot.engine, EngineStatus::Running { .. })
         || snapshot.rule_provider_pending
+        || rule_provider_refresh::is_active(snapshot)
     {
         return false;
     }

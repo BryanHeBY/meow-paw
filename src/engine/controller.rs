@@ -466,6 +466,26 @@ impl Controller {
             .providers)
     }
 
+    pub(crate) fn refresh_rule_provider(&self, name: &str) -> Result<(), ControllerError> {
+        if self.secret.is_empty() || !is_rule_provider_segment(name) {
+            return Err(ControllerError::InvalidResponse);
+        }
+        let url = self.endpoint(&["providers", "rules", name]);
+        let reply = self
+            .agent
+            .put(url.as_str())
+            .header("Authorization", format!("Bearer {}", self.secret))
+            .config()
+            .timeout_global(Some(Duration::from_secs(20)))
+            .build()
+            .send_empty()
+            .map_err(http_error)?;
+        if reply.status().as_u16() != 204 {
+            return Err(ControllerError::Status(reply.status().as_u16()));
+        }
+        Ok(())
+    }
+
     pub fn read_log_stream(
         &self,
         sink: impl FnMut(LogEntry),
@@ -592,6 +612,14 @@ fn is_log_idle_timeout(error: &std::io::Error) -> bool {
                 .and_then(|e| e.downcast_ref::<ureq::Error>()),
             Some(ureq::Error::Timeout(ureq::Timeout::PerRead))
         )
+}
+
+pub(crate) fn is_rule_provider_segment(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 512
+        && name != "."
+        && name != ".."
+        && !name.chars().any(char::is_control)
 }
 
 fn http_error(error: ureq::Error) -> ControllerError {
@@ -775,6 +803,34 @@ mod tests {
         worker.join().unwrap();
     }
 
+    #[test]
+    fn refreshes_only_the_encoded_rule_provider_and_requires_meow_204() {
+        let (ctl, worker) = fixture(vec![
+            ("PUT /providers/rules/a%2Fb%3Fkey%23tail HTTP/", "!"),
+            ("PUT /providers/rules/local HTTP/", "x"),
+            ("PUT /providers/rules/removed HTTP/", "missing"),
+            ("PUT /providers/rules/local HTTP/", "unexpected success"),
+        ]);
+        assert!(matches!(
+            ctl.refresh_rule_provider(".."),
+            Err(ControllerError::InvalidResponse)
+        ));
+        ctl.refresh_rule_provider("a/b?key#tail").unwrap();
+        assert!(matches!(
+            ctl.refresh_rule_provider("local"),
+            Err(ControllerError::Status(503))
+        ));
+        assert!(matches!(
+            ctl.refresh_rule_provider("removed"),
+            Err(ControllerError::Status(404))
+        ));
+        assert!(matches!(
+            ctl.refresh_rule_provider("local"),
+            Err(ControllerError::Status(200))
+        ));
+        worker.join().unwrap();
+    }
+
     fn fixture(
         responses: Vec<(&'static str, &'static str)>,
     ) -> (Controller, thread::JoinHandle<()>) {
@@ -786,6 +842,7 @@ mod tests {
                 let (status, body) = match body {
                     "!" => ("204 No Content", ""),
                     "x" => ("503 Service Unavailable", ""),
+                    "missing" => ("404 Not Found", ""),
                     body => ("200 OK", body),
                 };
                 let (mut stream, _) = listener.accept().unwrap();
