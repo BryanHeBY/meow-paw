@@ -4981,15 +4981,13 @@ impl Paw {
                 .flex()
                 .flex_wrap()
                 .items_center()
+                .gap_2();
+            let tabs = div()
+                .flex()
                 .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .flex_shrink_0()
-                        .child(active_tab)
-                        .child(closed_tab),
-                );
+                .flex_shrink_0()
+                .child(active_tab)
+                .child(closed_tab);
             let page = div().flex().flex_col().gap_3();
             let rows: Vec<_> = if self.closed_connections_open {
                 self.snapshot
@@ -5000,7 +4998,7 @@ impl Paw {
             } else if let Some(list) = &self.snapshot.connections {
                 list.iter().map(|row| (None, row)).collect()
             } else {
-                return page.child(toolbar).child(empty_state(
+                return page.child(toolbar.child(tabs)).child(empty_state(
                     self.locale.message(Message::LiveConnectionsUnavailable),
                     self.locale
                         .message(Message::LiveConnectionsUnavailableDetail),
@@ -5054,7 +5052,13 @@ impl Paw {
                 this.connection_close_review = None;
                 cx.notify();
             }));
-            let toolbar = toolbar
+            let search_and_tabs = div()
+                .flex()
+                .flex_1()
+                .min_w(px(328.))
+                .items_center()
+                .gap_2()
+                .child(tabs)
                 .child(
                     div()
                         .id("connections-filter-field")
@@ -5062,12 +5066,20 @@ impl Paw {
                         .flex_1()
                         .min_w(px(132.))
                         .child(Input::new(&self.connection_filter).cleanable(true)),
-                )
+                );
+            let filter_actions = div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_2()
                 .when_some(filtered_count, |toolbar, count| {
                     toolbar.child(chip(count, BLUE, SOFT_BLUE))
                 })
                 .child(protocol)
-                .child(order)
+                .child(order);
+            let toolbar = toolbar
+                .child(search_and_tabs)
+                .child(filter_actions)
                 .when(
                     query.is_empty()
                         && self.connection_protocol != ConnectionProtocol::All

@@ -1886,10 +1886,18 @@ fn connection_toolbar_keeps_counts_truthful_and_focusable(cx: &mut TestAppContex
             );
             let closed = window.find("connections-closed-tab").bounds();
             let search = window.find("connections-filter-field").bounds();
+            let protocol = window.find("connection-protocol").bounds();
             let sort = window.find("connection-order").bounds();
             assert!(search.size.width >= px(130.), "{width}px: {search:?}");
             assert!(closed.origin.x + closed.size.width <= search.origin.x);
-            assert!(search.origin.x + search.size.width <= sort.origin.x);
+            assert!(protocol.origin.x + protocol.size.width <= sort.origin.x);
+            assert!((protocol.origin.y - sort.origin.y).abs() <= px(6.));
+            let actions_on_next_row = search.origin.y + search.size.height <= protocol.origin.y;
+            if width >= 1120. || !actions_on_next_row {
+                assert!(search.origin.x + search.size.width <= protocol.origin.x);
+                assert!((search.origin.y - protocol.origin.y).abs() <= px(6.));
+            }
+            assert!(search.origin.x + search.size.width <= px(width));
             assert!(sort.origin.x + sort.size.width <= px(width));
             assert!(closed.origin.y <= search.origin.y + px(6.));
             assert!(search.origin.y <= closed.origin.y + px(6.));
