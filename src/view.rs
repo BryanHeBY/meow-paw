@@ -489,6 +489,10 @@ fn filter_logs<'a>(
         .collect()
 }
 
+// Bound decoration cost independently of log length and row count.
+#[cfg(any(target_os = "linux", windows))]
+const LOG_MATCH_HIGHLIGHT_LIMIT: usize = 64;
+
 // Match against the same combined, lowercased string as the filter. Map each
 // transformed character back to its complete source character so an expansion
 // such as İ -> i + combining dot never produces an invalid UTF-8 range.
@@ -515,6 +519,7 @@ fn log_match_ranges(
         .map(|(start, matched)| start..start + matched.len())
         .peekable();
     let mut transformed_offset = 0;
+    let mut highlight_count = 0;
     for (start, ch) in combined.char_indices() {
         let transformed_start = transformed_offset;
         transformed_offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
@@ -537,6 +542,11 @@ fn log_match_ranges(
                     {
                         last.end = last.end.max(range.end);
                     } else {
+                        // Let the final run finish, but leave later runs plain.
+                        if highlight_count == LOG_MATCH_HIGHLIGHT_LIMIT {
+                            return result;
+                        }
+                        highlight_count += 1;
                         ranges.push(range);
                     }
                 }
@@ -9003,6 +9013,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", windows))]
+    fn log_highlights_bound_fragmented_rows_without_limiting_filtering() {
+        use super::{LOG_MATCH_HIGHLIGHT_LIMIT, LogLevelFilter, filter_logs, log_match_ranges};
+        use meow_paw::engine::controller::LogEntry;
+
+        let mut entry = LogEntry {
+            time: "x x".into(),
+            level: "x x".into(),
+            message: "x ".repeat(8 * 1024),
+        };
+        let tail_start = entry.message.len();
+        entry.message.push_str("xyz-tail");
+        let ranges = log_match_ranges(&entry, "x");
+        assert_eq!(
+            ranges.iter().map(Vec::len).sum::<usize>(),
+            LOG_MATCH_HIGHLIGHT_LIMIT
+        );
+        assert_eq!(ranges[0].len() + ranges[1].len(), 4);
+        assert!(
+            ranges[2]
+                .iter()
+                .all(|range| entry.message.get(range.clone()) == Some("x"))
+        );
+        assert!(ranges[2].iter().all(|range| range.end <= tail_start));
+        let visible = filter_logs(
+            std::slice::from_ref(&entry),
+            "XYZ-tail",
+            LogLevelFilter::All,
+        );
+        assert_eq!(visible.len(), 1);
+        assert_eq!(&visible[0].message[tail_start..], "xyz-tail");
+        assert_eq!(
+            log_match_ranges(&entry, "xyz-tail")[2],
+            [tail_start..entry.message.len()]
+        );
     }
 
     #[test]
