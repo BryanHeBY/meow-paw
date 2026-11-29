@@ -43,9 +43,9 @@ jobs:
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = refs/heads/ci/paw-profiles-visual
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 40cd90a777cb4b3fc6ec894f73b8b5e3572ea406
-          test "$(git rev-parse HEAD^^)" = 7834cb882da9e6de43e33ae727d6e3940596fa55
-          test "$(git rev-parse HEAD^^^^^)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = 61e85506980e132596d5f6a169e89fee9e434e7f
+          test "$(git rev-parse HEAD^^)" = 40cd90a777cb4b3fc6ec894f73b8b5e3572ea406
+          test "$(git rev-parse HEAD^^^^^^)" = "$CANDIDATE"
           test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
           test -z "$(git status --porcelain)"
           diff -u <(printf '%s\n' .github/workflows/private-profiles-acceptance.yml tools/private/profiles-capture-matrix.py tools/private/profiles-isolated-run.sh tools/private/profiles-x11-run.py) \
@@ -72,6 +72,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 -I -B -c 'import runpy; runpy.run_path("tools/private/profiles-capture-matrix.py")["test_geometry_controls"]()'
           bash tools/private/profiles-isolated-run.sh --github-hosted-private-only \
             /usr/bin/python3 tools/private/profiles-x11-run.py display-preflight /usr/bin/true
 
