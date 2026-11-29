@@ -27,7 +27,7 @@ impl Layout {
         &self,
         network: Stateful<Div>,
         mode: Stateful<Div>,
-        traffic: Stateful<Div>,
+        traffic: impl IntoElement,
     ) -> Vec<AnyElement> {
         if self.columns {
             vec![
