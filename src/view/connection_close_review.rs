@@ -21,24 +21,6 @@ fn matching_scope_is_current(
     active && !query.is_empty() && query == reviewed_query && protocol == reviewed_protocol
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{ConnectionProtocol, matching_scope_is_current};
-
-    #[test]
-    fn review_scope_requires_same_active_nonblank_query_and_protocol() {
-        let current = |active, query, protocol| {
-            matching_scope_is_current(active, query, protocol, "example", ConnectionProtocol::Tcp)
-        };
-        assert!(current(true, "example", ConnectionProtocol::Tcp));
-        assert!(!current(false, "example", ConnectionProtocol::Tcp));
-        assert!(!current(true, "", ConnectionProtocol::Tcp));
-        assert!(!current(true, "other", ConnectionProtocol::Tcp));
-        assert!(!current(true, "example", ConnectionProtocol::All));
-        assert!(!current(true, "example", ConnectionProtocol::Udp));
-    }
-}
-
 impl Paw {
     fn can_confirm_matching(&self, review: &MatchingReview, cx: &App) -> bool {
         matching_scope_is_current(
@@ -249,5 +231,23 @@ impl Paw {
         self.connection_close_review = None;
         self.connection_close_review_focus.focus(window, cx);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ConnectionProtocol, matching_scope_is_current};
+
+    #[test]
+    fn review_scope_requires_same_active_nonblank_query_and_protocol() {
+        let current = |active, query, protocol| {
+            matching_scope_is_current(active, query, protocol, "example", ConnectionProtocol::Tcp)
+        };
+        assert!(current(true, "example", ConnectionProtocol::Tcp));
+        assert!(!current(false, "example", ConnectionProtocol::Tcp));
+        assert!(!current(true, "", ConnectionProtocol::Tcp));
+        assert!(!current(true, "other", ConnectionProtocol::Tcp));
+        assert!(!current(true, "example", ConnectionProtocol::All));
+        assert!(!current(true, "example", ConnectionProtocol::Udp));
     }
 }

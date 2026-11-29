@@ -9,7 +9,7 @@ const MAX_BATCH: usize = 16;
 pub(super) enum State {
     #[default]
     Idle,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "visual-test", target_os = "linux"))]
     TestAvailable,
     Picking,
     Importing,
@@ -41,7 +41,7 @@ fn stage_batch(paths: Vec<PathBuf>, directory: &Path) -> (Vec<StagedYaml>, usize
 impl Paw {
     pub(super) fn local_yaml_import_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let available = self.preferences.has_persistent_file();
-        #[cfg(test)]
+        #[cfg(all(test, feature = "visual-test", target_os = "linux"))]
         let available = available || matches!(self.local_yaml_import, State::TestAvailable);
         if !available {
             return None;
@@ -85,7 +85,7 @@ impl Paw {
         }
         let notice = match self.local_yaml_import {
             State::Idle | State::Picking => None,
-            #[cfg(test)]
+            #[cfg(all(test, feature = "visual-test", target_os = "linux"))]
             State::TestAvailable => None,
             State::Importing => Some(self.locale.message(Message::ImportingYamlCopies).into()),
             State::PickerFailed => Some(self.locale.message(Message::LocalYamlPickerFailed).into()),

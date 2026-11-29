@@ -2686,7 +2686,7 @@ impl Paw {
         )
         .on_click(cx.listener(|this, _, _, cx| this.choose_file(file_picker::Kind::Profile, cx)));
         let subscription_available = self.preferences.subscription_dir().is_some();
-        #[cfg(test)]
+        #[cfg(all(test, feature = "visual-test", target_os = "linux"))]
         let subscription_available = subscription_available
             || matches!(
                 self.local_yaml_import,
@@ -9037,17 +9037,18 @@ mod tests {
             message: "Alpha α İİ ΣΟΣ".into(),
         };
         let cases = [
-            ("  ALPHA  ", [vec![], vec![], vec![0..5]]),
-            ("12:30 info", [vec![0..5], vec![0..4], vec![]]),
-            ("α", [vec![], vec![], vec![6..8]]),
-            ("i", [vec![], vec![0..1], vec![9..13]]),
-            ("\u{307}", [vec![], vec![], vec![9..13]]),
-            ("σος", [vec![], vec![], vec![14..20]]),
-            ("missing", [vec![], vec![], vec![]]),
-            ("  ", [vec![], vec![], vec![]]),
+            ("  ALPHA  ", [None, None, Some(0..5)]),
+            ("12:30 info", [Some(0..5), Some(0..4), None]),
+            ("α", [None, None, Some(6..8)]),
+            ("i", [None, Some(0..1), Some(9..13)]),
+            ("\u{307}", [None, None, Some(9..13)]),
+            ("σος", [None, None, Some(14..20)]),
+            ("missing", [None, None, None]),
+            ("  ", [None, None, None]),
         ];
         for (query, expected) in cases {
             let folded = query.trim().to_lowercase();
+            let expected = expected.map(|range| range.into_iter().collect::<Vec<_>>());
             assert_eq!(log_match_ranges(&entry, &folded), expected, "{query:?}");
             let matches = filter_logs(std::slice::from_ref(&entry), query, LogLevelFilter::All);
             assert_eq!(
@@ -9098,8 +9099,8 @@ mod tests {
         assert_eq!(visible.len(), 1);
         assert_eq!(&visible[0].message[tail_start..], "xyz-tail");
         assert_eq!(
-            log_match_ranges(&entry, "xyz-tail")[2],
-            [tail_start..entry.message.len()]
+            log_match_ranges(&entry, "xyz-tail")[2].as_slice(),
+            std::slice::from_ref(&(tail_start..entry.message.len()))
         );
     }
 
