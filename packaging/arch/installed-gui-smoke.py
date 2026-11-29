@@ -67,22 +67,31 @@ class WindowPixels:
             for tile in bins if (total := tile.total())
         )
 
-    def action_center_y(self, window, x, top, bottom):
-        # The semantic secondary buttons use this light-blue fill and hover
-        # tint. At x, a label may interrupt it, but the button still spans
-        # one contiguous row. Reject faint decoration or multiple rows.
-        image = self.x.XGetImage(self.display, window, x, top, 1, bottom - top, -1, 2)
+    def unique_action_center(self, window, left, top, right, bottom):
+        # Identify one wide, filled button in a bounded client-viewport crop.
+        # A badge touching an edge has too few fill pixels, and foreground ink
+        # can break the fill on a few rows without invalidating the control.
+        width, height = right - left, bottom - top
+        image = self.x.XGetImage(self.display, window, left, top, width, height, -1, 2)
         assert image, "cannot sample the rendered profile action"
         try:
             fill = [
-                y for y in range(bottom - top)
-                if self.x.XGetPixel(image, 0, y) & 0xFFFFFF in (0xE8F1FF, 0xD8E7FF)
+                (x, y)
+                for y in range(height)
+                for x in range(width)
+                if self.x.XGetPixel(image, x, y) & 0xFFFFFF in (0xE8F1FF, 0xD8E7FF)
             ]
-            if len(fill) < 12 or not 18 <= fill[-1] - fill[0] <= 35:
-                return None
-            return top + (fill[0] + fill[-1]) // 2
         finally:
             self.x.XDestroyImage(image)
+        counts = Counter(y for _, y in fill)
+        rows = [y for y in range(height) if counts[y] >= 38]
+        if len(rows) < 18 or not 18 <= rows[-1] - rows[0] <= 36:
+            return None
+        x_counts = Counter(x for x, y in fill if rows[0] <= y <= rows[-1])
+        columns = [x for x in range(width) if x_counts[x] >= 13]
+        if len(columns) < 52 or not 52 <= columns[-1] - columns[0] <= 90:
+            return None
+        return left + (columns[0] + columns[-1]) // 2, top + (rows[0] + rows[-1]) // 2
 
     def verify_blank_control(self, width, height):
         root = self.x.XDefaultRootWindow(self.display)
@@ -157,13 +166,14 @@ def bundled_child(app):
 
 
 def click_profile_apply(win):
-    # The clean English 1120x738 Profiles fixture has a single local card.
-    # Apply is its first action; import toolbar controls are above this band.
-    x, top, bottom = 260, 330, 582
+    # A clean one-card English 1120x738 Profiles fixture renders Apply near
+    # (237, 258) with a 76x32 button. The generous vertical band accounts for
+    # native font/row rounding; the right bound excludes the adjacent badge.
+    crop = (228, 228, 316, 324)
     sp.run(["xdotool", "windowfocus", "--sync", win], check=True, timeout=4)
     with WindowPixels() as pixels:
-        y = eventually(lambda: pixels.action_center_y(int(win), x, top, bottom),
-                       "rendered first profile Apply button", 8)
+        x, y = eventually(lambda: pixels.unique_action_center(int(win), *crop),
+                          "rendered first profile Apply button", 8)
     print(f"Clicking rendered Profiles Apply at ({x}, {y}).", flush=True)
     sp.run(["xdotool", "mousemove", "--window", win, str(x), str(y), "click", "1"],
            check=True, timeout=4)
