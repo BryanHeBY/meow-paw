@@ -67,6 +67,23 @@ class WindowPixels:
             for tile in bins if (total := tile.total())
         )
 
+    def action_center_y(self, window, x, top, bottom):
+        # The semantic secondary buttons use this light-blue fill and hover
+        # tint. At x, a label may interrupt it, but the button still spans
+        # one contiguous row. Reject faint decoration or multiple rows.
+        image = self.x.XGetImage(self.display, window, x, top, 1, bottom - top, -1, 2)
+        assert image, "cannot sample the rendered session action"
+        try:
+            fill = [
+                y for y in range(bottom - top)
+                if self.x.XGetPixel(image, 0, y) & 0xFFFFFF in (0xE8F1FF, 0xD8E7FF)
+            ]
+            if len(fill) < 12 or not 18 <= fill[-1] - fill[0] <= 35:
+                return None
+            return top + (fill[0] + fill[-1]) // 2
+        finally:
+            self.x.XDestroyImage(image)
+
     def verify_blank_control(self, width, height):
         root = self.x.XDefaultRootWindow(self.display)
         blank = self.x.XCreateSimpleWindow(
@@ -139,11 +156,18 @@ def bundled_child(app):
     return matches[0] if matches else None
 
 
-def click_session_action(win):
-    # English Home, fixed 1120x738: right side of the first Network card
-    # row (home-session-control). Both Start and Stop share this anchor.
+def click_session_action(win, stopping):
+    # English Home, fixed 1120x738. The fixture's selected and applied
+    # profiles are identical once running, so the Next profile row disappears.
+    # Start and Stop are separated from Copy/system-proxy by their own bands.
+    x = 590
+    phase, top, bottom = ("Stop", 251, 306) if stopping else ("Start", 320, 375)
     sp.run(["xdotool", "windowfocus", "--sync", win], check=True, timeout=4)
-    sp.run(["xdotool", "mousemove", "--window", win, "590", "358", "click", "1"],
+    with WindowPixels() as pixels:
+        y = eventually(lambda: pixels.action_center_y(int(win), x, top, bottom),
+                       f"rendered Home {phase} button in its Network row", 8)
+    print(f"Clicking rendered Home {phase} at ({x}, {y}).", flush=True)
+    sp.run(["xdotool", "mousemove", "--window", win, str(x), str(y), "click", "1"],
            check=True, timeout=4)
 
 
@@ -202,7 +226,7 @@ def bundled_loopback(home, width, height):
         try:
             win = verified_window(app, width, height)
             assert not child_ids(app.pid) and port_refused(port) and not seen.is_set()
-            click_session_action(win)
+            click_session_action(win, stopping=False)
 
             def ready():
                 pid = bundled_child(app)
@@ -218,13 +242,15 @@ def bundled_loopback(home, width, height):
                 connection.close()
             assert ready() == pid, "HTTP probe did not retain the same bundled child"
             assert not any((fresh / "config").iterdir()) and profile.read_bytes() == payload
-            # Let the UI's session snapshot acknowledge Running before Stop.
-            time.sleep(.7)
-            click_session_action(win)
-            eventually(lambda: not child_ids(app.pid) and port_refused(port),
-                       "Stop did not retire the installed Meow and its listener", 12)
+            print("Packaged sibling owns listener and answered DIRECT loopback HTTP 200.", flush=True)
+            click_session_action(win, stopping=True)
+            eventually(lambda: not Path(f"/proc/{pid}").exists(),
+                       "Stop did not retire the installed Meow child", 12)
+            assert not child_ids(app.pid), "Stop left a child attached to Paw"
+            print("Stop retired the exact packaged child.", flush=True)
+            eventually(lambda: port_refused(port), "Stop did not retire the listener", 3)
+            print("The retired loopback listener refused a new connection.", flush=True)
             assert app.poll() is None and one_window(app) == int(win)
-            assert not Path(f"/proc/{pid}").exists()
             assert not any((fresh / "config").iterdir()) and profile.read_bytes() == payload
             wm_close(int(win))
             assert app.wait(timeout=12) == 0
