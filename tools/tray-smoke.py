@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Run inside dbus-run-session and Xvfb; all inspected PIDs are test-owned."""
+import ctypes as c
+import hashlib
 import os
 from pathlib import Path
 import socket
@@ -115,3 +117,140 @@ with tempfile.TemporaryDirectory(prefix="paw-tray-menu-") as directory:
     finally:
         stop(app)
         stop(watcher)
+
+
+class PagePixels:
+    """Compare a page's settled client content, not its window title/decorations."""
+
+    def __enter__(self):
+        self.x = c.CDLL("libX11.so.6")
+        ptr, integer, unsigned, xid = c.c_void_p, c.c_int, c.c_uint, c.c_ulong
+        for name, restype, args in (
+            ("XOpenDisplay", ptr, (c.c_char_p,)),
+            ("XCloseDisplay", integer, (ptr,)),
+            ("XGetImage", ptr, (ptr, xid, integer, integer, unsigned, unsigned, xid, integer)),
+            ("XGetPixel", xid, (ptr, integer, integer)),
+            ("XDestroyImage", integer, (ptr,)),
+        ):
+            fn = getattr(self.x, name)
+            fn.restype, fn.argtypes = restype, args
+        self.display = self.x.XOpenDisplay(None)
+        assert self.display
+        return self
+
+    def __exit__(self, *_exc):
+        self.x.XCloseDisplay(self.display)
+
+    def fingerprint(self, window):
+        # Ignore the changing tray/sidebar badge and the async branding icon
+        # above the empty-state text. Observe the rendered main panel of the
+        # actual same-version direct route at the same fixed viewport.
+        width, height = 750, 335
+        image = self.x.XGetImage(self.display, window, 226, 166, width, height, -1, 2)
+        assert image, "could not sample the owned native client"
+        try:
+            pixels = [
+                self.x.XGetPixel(image, x, y) & 0xFFFFFF
+                for y in range(0, height, 3) for x in range(0, width, 3)
+            ]
+        finally:
+            self.x.XDestroyImage(image)
+        if len(set(pixels)) <= 12:
+            return None  # No stable rendered content yet.
+        return hashlib.sha256(bytes().join(p.to_bytes(3, "little") for p in pixels)).hexdigest()
+
+
+def fixed_window(app):
+    win = eventually(lambda: one_window(app), "test-owned destination window")
+    assert int(output("xdotool", "getwindowpid", str(win))) == app.pid
+    sp.run(["xdotool", "windowsize", "--sync", str(win), "1120", "738"], check=True, timeout=5)
+    geometry = dict(line.split("=", 1) for line in
+                    output("xdotool", "getwindowgeometry", "--shell", str(win)).splitlines())
+    assert (geometry["WIDTH"], geometry["HEIGHT"]) == ("1120", "738"), geometry
+    return win
+
+
+def destination_smoke():
+    with tempfile.TemporaryDirectory(prefix="paw-tray-destination-") as tmp, PagePixels() as pixels:
+        home = Path(tmp)
+        env = {**os.environ, "HOME": tmp}
+        for name in ("CONFIG", "DATA", "CACHE", "STATE"):
+            folder = home / name.lower()
+            folder.mkdir(mode=0o700)
+            env[f"XDG_{name}_HOME"] = str(folder)
+
+        def launch(page, *, with_tray):
+            flags = ["--no-preferences", "--locale", "en", "--page", page]
+            if not with_tray:
+                flags.append("--no-tray")
+            return sp.Popen(["target/debug/meow-paw", *flags], env=env)
+
+        def reference(page):
+            app = launch(page, with_tray=False)
+            try:
+                win = fixed_window(app)
+                old, repeats = None, 0
+
+                def settled():
+                    nonlocal old, repeats
+                    current = pixels.fingerprint(win)
+                    repeats = repeats + 1 if current is not None and old == current else 0
+                    old = current
+                    return current if repeats >= 3 else None
+
+                result = eventually(settled, f"stable direct {page} render")
+                wm_close(win)
+                assert app.wait(8) == 0
+                return result
+            finally:
+                stop(app)
+
+        reference_pages = {page: reference(page) for page in ("home", "proxies", "settings")}
+        assert len(set(reference_pages.values())) == len(reference_pages)
+
+        def rendered(win, page):
+            eventually(lambda: pixels.fingerprint(win) == reference_pages[page],
+                       f"tray command produced the rendered {page} route")
+
+        watcher = sp.Popen(["target/debug/examples/tray_test_watcher"])
+        app = None
+        try:
+            app = launch("home", with_tray=True)
+            service = f"org.kde.StatusNotifierItem-{app.pid}-1"
+            win = fixed_window(app)
+            eventually(lambda: item_ready(service), "destination SNI registration")
+            rendered(win, "home")
+            layout = menu_call(service, "GetLayout", "iias", "0", "-1", "0")
+            assert all(f'"{label}"' in layout for label in ("Proxies", "Settings"))
+            menu_call(service, "Event", "isvu", "3", "hovered", "s", "", "0")
+            time.sleep(.5)
+            rendered(win, "home")
+            for item, page, other_item, other_page in (
+                (4, "settings", 3, "proxies"),
+                (3, "proxies", 4, "settings"),
+            ):
+                wm_close(win)
+                eventually(lambda: not windows(app), "destination window hidden")
+                assert app.poll() is None
+                click_menu(service, item)
+                reopened = fixed_window(app)
+                assert reopened != win
+                rendered(reopened, page)
+                click_menu(service, other_item)
+                rendered(reopened, other_page)
+                click_menu(service, other_item)
+                rendered(reopened, other_page)
+                assert windows(app) == [reopened], "tray destinations duplicated the window"
+                win = reopened
+            assert not child_ids(app.pid), "navigation started a core without a profile"
+            click_menu(service, 2)
+            assert app.wait(10) == 0 and not windows(app)
+            assert not any((home / "config").iterdir()), "tray navigation wrote preferences"
+            print("SNI destinations render actual Proxies/Settings hidden and visible; single window, clean Quit", flush=True)
+        finally:
+            if app is not None:
+                stop(app)
+            stop(watcher)
+
+
+destination_smoke()
