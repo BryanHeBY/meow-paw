@@ -203,25 +203,40 @@ impl Paw {
         };
         #[cfg(not(any(target_os = "linux", windows)))]
         let (detail, preview) = (Message::OverviewRouteUnavailable, div().child("—"));
-        home_dashboard::card(
+        let proxies =
+            semantic_secondary_button("home-proxies", self.locale.message(Message::Proxies))
+                .on_click(cx.listener(|paw, event, _, cx| {
+                    if matches!(event, ClickEvent::Keyboard(_)) {
+                        cx.stop_propagation();
+                    }
+                    if paw.page == Page::Overview {
+                        paw.navigate_to(Page::Proxies);
+                        cx.notify();
+                    }
+                }));
+        home_dashboard::card_header(
             "home-route-card",
             Page::Proxies.icon(),
             self.locale.message(Message::OverviewCurrentRoute),
+            Some(proxies.into_any_element()),
         )
-        .child(form_row_with_detail(
-            self.locale.message(detail),
-            preview,
-            subscription_button(
-                "home-proxies",
-                self.locale.message(Message::Proxies),
-                false,
-                cx,
-            )
-            .on_click(cx.listener(|paw, _, _, cx| {
-                paw.navigate_to(Page::Proxies);
-                cx.notify();
-            })),
-        ))
+        .child(
+            div()
+                .id("home-route-detail")
+                .test_support()
+                .mx_4()
+                .min_h(px(60.))
+                .py_3()
+                .border_t_1()
+                .border_color(rgb(LINE))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(self.locale.message(detail)),
+                )
+                .child(div().mt_1().text_xs().text_color(rgb(FAINT)).child(preview)),
+        )
     }
 }
 

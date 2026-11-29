@@ -36,6 +36,15 @@ impl Layout {
 }
 
 pub(super) fn card(id: &'static str, icon: &'static str, title: &'static str) -> Stateful<Div> {
+    card_header(id, icon, title, None)
+}
+
+pub(super) fn card_header(
+    id: &'static str,
+    icon: &'static str,
+    title: &'static str,
+    action: Option<AnyElement>,
+) -> Stateful<Div> {
     super::card().id(id).p_0().child(
         div()
             .px_4()
@@ -54,7 +63,12 @@ pub(super) fn card(id: &'static str, icon: &'static str, title: &'static str) ->
                     .justify_center()
                     .child(line_icon(icon, BLUE, 17.)),
             )
-            .child(div().font_weight(FontWeight::BOLD).child(title)),
+            .child(div().font_weight(FontWeight::BOLD).child(title))
+            .when_some(action, |header, action| {
+                header
+                    .child(div().flex_1())
+                    .child(div().flex_shrink_0().child(action))
+            }),
     )
 }
 

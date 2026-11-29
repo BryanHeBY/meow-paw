@@ -1,5 +1,6 @@
 use super::{Locale, Message, Page, open, px};
 use gpui_kit::{TestAppContext, test::TestWindowExt};
+use std::{cell::RefCell, rc::Rc};
 extern crate gpui_kit as gpui;
 
 #[gpui_kit::test]
@@ -61,5 +62,58 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
                 }
             });
         }
+    }
+}
+
+#[gpui_kit::test]
+fn current_route_header_keeps_proxies_navigation_out_of_the_detail(cx: &mut TestAppContext) {
+    const LINK: &str = "home-proxies";
+    cx.update(gpui_kit::init);
+    for (locale, width) in [
+        (Locale::En, 1120.),
+        (Locale::ZhCn, 1120.),
+        (Locale::En, 760.),
+        (Locale::ZhCn, 760.),
+        (Locale::En, 640.),
+        (Locale::ZhCn, 640.),
+    ] {
+        let holder = Rc::new(RefCell::new(None));
+        let capture = holder.clone();
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                None,
+                None,
+                (Page::Overview, locale),
+                false,
+                (crate::preferences::Preferences::discover(false).0, None),
+                window,
+                cx,
+            );
+            *capture.borrow_mut() = Some(paw.clone());
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        let paw = holder.borrow_mut().take().expect("test-owned Home");
+        ui.simulate_resize(gpui_kit::size(px(width), px(1050.)));
+        ui.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            let card = window.find("home-route-card").bounds();
+            let detail = window.find("home-route-detail").bounds();
+            let button = window.find(LINK);
+            assert_eq!(button.role(), Some(gpui_kit::Role::Button));
+            assert_eq!(button.label(), Some(locale.message(Message::Proxies)));
+            let link = button.bounds();
+            assert!(link.origin.y >= card.origin.y);
+            assert!(link.origin.y + link.size.height <= detail.origin.y);
+            assert!(link.origin.x >= detail.origin.x + px(detail.size.width.as_f32() * 0.5));
+            assert!(link.origin.x + link.size.width <= card.origin.x + card.size.width);
+            assert!(detail.size.width >= card.size.width - px(36.));
+            assert!(detail.origin.x + detail.size.width <= card.origin.x + card.size.width);
+            // The page shortcut is available before an engine is started.
+            window.click(LINK, cx);
+            window.render_frame(cx);
+            assert!(paw.read(cx).page == Page::Proxies);
+            assert!(window.try_find(LINK).is_none());
+        });
     }
 }
