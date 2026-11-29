@@ -30,6 +30,8 @@ mod proxy_toolbar;
 #[cfg(any(target_os = "linux", windows))]
 mod rule_provider_refresh;
 mod session_affordance;
+mod sidebar_layout;
+use sidebar_layout::SidebarLayout;
 #[cfg(any(target_os = "linux", windows))]
 mod system_proxy_control;
 
@@ -1285,30 +1287,41 @@ impl Paw {
         self.error.clone()
     }
 
-    fn sidebar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn sidebar(&self, layout: SidebarLayout, cx: &mut Context<Self>) -> impl IntoElement {
         let (up, down, _) = self.traffic();
+        let labelled = layout.shows_labels();
         div()
-            .w(home_dashboard::sidebar_width(compact))
+            .id("paw-sidebar")
+            .test_support()
+            .w(layout.width())
             .h_full()
             .flex_shrink_0()
             .bg(rgb(CHROME))
             .border_r_1()
             .border_color(rgb(LINE))
-            .px(if compact { px(8.) } else { px(12.) })
+            .px(layout.padding())
             .flex()
             .flex_col()
             .child(
                 div()
                     .h(px(74.))
-                    .px(if compact { px(3.) } else { px(10.) })
+                    .flex_shrink_0()
+                    .px(if labelled { px(6.) } else { px(3.) })
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .child(paw_badge(40.))
-                    .when(!compact, |brand| {
+                    .gap_2()
+                    .child(paw_badge(if layout == SidebarLayout::Full {
+                        40.
+                    } else {
+                        36.
+                    }))
+                    .when(labelled, |brand| {
                         brand.child(
                             div()
-                                .text_xl()
+                                .min_w_0()
+                                .truncate()
+                                .when(layout == SidebarLayout::Full, |title| title.text_xl())
+                                .when(layout != SidebarLayout::Full, |title| title.text_sm())
                                 .font_weight(FontWeight::BOLD)
                                 .child(self.locale.message(Message::AppTitle)),
                         )
@@ -1320,15 +1333,18 @@ impl Paw {
                     .min_h_0()
                     .flex_1()
                     .overflow_y_scroll()
-                    .children(Self::pages(self.page, self.locale, compact, cx)),
+                    .children(Self::pages(self.page, self.locale, layout, cx)),
             )
-            .when(!compact, |bar| {
+            .when(labelled, |bar| {
                 bar.child(
                     div()
-                        .border_t_1()
-                        .border_color(rgb(LINE))
+                        .mb_2()
                         .px_2()
-                        .py_3()
+                        .py_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .bg(rgb(SURFACE))
                         .text_xs()
                         .child(sidebar_rate(
                             "icons/arrow-up-right.svg",
@@ -1349,9 +1365,10 @@ impl Paw {
     fn pages(
         active: Page,
         locale: Locale,
-        compact: bool,
+        layout: SidebarLayout,
         cx: &mut Context<Self>,
     ) -> Vec<SemanticButton> {
+        let labelled = layout.shows_labels();
         Page::ALL
             .into_iter()
             .enumerate()
@@ -1363,11 +1380,11 @@ impl Paw {
                     .flex()
                     .items_center()
                     .justify_start()
-                    .gap_3()
-                    .h(px(46.))
-                    .px_3()
+                    .gap(layout.row_icon_gap())
+                    .h(px(48.))
+                    .px(layout.row_padding())
                     .mb_1()
-                    .when(compact, |row| row.justify_center())
+                    .when(!labelled, |row| row.justify_center())
                     .rounded_md()
                     .cursor_pointer()
                     .bg(rgb(if on { SOFT_BLUE } else { CHROME }))
@@ -1394,16 +1411,18 @@ impl Paw {
                         cx.notify();
                     }))
                     .child(line_icon(page.icon(), if on { BLUE } else { FAINT }, 18.))
-                    .when(!compact, |row| {
+                    .when(labelled, |row| {
                         row.child(
                             div()
+                                .id(("paw-nav-label", index))
+                                .test_support()
                                 .min_w_0()
                                 .truncate()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(label),
                         )
                     })
-                    .when(compact, |el| {
+                    .when(!labelled, |el| {
                         el.tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
                         })
@@ -6397,7 +6416,9 @@ impl Render for Paw {
         self.expire_matching_review(cx);
         #[cfg(any(target_os = "linux", windows))]
         self.expire_home_proxy_review();
-        let compact = window.viewport_size().width < px(820.);
+        let sidebar = SidebarLayout::for_viewport(window.viewport_size().width);
+        // The Proxies jump rail has its own width requirement, independent of labels.
+        let compact_proxy_layout = window.viewport_size().width < px(820.);
         #[cfg(any(target_os = "linux", windows))]
         if self.page != Page::Proxies {
             self.locate_route = None;
@@ -6406,14 +6427,14 @@ impl Render for Paw {
         let mut proxy_header_tools = None;
         let body = match self.page {
             Page::Overview => self.overview(
-                home_dashboard::Layout::from_viewport(window.viewport_size().width, compact),
+                home_dashboard::Layout::from_viewport(window.viewport_size().width, sidebar),
                 cx,
             ),
             Page::Proxies => {
                 self.proxies(window, cx, &mut proxy_navigator, &mut proxy_header_tools)
             }
             Page::Profiles => self.profiles(
-                profiles_layout::Layout::from_viewport(window.viewport_size().width, compact),
+                profiles_layout::Layout::from_viewport(window.viewport_size().width, sidebar),
                 cx,
             ),
             Page::Connections => self.connections(window.viewport_size().width, cx),
@@ -6422,7 +6443,7 @@ impl Render for Paw {
             Page::Unlock => self.unlock(cx),
             Page::Settings => self.settings(window.viewport_size().width >= px(960.), cx),
         };
-        let pane = div().id(("paw-page", self.page as usize));
+        let pane = div().id(("paw-page", self.page as usize)).test_support();
         #[cfg(any(target_os = "linux", windows))]
         let pane = pane.when(self.page == Page::Proxies, |pane| {
             pane.track_scroll(&self.proxy_group_scroll)
@@ -6432,7 +6453,7 @@ impl Render for Paw {
             .flex()
             .bg(rgb(BG))
             .text_color(rgb(INK))
-            .child(self.sidebar(compact, cx))
+            .child(self.sidebar(sidebar, cx))
             .child(
                 div()
                     .flex_1()
@@ -6484,15 +6505,18 @@ impl Render for Paw {
                                     .min_w_0()
                                     .overflow_y_scroll()
                                     .p_4()
-                                    .when(self.page == Page::Proxies && !compact, |pane| {
-                                        // The 32 px jump rail already separates the card
-                                        // edge from its hit targets. Keep their full size.
-                                        pane.pl_3().pr(if proxy_navigator.is_some() {
-                                            px(4.)
-                                        } else {
-                                            px(12.)
-                                        })
-                                    })
+                                    .when(
+                                        self.page == Page::Proxies && !compact_proxy_layout,
+                                        |pane| {
+                                            // The 32 px jump rail already separates the card
+                                            // edge from its hit targets. Keep their full size.
+                                            pane.pl_3().pr(if proxy_navigator.is_some() {
+                                                px(4.)
+                                            } else {
+                                                px(12.)
+                                            })
+                                        },
+                                    )
                                     .children(self.page_issue_banner(cx))
                                     .when_some(self.preference_warning.as_ref(), |pane, warning| {
                                         pane.child(

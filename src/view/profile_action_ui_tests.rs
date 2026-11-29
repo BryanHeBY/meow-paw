@@ -347,7 +347,7 @@ fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mu
             );
             gpui_kit::base::Root::new(paw, window, cx)
         });
-        for (width, columns) in [(640., false), (760., true), (1120., true)] {
+        for (width, columns) in [(640., false), (760., false), (820., false), (1120., true)] {
             ui.simulate_resize(size(px(width), px(1080.)));
             ui.update(|window, cx| {
                 window.activate_window();

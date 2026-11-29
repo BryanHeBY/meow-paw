@@ -9,8 +9,8 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    pub(super) fn from_viewport(viewport: Pixels, compact: bool) -> Self {
-        let available = viewport - home_dashboard::sidebar_width(compact) - px(32.);
+    pub(super) fn from_viewport(viewport: Pixels, sidebar: SidebarLayout) -> Self {
+        let available = viewport - sidebar.width() - px(32.);
         Self {
             columns: available >= px(2. * MIN_CARD + GAP),
         }

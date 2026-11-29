@@ -5,21 +5,15 @@ const GAP: f32 = 12.;
 const MIN_COLUMN: f32 = 344.;
 const PAGE_INSET: f32 = 16.;
 
-pub(super) fn sidebar_width(compact: bool) -> Pixels {
-    px(if compact { 62. } else { 204. })
-}
-
 pub(super) struct Layout {
     columns: bool,
 }
 
 impl Layout {
-    pub(super) fn from_viewport(viewport: Pixels, compact: bool) -> Self {
-        let available = viewport - sidebar_width(compact) - px(PAGE_INSET * 2.);
+    pub(super) fn from_viewport(viewport: Pixels, sidebar: SidebarLayout) -> Self {
+        let available = viewport - sidebar.width() - px(PAGE_INSET * 2.);
         Self {
-            // Do not briefly enable columns in the icon rail before the
-            // wide sidebar appears at 820 px and takes that space back.
-            columns: !compact && available >= px(MIN_COLUMN * 2. + GAP),
+            columns: available >= px(MIN_COLUMN * 2. + GAP),
         }
     }
 
@@ -228,16 +222,18 @@ mod tests {
 
     #[test]
     fn grid_does_not_toggle_at_the_sidebar_breakpoint() {
-        for (width, compact, columns) in [
-            (760., true, false),
-            (819., true, false),
-            (820., false, false),
-            (935., false, false),
-            (936., false, true),
-            (1120., false, true),
+        for (width, columns) in [
+            (640., false),
+            (760., false),
+            (819., false),
+            (820., false),
+            (935., false),
+            (936., true),
+            (1120., true),
         ] {
             assert_eq!(
-                Layout::from_viewport(px(width), compact).columns,
+                Layout::from_viewport(px(width), super::SidebarLayout::for_viewport(px(width)))
+                    .columns,
                 columns,
                 "viewport {width}"
             );
