@@ -1,7 +1,12 @@
-use super::*;
-use gpui_kit::{TestAppContext, test::TestWindowExt};
+use super::control;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    AppContext, Context, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+    TestAppContext, Window, div,
+};
 use meow_paw::app::{EngineStatus, Snapshot};
 use meow_paw::engine::controller::RuleProviderStatus;
+use meow_paw::i18n::Locale;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 extern crate gpui_kit as gpui;
