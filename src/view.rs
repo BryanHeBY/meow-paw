@@ -2134,12 +2134,7 @@ impl Paw {
             .child(
                 div()
                     .min_w_0()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .test_text(message.clone())
-                            .child(message),
-                    )
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(message))
                     .child(div().text_sm().child(guidance)),
             )
             .when(self.page != Page::Settings, |banner| {
