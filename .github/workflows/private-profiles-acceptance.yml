@@ -43,12 +43,11 @@ jobs:
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = refs/heads/ci/paw-profiles-visual
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 2c6cb5785657dacf44dfa813431ddd8cb8e32c20
-          test "$(git rev-parse HEAD^^)" = 1c29fb1a17fb6ce3d65123cae0b5422642f8f4e0
-          test "$(git rev-parse HEAD^^^)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = 7834cb882da9e6de43e33ae727d6e3940596fa55
+          test "$(git rev-parse HEAD^^^^)" = "$CANDIDATE"
           test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
           test -z "$(git status --porcelain)"
-          diff -u <(printf '%s\n' .github/workflows/private-profiles-acceptance.yml tools/private/profiles-capture-matrix.py tools/private/profiles-isolated-run.sh) \
+          diff -u <(printf '%s\n' .github/workflows/private-profiles-acceptance.yml tools/private/profiles-capture-matrix.py tools/private/profiles-isolated-run.sh tools/private/profiles-x11-run.py) \
             <(git diff --name-only "$CANDIDATE" HEAD)
           for ref in "$BASELINE" "$CANDIDATE"; do
             test "$(git ls-tree "$ref" vendor/meow-rs | awk '{print $3}')" = "$CORE"
@@ -65,7 +64,14 @@ jobs:
           sudo apt-get install --no-install-recommends -y build-essential clang pkg-config \
             libfontconfig1-dev libvulkan-dev libwayland-dev libx11-dev libxcb1-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
-            xvfb xauth xdotool imagemagick fonts-noto-core fonts-noto-cjk
+            xvfb xauth x11-utils xdotool imagemagick fonts-noto-core fonts-noto-cjk
+
+      - name: Prove bounded authenticated X11 before building
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/private/profiles-isolated-run.sh --github-hosted-private-only \
+            /usr/bin/python3 tools/private/profiles-x11-run.py display-preflight /usr/bin/true
 
       - name: Select Rust stable
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
@@ -91,12 +97,29 @@ jobs:
           cargo +stable fmt --all --check
           cargo +stable clippy --offline --locked --features visual-test --tests -- -D warnings
           cargo +stable test --offline --locked --features visual-test --bin meow-paw --no-run --message-format=json >"$RUNNER_TEMP/paw-proof/cargo-tests.jsonl"
-          artifact=$(python3 -c 'import json,sys; print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="meow-paw" and x["profile"]["test"]))' <"$RUNNER_TEMP/paw-proof/cargo-tests.jsonl")
-          bash "$GITHUB_WORKSPACE/tools/private/profiles-isolated-run.sh" --github-hosted-private-only \
-            xvfb-run -a -s '-screen 0 1280x1200x24 -nolisten tcp' "$artifact" view::profile_action_ui_tests:: --test-threads=1 --nocapture | tee "$RUNNER_TEMP/paw-proof/click-tests.log"
-          grep -F 'profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales ... ok' "$RUNNER_TEMP/paw-proof/click-tests.log"
-          grep -F 'staging_a_profile_does_not_change_the_running_profile ... ok' "$RUNNER_TEMP/paw-proof/click-tests.log"
-          grep -F 'local_path_disclosure_is_compact_reversible_and_owned_by_exact_profile ... ok' "$RUNNER_TEMP/paw-proof/click-tests.log"
+          artifact=$(python3 -c 'import json,sys; print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="meow-paw" and x["profile"]["test"] and x["manifest_path"]==sys.argv[1]))' "$PWD/Cargo.toml" <"$RUNNER_TEMP/paw-proof/cargo-tests.jsonl")
+          proof="$RUNNER_TEMP/paw-proof"
+          isolate="$GITHUB_WORKSPACE/tools/private/profiles-isolated-run.sh"
+          x11="$GITHUB_WORKSPACE/tools/private/profiles-x11-run.py"
+          echo 'Paw Profiles phase: test-list begin'
+          bash "$isolate" --github-hosted-private-only \
+            /usr/bin/timeout --kill-after=5s 15s "$artifact" view::profile_action_ui_tests:: --list | tee "$proof/test-list.log"
+          for name in \
+            profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales \
+            staging_a_profile_does_not_change_the_running_profile \
+            local_path_disclosure_is_compact_reversible_and_owned_by_exact_profile; do
+            grep -Fx "view::profile_action_ui_tests::$name: test" "$proof/test-list.log"
+          done
+          echo 'Paw Profiles phase: test-list passed'
+          bash "$isolate" --github-hosted-private-only \
+            /usr/bin/python3 "$x11" click-tests "$artifact" view::profile_action_ui_tests:: --test-threads=1 --nocapture | tee "$proof/click-tests.log"
+          grep -E '^running [1-9][0-9]* tests?$' "$proof/click-tests.log"
+          for name in \
+            profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales \
+            staging_a_profile_does_not_change_the_running_profile \
+            local_path_disclosure_is_compact_reversible_and_owned_by_exact_profile; do
+            grep -Fx "test view::profile_action_ui_tests::$name ... ok" "$proof/click-tests.log"
+          done
 
       - name: Native X11 screenshot matrix
         shell: bash
@@ -131,10 +154,11 @@ jobs:
           grep -Ei 'Noto Sans CJK (SC|TC|JP|KR|HK)' "$out/fonts.txt"
           fc-match -f '%{family}\n' 'sans:lang=en' >>"$out/fonts.txt"
           bash "$GITHUB_WORKSPACE/tools/private/profiles-isolated-run.sh" --github-hosted-private-only \
-            /usr/bin/python3 "$GITHUB_WORKSPACE/tools/private/profiles-capture-matrix.py" --hosted-private \
+            /usr/bin/python3 "$GITHUB_WORKSPACE/tools/private/profiles-x11-run.py" native-capture \
+            /usr/bin/python3 "$GITHUB_WORKSPACE/tools/private/profiles-capture-matrix.py" --hosted-private --xvfb \
             --baseline "$RUNNER_TEMP/paw-baseline.bin" \
             --candidate "$RUNNER_TEMP/paw-candidate.bin" \
-            --candidate-tools "$RUNNER_TEMP/paw-candidate/tools" --out "$out/screens"
+            --candidate-tools "$RUNNER_TEMP/paw-candidate/tools" --out "$out/screens" | tee "$out/native-capture.log"
           cd "$out"
           find screens -name '*.png' -print0 | sort -z | xargs -0 sha256sum >images.sha256
 
@@ -146,6 +170,8 @@ jobs:
             ${{ runner.temp }}/paw-proof/screens/*/profiles.png
             ${{ runner.temp }}/paw-proof/screens/*/evidence.json
             ${{ runner.temp }}/paw-proof/click-tests.log
+            ${{ runner.temp }}/paw-proof/test-list.log
+            ${{ runner.temp }}/paw-proof/native-capture.log
             ${{ runner.temp }}/paw-proof/toolchain.txt
             ${{ runner.temp }}/paw-proof/fonts.txt
             ${{ runner.temp }}/paw-proof/*-build-identity.txt

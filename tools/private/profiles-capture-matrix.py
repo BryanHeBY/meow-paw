@@ -183,8 +183,11 @@ def main():
     p.add_argument("--xvfb", action="store_true")
     args = p.parse_args()
     if args.hosted_private:
-        assert not args.private
+        assert not args.private and args.xvfb
         guarded_hosted_namespace()
+        # The hosted Xvfb is already owned and authenticated by the bounded
+        # runner. This path must never re-enter the distro's xvfb-run wrapper.
+        Path(args.out).mkdir(mode=0o700)
     else:
         if not args.private:
             runner(args)
