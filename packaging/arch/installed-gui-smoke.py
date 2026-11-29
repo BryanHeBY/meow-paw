@@ -72,7 +72,7 @@ class WindowPixels:
         # tint. At x, a label may interrupt it, but the button still spans
         # one contiguous row. Reject faint decoration or multiple rows.
         image = self.x.XGetImage(self.display, window, x, top, 1, bottom - top, -1, 2)
-        assert image, "cannot sample the rendered session action"
+        assert image, "cannot sample the rendered profile action"
         try:
             fill = [
                 y for y in range(bottom - top)
@@ -156,24 +156,15 @@ def bundled_child(app):
     return matches[0] if matches else None
 
 
-def click_settings(win):
-    # The wide sidebar's Settings destination, in a fixed English viewport.
-    sp.run(["xdotool", "windowfocus", "--sync", win], check=True, timeout=4)
-    sp.run(["xdotool", "mousemove", "--window", win, "76", "445", "click", "1"],
-           check=True, timeout=4)
-
-
-def click_session_action(win, stopping):
-    # English Settings, fixed 1120x738. Only the first row of the Meow
-    # engine card is eligible, above the executable and port controls.
-    # The private bus cannot change the preceding System card's layout.
-    x, top, bottom = 590, 493, 552
-    phase = "Stop" if stopping else "Start"
+def click_profile_apply(win):
+    # The clean English 1120x738 Profiles fixture has a single local card.
+    # Apply is its first action; import toolbar controls are above this band.
+    x, top, bottom = 260, 330, 582
     sp.run(["xdotool", "windowfocus", "--sync", win], check=True, timeout=4)
     with WindowPixels() as pixels:
         y = eventually(lambda: pixels.action_center_y(int(win), x, top, bottom),
-                       f"rendered Settings engine {phase} in its first row", 8)
-    print(f"Clicking rendered Settings {phase} at ({x}, {y}).", flush=True)
+                       "rendered first profile Apply button", 8)
+    print(f"Clicking rendered Profiles Apply at ({x}, {y}).", flush=True)
     sp.run(["xdotool", "mousemove", "--window", win, str(x), str(y), "click", "1"],
            check=True, timeout=4)
 
@@ -226,21 +217,20 @@ def bundled_loopback(home, width, height):
         assert port_refused(port)
         thread = Thread(target=origin.serve_forever, daemon=True)
         thread.start()
-        app = sp.Popen(["/usr/bin/meow-paw", "--page", "home", "--locale", "en",
+        app = sp.Popen(["/usr/bin/meow-paw", "--page", "profiles", "--locale", "en",
                         "--no-preferences", "--no-tray", "--profile", str(profile),
                         "--mixed-port", str(port)], cwd=fresh, env=env)
         win = None
         try:
             win = verified_window(app, width, height)
             assert not child_ids(app.pid) and port_refused(port) and not seen.is_set()
-            click_settings(win)
-            click_session_action(win, stopping=False)
+            click_profile_apply(win)
 
             def ready():
                 pid = bundled_child(app)
                 return pid if pid is not None and owns_listener(pid, port) else None
 
-            pid = eventually(ready, "Start did not expose the installed Meow's owned listener", 15)
+            pid = eventually(ready, "Profiles Apply did not expose the installed Meow's owned listener", 15)
             connection = HTTPConnection("127.0.0.1", port, timeout=3)
             try:
                 connection.request("GET", f"http://127.0.0.1:{origin.server_port}{mark}")
@@ -251,20 +241,15 @@ def bundled_loopback(home, width, height):
             assert ready() == pid, "HTTP probe did not retain the same bundled child"
             assert not any((fresh / "config").iterdir()) and profile.read_bytes() == payload
             print("Packaged sibling owns listener and answered DIRECT loopback HTTP 200.", flush=True)
-            click_session_action(win, stopping=True)
-            eventually(lambda: not Path(f"/proc/{pid}").exists(),
-                       "Stop did not retire the installed Meow child", 12)
-            assert not child_ids(app.pid), "Stop left a child attached to Paw"
-            print("Stop retired the exact packaged child.", flush=True)
-            eventually(lambda: port_refused(port), "Stop did not retire the listener", 3)
-            print("The retired loopback listener refused a new connection.", flush=True)
             assert app.poll() is None and one_window(app) == int(win)
-            assert not any((fresh / "config").iterdir()) and profile.read_bytes() == payload
             wm_close(int(win))
             assert app.wait(timeout=12) == 0
-            assert not any((fresh / "config").iterdir())
-            print("PASS: Settings Start used packaged sibling, owned loopback DIRECT HTTP 200, "
-                  "Settings Stop retired child and listener; no preferences.", flush=True)
+            eventually(lambda: not Path(f"/proc/{pid}").exists(),
+                       "Normal quit did not retire the installed Meow child", 12)
+            eventually(lambda: port_refused(port), "Normal quit did not retire the listener", 3)
+            assert not any((fresh / "config").iterdir()) and profile.read_bytes() == payload
+            print("PASS: Profiles Apply used the packaged sibling, owned DIRECT HTTP 200, "
+                  "and normal quit retired the child and listener; no preferences.", flush=True)
         finally:
             try:
                 if win is not None and app.poll() is None:
