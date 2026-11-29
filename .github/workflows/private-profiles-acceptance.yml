@@ -43,8 +43,9 @@ jobs:
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = refs/heads/ci/paw-profiles-visual
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 7834cb882da9e6de43e33ae727d6e3940596fa55
-          test "$(git rev-parse HEAD^^^^)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = 40cd90a777cb4b3fc6ec894f73b8b5e3572ea406
+          test "$(git rev-parse HEAD^^)" = 7834cb882da9e6de43e33ae727d6e3940596fa55
+          test "$(git rev-parse HEAD^^^^^)" = "$CANDIDATE"
           test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
           test -z "$(git status --porcelain)"
           diff -u <(printf '%s\n' .github/workflows/private-profiles-acceptance.yml tools/private/profiles-capture-matrix.py tools/private/profiles-isolated-run.sh tools/private/profiles-x11-run.py) \
@@ -64,7 +65,8 @@ jobs:
           sudo apt-get install --no-install-recommends -y build-essential clang pkg-config \
             libfontconfig1-dev libvulkan-dev libwayland-dev libx11-dev libxcb1-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
-            xvfb xauth x11-utils xdotool imagemagick fonts-noto-core fonts-noto-cjk
+            xvfb xauth x11-utils xdotool imagemagick fonts-noto-core fonts-noto-cjk \
+            mesa-vulkan-drivers vulkan-tools
 
       - name: Prove bounded authenticated X11 before building
         shell: bash

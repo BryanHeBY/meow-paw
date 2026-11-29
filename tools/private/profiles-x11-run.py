@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import secrets
 import signal
+import stat
 import subprocess as sp
 import sys
 import tempfile
@@ -63,6 +64,49 @@ def ready(server, env):
     raise RuntimeError("authenticated-local-display-timeout")
 
 
+def software_vulkan(env):
+    stage("resolve-packaged-lavapipe")
+    allowed = {
+        "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json",  # Noble base
+        "/usr/share/vulkan/icd.d/lvp_icd.json",        # Noble updates
+    }
+    try:
+        package = sp.run(
+            ["/usr/bin/dpkg-query", "-L", "mesa-vulkan-drivers:amd64"],
+            env=env, stdin=sp.DEVNULL, text=True, capture_output=True,
+            timeout=5,
+        )
+    except sp.TimeoutExpired:
+        raise RuntimeError("lavapipe-package-query-timeout") from None
+    names = allowed.intersection(package.stdout.splitlines())
+    if package.returncode != 0 or len(names) != 1:
+        raise RuntimeError("expected-one-packaged-amd64-lavapipe-manifest")
+    manifest = Path(names.pop())
+    try:
+        info = manifest.lstat()
+    except OSError:
+        raise RuntimeError("lavapipe-manifest-unavailable") from None
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+            or info.st_mode & 0o022 or not os.access(manifest, os.R_OK)):
+        raise RuntimeError("lavapipe-manifest-not-trusted-readable-file")
+    # These overrides belong only to the hosted visual child and its probe,
+    # never to Cargo, the runner, the click test, or a user machine.
+    visual_env = {**env, "VK_DRIVER_FILES": str(manifest), "LIBGL_ALWAYS_SOFTWARE": "1"}
+    try:
+        probe = sp.run(
+            ["/usr/bin/vulkaninfo", "--summary"],
+            env=visual_env, stdin=sp.DEVNULL, text=True, capture_output=True,
+            timeout=12,
+        )
+    except sp.TimeoutExpired:
+        raise RuntimeError("lavapipe-cpu-vulkan-probe-timeout") from None
+    if (probe.returncode != 0 or "PHYSICAL_DEVICE_TYPE_CPU" not in probe.stdout
+            or "llvmpipe" not in probe.stdout.lower()):
+        raise RuntimeError("lavapipe-cpu-vulkan-unavailable")
+    stage("packaged-lavapipe-cpu-vulkan-verified")
+    return visual_env
+
+
 def main(argv):
     stage("input-check")
     assert len(argv) >= 2 and argv[0] in PHASES
@@ -104,6 +148,8 @@ def main(argv):
             try:
                 ready(server, env)
                 stage("authenticated-display-ready")
+                if label in ("display-preflight", "native-capture"):
+                    env = software_vulkan(env)
                 stage(f"{label}-begin")
                 try:
                     status = run_owned(command, env, PHASES[label])
