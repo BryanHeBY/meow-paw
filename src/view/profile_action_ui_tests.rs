@@ -386,3 +386,70 @@ fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mu
         }
     }
 }
+
+#[gpui_kit::test]
+fn profiles_first_viewport_keeps_drop_receiver_and_first_card_visible(cx: &mut TestAppContext) {
+    use gpui_kit::{SharedString, px, size};
+
+    cx.update(gpui_kit::init);
+    let files = tempfile::tempdir().unwrap();
+    let path = files.path().join("First.yaml");
+    std::fs::write(&path, "rules: []\n").unwrap();
+    let card_id = SharedString::from(format!("profile-card:{path:?}"));
+
+    for locale in [Locale::En, Locale::ZhCn] {
+        let mut preferences = Preferences::discover(false).0;
+        preferences.remember(false, &path).unwrap();
+        let selected = path.clone();
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                None,
+                Some(selected.clone()),
+                (Page::Profiles, locale),
+                false,
+                (preferences, None),
+                window,
+                cx,
+            );
+            paw.update(cx, |paw, _| {
+                // Expose the same receiver without touching the user's preferences file.
+                paw.local_yaml_import = super::local_yaml_import::State::TestAvailable;
+                paw.snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
+                paw.snapshot.profile = Some(selected);
+            });
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        for width in [1120., 760.] {
+            ui.simulate_resize(size(px(width), px(738.)));
+            ui.update(|window, cx| {
+                window.activate_window();
+                window.render_frame(cx);
+                let toolbar = window.find("profiles-toolbar").bounds();
+                let receiver = window.find("profiles-yaml-drop-receiver").bounds();
+                let card = window.find(card_id.clone()).bounds();
+                assert!(window.find("profiles-yaml-drop-receiver").visible());
+                assert!(window.find(card_id.clone()).visible());
+                assert!(receiver.size.width >= px(200.));
+                assert!(receiver.size.height >= px(40.));
+                assert!(receiver.origin.x >= toolbar.origin.x);
+                assert!(
+                    receiver.origin.x + receiver.size.width
+                        <= toolbar.origin.x + toolbar.size.width
+                );
+                assert!(
+                    receiver.origin.y + receiver.size.height
+                        <= toolbar.origin.y + toolbar.size.height
+                );
+                assert!(card.origin.y >= toolbar.origin.y + toolbar.size.height);
+                assert!(card.origin.y < px(if width == 1120. { 325. } else { 400. }));
+                assert!(card.origin.y + card.size.height <= px(738.));
+                assert!(
+                    gpui_kit::base::test_support::texts(window)
+                        .iter()
+                        .any(|text| text.visible()
+                            && text.text() == locale.message(Message::LiveApplyWarning))
+                );
+            });
+        }
+    }
+}

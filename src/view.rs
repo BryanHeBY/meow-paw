@@ -2556,7 +2556,14 @@ impl Paw {
             self.file_picker_caption(file_picker::Kind::Profile, Message::AttachLocalYaml),
         )
         .on_click(cx.listener(|this, _, _, cx| this.choose_file(file_picker::Kind::Profile, cx)));
-        let can_add_subscription = self.preferences.subscription_dir().is_some()
+        let subscription_available = self.preferences.subscription_dir().is_some();
+        #[cfg(test)]
+        let subscription_available = subscription_available
+            || matches!(
+                self.local_yaml_import,
+                local_yaml_import::State::TestAvailable
+            );
+        let can_add_subscription = subscription_available
             && !self.subscription_entry_open
             && !self.subscription_busy
             && self.subscription_rename.is_none();
@@ -2623,6 +2630,9 @@ impl Paw {
                     .children(add_subscription),
             );
         let filter = div()
+            .flex_basis(px(200.))
+            .flex_grow(1.)
+            .min_w_0()
             .flex()
             .items_center()
             .gap_3()
@@ -2644,18 +2654,15 @@ impl Paw {
             .flex_col()
             .gap_3()
             .child(import)
-            .child(filter)
-            .when(self.state().2.is_some(), |toolbar| {
-                toolbar.child(
-                    div()
-                        .border_t_1()
-                        .border_color(rgb(LINE))
-                        .pt_2()
-                        .text_sm()
-                        .text_color(rgb(FAINT))
-                        .child(self.locale.message(Message::LiveApplyWarning)),
-                )
-            });
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(filter)
+                    .children(self.local_yaml_import_panel(cx)),
+            );
         let selected = self.profile.as_ref();
         let mut profiles = self.preferences.profiles().iter().collect::<Vec<_>>();
         if let Some(path) = selected
@@ -2673,8 +2680,7 @@ impl Paw {
             .flex_col()
             .gap_3()
             .child(toolbar)
-            .children(self.file_picker_status(file_picker::Kind::Profile))
-            .children(self.local_yaml_import_panel(cx));
+            .children(self.file_picker_status(file_picker::Kind::Profile));
         if self.preferences.subscription_dir().is_some() && self.subscription_entry_open {
             page = page.child(
                 card()
@@ -2814,7 +2820,7 @@ impl Paw {
                     self.locale.message(Message::ProfileFilterDetail),
                 ));
             }
-            let cards = profiles.into_iter().map(|(profile, name)| {
+            let cards = profiles.into_iter().enumerate().map(|(index, (profile, name))| {
                 let next = selected == Some(profile);
                 #[cfg(any(target_os = "linux", windows))]
                 let active =
@@ -3055,6 +3061,14 @@ impl Paw {
                             )
                         },
                     )
+                    .when(live && index == 0, |card| {
+                        card.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(FAINT))
+                                .child(self.locale.message(Message::LiveApplyWarning)),
+                        )
+                    })
                     .child(
                         div()
                             .flex()

@@ -9,6 +9,8 @@ const MAX_BATCH: usize = 16;
 pub(super) enum State {
     #[default]
     Idle,
+    #[cfg(test)]
+    TestAvailable,
     Picking,
     Importing,
     PickerFailed,
@@ -38,11 +40,16 @@ fn stage_batch(paths: Vec<PathBuf>, directory: &Path) -> (Vec<StagedYaml>, usize
 
 impl Paw {
     pub(super) fn local_yaml_import_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.preferences.has_persistent_file() {
+        let available = self.preferences.has_persistent_file();
+        #[cfg(test)]
+        let available = available || matches!(self.local_yaml_import, State::TestAvailable);
+        if !available {
             return None;
         }
         let busy = self.local_yaml_import.busy() || self.quit_pending();
         let mut zone = div()
+            .id("profiles-yaml-drop-receiver")
+            .test_support()
             .flex()
             .flex_wrap()
             .items_center()
@@ -78,6 +85,8 @@ impl Paw {
         }
         let notice = match self.local_yaml_import {
             State::Idle | State::Picking => None,
+            #[cfg(test)]
+            State::TestAvailable => None,
             State::Importing => Some(self.locale.message(Message::ImportingYamlCopies).into()),
             State::PickerFailed => Some(self.locale.message(Message::LocalYamlPickerFailed).into()),
             State::SaveFailed => Some(self.locale.message(Message::LocalYamlImportFailed).into()),
@@ -88,6 +97,9 @@ impl Paw {
         };
         Some(
             div()
+                .flex_basis(px(420.))
+                .flex_grow(1.)
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap_1()
