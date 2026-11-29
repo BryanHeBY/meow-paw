@@ -20,7 +20,7 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
             );
             gpui_kit::base::Root::new(paw, window, cx)
         });
-        for (width, height, columns) in [(1120., 738., true), (760., 1050., false)] {
+        for (width, height, columns) in [(1120., 738., true), (760., 738., false)] {
             ui.simulate_resize(gpui_kit::size(px(width), px(height)));
             ui.update(|window, cx| {
                 window.activate_window();
@@ -40,16 +40,25 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
                     assert_eq!(network.origin.y, mode.origin.y);
                     assert_eq!(route.origin.x, mode.origin.x);
                     assert!(route.origin.x >= profile.origin.x + profile.size.width);
-                    assert!(rates.origin.y + rates.size.height <= px(height));
                 } else {
                     assert_eq!(route.origin.x, profile.origin.x);
                     assert_eq!(mode.origin.x, profile.origin.x);
                     assert!(route.origin.y >= profile.origin.y + profile.size.height);
                     assert!(network.origin.y >= route.origin.y + route.size.height);
-                    assert!(mode.origin.y >= network.origin.y + network.size.height);
+                    assert!(traffic.origin.y >= network.origin.y + network.size.height);
+                    assert!(mode.origin.y >= traffic.origin.y + traffic.size.height);
                 }
-                assert!(traffic.origin.y >= network.origin.y + network.size.height);
-                assert!(traffic.origin.y >= mode.origin.y + mode.size.height);
+                if columns {
+                    assert!(traffic.origin.y >= network.origin.y + network.size.height);
+                    assert!(traffic.origin.y >= mode.origin.y + mode.size.height);
+                }
+                assert!(network.origin.y + network.size.height <= px(height));
+                assert!(rates.origin.y + rates.size.height <= px(height));
+                let details = window.find("home-toggle-usage");
+                assert_eq!(details.role(), Some(gpui_kit::Role::Button));
+                assert_eq!(details.label(), Some(locale.message(Message::ShowDetails)));
+                let details_bounds = details.bounds();
+                assert!(details_bounds.origin.y + details_bounds.size.height <= px(height));
                 assert!(traffic.origin.x + traffic.size.width <= px(width));
                 for (id, label) in [
                     ("home-mode-rule", Message::ModeRule),

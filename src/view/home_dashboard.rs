@@ -23,6 +23,26 @@ impl Layout {
         }
     }
 
+    pub(super) fn status_and_traffic(
+        &self,
+        network: Stateful<Div>,
+        mode: Stateful<Div>,
+        traffic: Stateful<Div>,
+    ) -> Vec<AnyElement> {
+        if self.columns {
+            vec![
+                self.row(network, mode).into_any_element(),
+                traffic.into_any_element(),
+            ]
+        } else {
+            vec![
+                network.min_w_0().w_full().test_support().into_any_element(),
+                traffic.into_any_element(),
+                mode.min_w_0().w_full().test_support().into_any_element(),
+            ]
+        }
+    }
+
     pub(super) fn row(&self, first: Stateful<Div>, second: Stateful<Div>) -> Div {
         let column =
             |body: Stateful<Div>| body.min_w_0().w_full().when(self.columns, |el| el.flex_1());

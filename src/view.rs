@@ -15,7 +15,7 @@ use meow_paw::subscription_store::{
     SubscriptionStore,
 };
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod file_picker;
@@ -2145,11 +2145,16 @@ impl Paw {
                 cx.notify();
             })),
         ))
-        .child(form_row(
-            self.locale.message(Message::OverviewNextProfile),
-            next_label,
-            div(),
-        ))
+        .when(
+            overview_show_next_profile(current, self.profile.as_deref()),
+            |card| {
+                card.child(form_row(
+                    self.locale.message(Message::OverviewNextProfile),
+                    next_label,
+                    div(),
+                ))
+            },
+        )
         .when_some(refresh, |card, (id, path)| {
             card.child(
                 div()
@@ -2284,56 +2289,54 @@ impl Paw {
             cx.notify();
         }));
         let (up, down, total) = self.traffic();
+        let traffic = card()
+            .id("home-traffic-card")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .child(self.locale.message(Message::Traffic)),
+                    )
+                    .child(usage_toggle),
+            )
+            .child(
+                div()
+                    .id("home-traffic-rates")
+                    .test_support()
+                    .flex()
+                    .gap_3()
+                    .child(traffic_metric(
+                        self.locale.message(Message::Download),
+                        down,
+                        STREAM_DOWN,
+                    ))
+                    .child(traffic_metric(
+                        self.locale.message(Message::Upload),
+                        up,
+                        STREAM_UP,
+                    ))
+                    .child(traffic_metric(
+                        self.locale.message(Message::SessionTotal),
+                        total,
+                        INK,
+                    )),
+            )
+            .child(self.traffic_chart(28.));
         div()
             .flex()
             .flex_col()
             .gap_3()
             .child(layout.row(profile, route))
-            .child(layout.row(network, mode))
-            .child(
-                card()
-                    .id("home-traffic-card")
-                    .test_support()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(self.locale.message(Message::Traffic)),
-                            )
-                            .child(usage_toggle),
-                    )
-                    .child(
-                        div()
-                            .id("home-traffic-rates")
-                            .test_support()
-                            .flex()
-                            .gap_3()
-                            .child(traffic_metric(
-                                self.locale.message(Message::Download),
-                                down,
-                                STREAM_DOWN,
-                            ))
-                            .child(traffic_metric(
-                                self.locale.message(Message::Upload),
-                                up,
-                                STREAM_UP,
-                            ))
-                            .child(traffic_metric(
-                                self.locale.message(Message::SessionTotal),
-                                total,
-                                INK,
-                            )),
-                    )
-                    .child(self.traffic_chart(28.)),
-            )
+            .children(layout.status_and_traffic(network, mode, traffic))
             .when(self.show_usage, |body| body.child(self.traffic_timeline()))
     }
 
@@ -6621,6 +6624,10 @@ fn overview_current_profile(
     if running && !applying { active } else { None }
 }
 
+fn overview_show_next_profile(current: Option<&Path>, next: Option<&Path>) -> bool {
+    !matches!((current, next), (Some(current), Some(next)) if current.as_os_str() == next.as_os_str())
+}
+
 fn overview_refresh_path<'a>(
     current: Option<&'a std::path::Path>,
     known_subscriptions: &[PathBuf],
@@ -7842,6 +7849,29 @@ mod tests {
             Some(previous)
         );
         assert_eq!(overview_current_profile(true, false, None), None);
+    }
+
+    #[test]
+    fn overview_next_profile_is_hidden_only_for_the_exact_confirmed_path() {
+        use super::{overview_current_profile, overview_show_next_profile};
+        use std::path::Path;
+
+        let current = Path::new("/profiles/home.yaml");
+        assert!(!overview_show_next_profile(Some(current), Some(current)));
+        assert!(overview_show_next_profile(
+            Some(current),
+            Some(Path::new("/other/home.yaml"))
+        ));
+        assert!(overview_show_next_profile(
+            Some(current),
+            Some(Path::new("/profiles/./home.yaml"))
+        ));
+        assert!(overview_show_next_profile(Some(current), None));
+        assert!(overview_show_next_profile(None, Some(current)));
+        assert!(overview_show_next_profile(
+            overview_current_profile(true, true, Some(current)),
+            Some(current)
+        ));
     }
 
     #[test]
