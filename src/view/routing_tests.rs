@@ -1697,6 +1697,8 @@ fn logs_give_wrapped_messages_the_full_narrow_row(cx: &mut TestAppContext) {
     use meow_paw::engine::controller::LogEntry;
 
     cx.update(gpui_kit::init);
+    let holder = Rc::new(RefCell::new(None));
+    let result = holder.clone();
     let (_, ui) = cx.add_window_view(move |window, cx| {
         let paw = open(
             None,
@@ -1716,7 +1718,13 @@ fn logs_give_wrapped_messages_the_full_narrow_row(cx: &mut TestAppContext) {
                 message: "A synthetic diagnostic message with enough words to wrap in the log viewport. ".repeat(7),
             }]);
         });
+        *result.borrow_mut() = Some(paw.clone());
         gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    ui.update(|window, cx| {
+        let input = paw.read(cx).log_filter.clone();
+        input.update(cx, |input, cx| input.set_value("DIAGNOSTIC", window, cx));
     });
     for width in [1120., 760.] {
         ui.simulate_resize(size(px(width), px(738.)));
@@ -1736,6 +1744,14 @@ fn logs_give_wrapped_messages_the_full_narrow_row(cx: &mut TestAppContext) {
             }
         });
     }
+    ui.update(|window, cx| {
+        let input = paw.read(cx).log_filter.clone();
+        input.update(cx, |input, cx| {
+            input.set_value("no such diagnostic", window, cx)
+        });
+        window.render_frame(cx);
+        assert!(window.try_find(("log-entry-message", 0usize)).is_none());
+    });
 }
 
 #[gpui_kit::test]

@@ -489,6 +489,77 @@ fn filter_logs<'a>(
         .collect()
 }
 
+// Match against the same combined, lowercased string as the filter. Map each
+// transformed character back to its complete source character so an expansion
+// such as İ -> i + combining dot never produces an invalid UTF-8 range.
+#[cfg(any(target_os = "linux", windows))]
+fn log_match_ranges(
+    entry: &meow_paw::engine::controller::LogEntry,
+    query: &str,
+) -> [Vec<std::ops::Range<usize>>; 3] {
+    let mut result: [Vec<std::ops::Range<usize>>; 3] = Default::default();
+    if query.is_empty() {
+        return result;
+    }
+    let combined = format!("{} {} {}", entry.time, entry.level, entry.message);
+    let lowered = combined.to_lowercase();
+    let fields = [
+        0..entry.time.len(),
+        entry.time.len() + 1..entry.time.len() + 1 + entry.level.len(),
+        entry.time.len() + entry.level.len() + 2..combined.len(),
+    ];
+    // Whole-string folding preserves contextual sigma. Each contextual
+    // substitute occupies the same number of bytes as its scalar fold.
+    let mut matches = lowered
+        .match_indices(query)
+        .map(|(start, matched)| start..start + matched.len())
+        .peekable();
+    let mut transformed_offset = 0;
+    for (start, ch) in combined.char_indices() {
+        let transformed_start = transformed_offset;
+        transformed_offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+        while matches
+            .peek()
+            .is_some_and(|matched| matched.end <= transformed_start)
+        {
+            matches.next();
+        }
+        let Some(matched) = matches.peek() else { break };
+        if matched.start < transformed_offset {
+            let source = start..start + ch.len_utf8();
+            for (field, ranges) in fields.iter().zip(result.iter_mut()) {
+                let start = source.start.max(field.start);
+                let end = source.end.min(field.end);
+                if start < end {
+                    let range = start - field.start..end - field.start;
+                    if let Some(last) = ranges.last_mut()
+                        && range.start <= last.end
+                    {
+                        last.end = last.end.max(range.end);
+                    } else {
+                        ranges.push(range);
+                    }
+                }
+            }
+        }
+    }
+    result
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn highlighted_log_text(text: String, ranges: Vec<std::ops::Range<usize>>) -> StyledText {
+    StyledText::new(text).with_highlights(ranges.into_iter().map(|range| {
+        (
+            range,
+            HighlightStyle {
+                color: Some(rgb(BLUE).into()),
+                background_color: Some(rgb(SOFT_BLUE).into()),
+                ..Default::default()
+            },
+        )
+    }))
+}
+
 #[cfg(any(target_os = "linux", windows))]
 #[derive(Clone)]
 enum ConnectionDetailSelection {
@@ -1905,6 +1976,7 @@ impl Paw {
                 ));
             }
             let stacked = stack_log_entry_metadata(viewport);
+            let query = query.trim().to_lowercase();
             return panel.child(card().children(visible.into_iter().enumerate().map(
                 |(index, entry)| {
                     let color = match entry.level.as_str() {
@@ -1912,6 +1984,8 @@ impl Paw {
                         "warn" => STREAM_UP,
                         _ => BLUE,
                     };
+                    let [time_matches, level_matches, message_matches] =
+                        log_match_ranges(entry, &query);
                     let metadata = div()
                         .id(("log-entry-metadata", index))
                         .test_support()
@@ -1925,9 +1999,20 @@ impl Paw {
                                 .when(!stacked, |time| time.w(px(70.)))
                                 .text_sm()
                                 .text_color(rgb(FAINT))
-                                .child(entry.time.clone()),
+                                .child(highlighted_log_text(entry.time.clone(), time_matches)),
                         )
-                        .child(chip(entry.level.clone(), color, BG));
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .rounded_md()
+                                .px_2()
+                                .py_1()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(color))
+                                .bg(rgb(BG))
+                                .child(highlighted_log_text(entry.level.clone(), level_matches)),
+                        );
                     let message = div()
                         .id(("log-entry-message", index))
                         .test_support()
@@ -1935,7 +2020,7 @@ impl Paw {
                         .when(stacked, |message| message.w_full())
                         .when(!stacked, |message| message.flex_1())
                         .text_sm()
-                        .child(entry.message.clone());
+                        .child(highlighted_log_text(entry.message.clone(), message_matches));
                     div()
                         .flex()
                         .items_start()
@@ -8878,6 +8963,46 @@ mod tests {
         assert!(!Level::Info.matches("information"));
         assert!(filter_logs(&[], "", Level::All).is_empty());
         assert_eq!(entries, original);
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", windows))]
+    fn log_highlights_follow_filter_matching_and_source_boundaries() {
+        use super::{LogLevelFilter, filter_logs, log_match_ranges};
+        use meow_paw::engine::controller::LogEntry;
+
+        let entry = LogEntry {
+            time: "12:30".into(),
+            level: "INFO".into(),
+            message: "Alpha α İİ ΣΟΣ".into(),
+        };
+        let cases = [
+            ("  ALPHA  ", [vec![], vec![], vec![0..5]]),
+            ("12:30 info", [vec![0..5], vec![0..4], vec![]]),
+            ("α", [vec![], vec![], vec![6..8]]),
+            ("i", [vec![], vec![0..1], vec![9..13]]),
+            ("\u{307}", [vec![], vec![], vec![9..13]]),
+            ("σος", [vec![], vec![], vec![14..20]]),
+            ("missing", [vec![], vec![], vec![]]),
+            ("  ", [vec![], vec![], vec![]]),
+        ];
+        for (query, expected) in cases {
+            let folded = query.trim().to_lowercase();
+            assert_eq!(log_match_ranges(&entry, &folded), expected, "{query:?}");
+            let matches = filter_logs(std::slice::from_ref(&entry), query, LogLevelFilter::All);
+            assert_eq!(
+                !matches.is_empty(),
+                query.trim().is_empty() || query != "missing"
+            );
+            for (field, ranges) in [&entry.time, &entry.level, &entry.message]
+                .into_iter()
+                .zip(log_match_ranges(&entry, &folded))
+            {
+                for range in ranges {
+                    assert!(field.get(range).is_some(), "{query:?}");
+                }
+            }
+        }
     }
 
     #[test]
