@@ -551,3 +551,150 @@ fn cold_profile_apply_requires_known_target_and_only_one_attempt(cx: &mut TestAp
         });
     }
 }
+
+#[gpui_kit::test]
+#[ignore = "requires the real pinned native Meow fixture and an isolated network"]
+fn real_profile_apply_starts_and_reloads_owned_meow(cx: &mut TestAppContext) {
+    use gpui_kit::{SharedString, px, size};
+    use std::{
+        io::{Read, Write},
+        net::{Ipv4Addr, TcpListener, TcpStream},
+        num::NonZeroU16,
+        path::{Path, PathBuf},
+        time::{Duration, Instant},
+    };
+
+    fn wait_for<T>(mut probe: impl FnMut() -> Option<T>) -> T {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(value) = probe() {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "Meow test receipt timed out");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    fn owned_pid(executable: &Path) -> Option<u32> {
+        std::fs::read_dir("/proc/self/task")
+            .ok()?
+            .filter_map(Result::ok)
+            .filter_map(|entry| std::fs::read_to_string(entry.path().join("children")).ok())
+            .flat_map(|text| {
+                text.split_whitespace()
+                    .filter_map(|s| s.parse::<u32>().ok())
+                    .collect::<Vec<_>>()
+            })
+            .find(|pid| {
+                std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|path| path == executable)
+            })
+    }
+
+    fn proxy_status(proxy: u16, origin: u16) -> Option<u16> {
+        let mut client = TcpStream::connect_timeout(
+            &(Ipv4Addr::LOCALHOST, proxy).into(),
+            Duration::from_millis(250),
+        )
+        .ok()?;
+        client
+            .set_read_timeout(Some(Duration::from_millis(500)))
+            .ok()?;
+        write!(client,
+               "GET http://127.0.0.1:{origin}/profile-apply-proof HTTP/1.1\r\nHost: 127.0.0.1:{origin}\r\nConnection: close\r\n\r\n"
+        ).ok()?;
+        let mut response = String::new();
+        client.read_to_string(&mut response).ok()?;
+        response.split_whitespace().nth(1)?.parse().ok()
+    }
+
+    fn profile(path: &Path, rule: &str) {
+        std::fs::write(path, format!(
+            "mode: rule\nallow-lan: false\nbind-address: '127.0.0.1'\ndns: {{enable: false}}\ntun: {{enable: false}}\nrules: ['MATCH,{rule}']\n"
+        )).unwrap();
+    }
+
+    cx.update(gpui_kit::init);
+    let dir = tempfile::tempdir().unwrap();
+    let cli =
+        PathBuf::from(std::env::var_os("PAW_PINNED_MEOW_TEST_BIN").expect("pinned Meow fixture"));
+    let cli = cli.canonicalize().unwrap();
+    let initial = dir.path().join("Fixture.yaml");
+    profile(&initial, "DIRECT");
+    let origin = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let origin_port = origin.local_addr().unwrap().port();
+    let reserve = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let proxy_port = NonZeroU16::new(reserve.local_addr().unwrap().port()).unwrap();
+    drop(reserve);
+    let response = std::thread::spawn(move || {
+        origin.set_nonblocking(true).unwrap();
+        let mut socket = wait_for(|| origin.accept().ok().map(|(socket, _)| socket));
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut request = [0; 4096];
+        let request_len = socket.read(&mut request).unwrap();
+        assert!(String::from_utf8_lossy(&request[..request_len]).contains("/profile-apply-proof"));
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+        .unwrap();
+    });
+
+    let holder = Rc::new(RefCell::new(None));
+    let capture = holder.clone();
+    let exe = cli.clone();
+    let path = initial.clone();
+    let mut preferences = Preferences::discover(false).0;
+    preferences.set_mixed_port_override(Some(proxy_port));
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            Some(exe),
+            Some(path),
+            (Page::Profiles, Locale::En),
+            false,
+            (preferences, None),
+            window,
+            cx,
+        );
+        *capture.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    ui.simulate_resize(size(px(1120.), px(738.)));
+    let apply = SharedString::from(format!("profile-apply:{initial:?}"));
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        assert!(owned_pid(&cli).is_none());
+        assert!(proxy_status(proxy_port.get(), origin_port).is_none());
+        let action = window.find(apply.clone());
+        assert_eq!(action.label(), Some("Apply: Fixture.yaml"));
+        let bounds = action.bounds();
+        assert!(bounds.origin.x <= px(260.) && bounds.origin.x + bounds.size.width > px(260.));
+        eprintln!("1120x738 first Apply button: {bounds:?}");
+        window.click(apply.clone(), cx);
+        let pid = paw.update(cx, |paw, cx| {
+            let pid = wait_for(|| {
+                let snapshot = paw.desktop.as_ref().unwrap().snapshot();
+                matches!(snapshot.engine, EngineStatus::Running { mixed_port } if mixed_port == proxy_port.get())
+                    .then(|| owned_pid(&cli)).flatten()
+            });
+            paw.refresh();
+            cx.notify();
+            pid
+        });
+        assert_eq!(proxy_status(proxy_port.get(), origin_port), Some(200));
+        profile(&initial, "REJECT");
+        window.render_frame(cx);
+        assert_eq!(window.find(apply.clone()).label(), Some("Reload: Fixture.yaml"));
+        window.click(apply.clone(), cx);
+        wait_for(|| (proxy_status(proxy_port.get(), origin_port) == Some(502)).then_some(()));
+        assert_eq!(owned_pid(&cli), Some(pid), "live apply must keep the owned child");
+        paw.update(cx, |paw, cx| paw.request_quit(cx));
+        wait_for(|| owned_pid(&cli).is_none().then_some(()));
+        assert!(proxy_status(proxy_port.get(), origin_port).is_none(), "owned listener survived quit");
+    });
+    response.join().unwrap();
+}
