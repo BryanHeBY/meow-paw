@@ -43,7 +43,8 @@ jobs:
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = refs/heads/ci/paw-profiles-visual
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = 1c29fb1a17fb6ce3d65123cae0b5422642f8f4e0
+          test "$(git rev-parse HEAD^^)" = "$CANDIDATE"
           test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
           test -z "$(git status --porcelain)"
           diff -u <(printf '%s\n' .github/workflows/private-profiles-acceptance.yml tools/private/profiles-capture-matrix.py tools/private/profiles-isolated-run.sh) \
@@ -53,9 +54,9 @@ jobs:
           done
           git worktree add --detach "$RUNNER_TEMP/paw-candidate" "$CANDIDATE"
           git worktree add --detach "$RUNNER_TEMP/paw-baseline" "$BASELINE"
-          # Check the sandbox before doing dependency or compiler work. Some
-          # hosted AppArmor presets deny user namespaces; fail instead.
-          bash tools/private/profiles-isolated-run.sh --private-only /usr/bin/true
+          # Fail before building if the hosted outer namespace or its
+          # irreversible ordinary-UID drop cannot be established.
+          bash tools/private/profiles-isolated-run.sh --github-hosted-private-only /usr/bin/true
 
       - name: Install existing Linux desktop build dependencies and isolated capture tools
         run: |
@@ -90,7 +91,7 @@ jobs:
           cargo +stable clippy --offline --locked --features visual-test --tests -- -D warnings
           cargo +stable test --offline --locked --features visual-test --bin meow-paw --no-run --message-format=json >"$RUNNER_TEMP/paw-proof/cargo-tests.jsonl"
           artifact=$(python3 -c 'import json,sys; print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="meow-paw" and x["profile"]["test"]))' <"$RUNNER_TEMP/paw-proof/cargo-tests.jsonl")
-          bash "$GITHUB_WORKSPACE/tools/private/profiles-isolated-run.sh" --private-only \
+          bash "$GITHUB_WORKSPACE/tools/private/profiles-isolated-run.sh" --github-hosted-private-only \
             xvfb-run -a -s '-screen 0 1280x1200x24 -nolisten tcp' "$artifact" view::profile_action_ui_tests:: --test-threads=1 --nocapture | tee "$RUNNER_TEMP/paw-proof/click-tests.log"
           grep -F 'profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales ... ok' "$RUNNER_TEMP/paw-proof/click-tests.log"
           grep -F 'staging_a_profile_does_not_change_the_running_profile ... ok' "$RUNNER_TEMP/paw-proof/click-tests.log"
@@ -128,7 +129,8 @@ jobs:
           fc-match -f '%{family}\n' 'sans:lang=zh-cn' >"$out/fonts.txt"
           grep -Ei 'Noto Sans CJK (SC|TC|JP|KR|HK)' "$out/fonts.txt"
           fc-match -f '%{family}\n' 'sans:lang=en' >>"$out/fonts.txt"
-          python3 "$GITHUB_WORKSPACE/tools/private/profiles-capture-matrix.py" \
+          bash "$GITHUB_WORKSPACE/tools/private/profiles-isolated-run.sh" --github-hosted-private-only \
+            /usr/bin/python3 "$GITHUB_WORKSPACE/tools/private/profiles-capture-matrix.py" --hosted-private \
             --baseline "$RUNNER_TEMP/paw-baseline.bin" \
             --candidate "$RUNNER_TEMP/paw-candidate.bin" \
             --candidate-tools "$RUNNER_TEMP/paw-candidate/tools" --out "$out/screens"

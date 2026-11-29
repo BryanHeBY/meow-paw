@@ -21,6 +21,22 @@ def guarded_namespace():
     interfaces = Path("/proc/net/dev").read_text().splitlines()[2:]
     assert [line.split(":")[0].strip() for line in interfaces] == ["lo"]
 
+def guarded_hosted_namespace():
+    assert os.environ["PAW_HOSTED_ISOLATION_VERIFIED"] == "1"
+    assert os.getuid() == int(os.environ["PAW_CALLER_UID"]) != 0
+    assert os.getgid() == int(os.environ["PAW_CALLER_GID"])
+    assert not os.getgroups()
+    for kind in ("net", "mnt", "pid"):
+        assert os.readlink(f"/proc/self/ns/{kind}") != os.environ[f"PAW_OUTSIDE_{kind.upper()}"]
+    status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+    for field in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"):
+        assert int(status[field].strip(), 16) == 0
+    assert status["NoNewPrivs"].strip() == "1"
+    interfaces = Path("/proc/net/dev").read_text().splitlines()[2:]
+    assert [line.split(":")[0].strip() for line in interfaces] == ["lo"]
+    assert not Path("/run/dbus/system_bus_socket").exists()
+
+
 def runner(args):
     assert os.getuid() != 0
     env = {"PATH": "/usr/bin:/bin"}
@@ -163,12 +179,17 @@ def main():
     for name in ("candidate", "out", "candidate-tools"):
         p.add_argument("--" + name, required=True)
     p.add_argument("--private", action="store_true")
+    p.add_argument("--hosted-private", action="store_true")
     p.add_argument("--xvfb", action="store_true")
     args = p.parse_args()
-    if not args.private:
-        runner(args)
-        return
-    guarded_namespace()
+    if args.hosted_private:
+        assert not args.private
+        guarded_hosted_namespace()
+    else:
+        if not args.private:
+            runner(args)
+            return
+        guarded_namespace()
     if not args.xvfb:
         out = Path(args.out)
         out.mkdir(mode=0o700)
