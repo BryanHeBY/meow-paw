@@ -23,7 +23,7 @@ fn matching_scope_is_current(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{ConnectionProtocol, matching_scope_is_current};
 
     #[test]
     fn review_scope_requires_same_active_nonblank_query_and_protocol() {
