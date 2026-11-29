@@ -43,8 +43,9 @@ jobs:
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = refs/heads/ci/paw-profiles-visual
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 1c29fb1a17fb6ce3d65123cae0b5422642f8f4e0
-          test "$(git rev-parse HEAD^^)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = 2c6cb5785657dacf44dfa813431ddd8cb8e32c20
+          test "$(git rev-parse HEAD^^)" = 1c29fb1a17fb6ce3d65123cae0b5422642f8f4e0
+          test "$(git rev-parse HEAD^^^)" = "$CANDIDATE"
           test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
           test -z "$(git status --porcelain)"
           diff -u <(printf '%s\n' .github/workflows/private-profiles-acceptance.yml tools/private/profiles-capture-matrix.py tools/private/profiles-isolated-run.sh) \
