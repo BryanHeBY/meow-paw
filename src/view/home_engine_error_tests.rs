@@ -1,7 +1,7 @@
 use super::{Page, open};
 use crate::preferences::Preferences;
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{ClipboardItem, TestAppContext};
+use gpui_kit::{ClipboardItem, Focusable, TestAppContext, px, size};
 use meow_paw::{app::EngineStatus, i18n::Locale};
 use std::{cell::RefCell, rc::Rc};
 
@@ -72,4 +72,76 @@ fn home_error_details_copy_with_keyboard_and_restore_trigger_focus(cx: &mut Test
         assert!(window.try_find(COPY).is_none());
         assert_eq!(window.find(TRIGGER).focused(), Some(true));
     });
+}
+
+#[gpui_kit::test]
+fn home_has_no_lifecycle_button_and_conflict_opens_the_port_setting(cx: &mut TestAppContext) {
+    use std::path::PathBuf;
+
+    cx.update(gpui_kit::init);
+    for (locale, reminder) in [
+        (Locale::En, "Change local proxy port"),
+        (Locale::ZhCn, "更改本地代理端口"),
+    ] {
+        let holder = Rc::new(RefCell::new(None));
+        let capture = holder.clone();
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                Some(PathBuf::from("/fixture/no-spawn-meow")),
+                Some(PathBuf::from("/fixture/selected.yaml")),
+                (Page::Overview, locale),
+                false,
+                (Preferences::discover(false).0, None),
+                window,
+                cx,
+            );
+            *capture.borrow_mut() = Some(paw.clone());
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        let paw = holder.borrow_mut().take().expect("test-owned Home");
+        ui.simulate_resize(size(px(760.), px(738.)));
+        ui.update(|window, cx| {
+            window.activate_window();
+            for state in [
+                EngineStatus::Stopped,
+                EngineStatus::Starting,
+                EngineStatus::Running { mixed_port: 7890 },
+                EngineStatus::Error("synthetic core preflight rejection".into()),
+            ] {
+                paw.update(cx, |view, cx| {
+                    view.snapshot.engine = state;
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert!(window.try_find("home-session-control").is_none());
+                assert!(window.try_find("settings-session-control").is_none());
+                assert!(window.try_find("mixed-proxy-port-settings").is_none());
+            }
+            let before = paw.read(cx).preferences.saved_mixed_port();
+            paw.update(cx, |view, cx| {
+                view.snapshot.engine = EngineStatus::MixedPortInUse { port: 7890 };
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert!(window.find("mixed-proxy-port-conflict").visible());
+            assert_eq!(
+                window.find("mixed-proxy-port-settings").label(),
+                Some(reminder)
+            );
+
+            window.click("mixed-proxy-port-settings", cx);
+            window.render_frame(cx);
+            assert!(paw.read(cx).page == Page::Settings);
+            assert!(window.find("settings-mixed-port").visible());
+            assert!(
+                paw.read(cx)
+                    .mixed_port_input
+                    .focus_handle(cx)
+                    .is_focused(window)
+            );
+            assert!(window.try_find("mixed-proxy-port-settings").is_none());
+            assert!(window.find("settings-session-control").visible());
+            assert_eq!(paw.read(cx).preferences.saved_mixed_port(), before);
+        });
+    }
 }

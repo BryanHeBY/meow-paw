@@ -17,7 +17,7 @@ use crate::{
             Connection, ControllerError, Inventory, LogEntry, Origin, RoutingMode, Rule,
             RuleProviderStatus, Traffic,
         },
-        session::{ApplyError, Session},
+        session::{ApplyError, MixedPortConflict, Session},
     },
     profile::{Diagnostic, MAX_PROFILE_BYTES, Profile},
     unlock,
@@ -45,7 +45,20 @@ pub enum EngineStatus {
         mixed_port: u16,
     },
     Stopping,
+    MixedPortInUse {
+        port: u16,
+    },
     Error(String),
+}
+
+fn start_failure(error: &io::Error) -> EngineStatus {
+    match error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<MixedPortConflict>())
+    {
+        Some(conflict) => EngineStatus::MixedPortInUse { port: conflict.0 },
+        None => EngineStatus::Error(error.to_string()),
+    }
 }
 
 pub const TRAFFIC_WINDOW_SECS: usize = 40;
@@ -1545,9 +1558,7 @@ fn run(
                         telemetry.invalidate();
                     }
                     Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                    Err(error) => change(snapshot, |s| {
-                        s.engine = EngineStatus::Error(error.to_string())
-                    }),
+                    Err(error) => change(snapshot, |s| s.engine = start_failure(&error)),
                 }
             }
             Ok(Command::ApplyProfile(input, reservation)) => {
@@ -2360,6 +2371,19 @@ fn load_profile(path: &std::path::Path) -> io::Result<Profile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn port_conflict_status_requires_the_owned_bind_receipt() {
+        let blocked = start_failure(&Error::new(ErrorKind::AddrInUse, MixedPortConflict(7890)));
+        assert!(matches!(
+            blocked,
+            EngineStatus::MixedPortInUse { port: 7890 }
+        ));
+        let unrelated = start_failure(&Error::new(ErrorKind::AddrInUse, "other address failed"));
+        assert!(
+            matches!(unrelated, EngineStatus::Error(message) if message == "other address failed")
+        );
+    }
 
     #[test]
     fn route_selection_rejects_changed_session_or_mode() {

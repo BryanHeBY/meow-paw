@@ -621,6 +621,8 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", windows))]
     mixed_port_input: Entity<InputState>,
     #[cfg(any(target_os = "linux", windows))]
+    settings_port_shortcut: bool,
+    #[cfg(any(target_os = "linux", windows))]
     mixed_port_notice: Option<Message>,
     #[cfg(any(target_os = "linux", windows))]
     quit_after_stop: bool,
@@ -1045,6 +1047,8 @@ pub fn open(
             motion_save_failed: false,
             #[cfg(any(target_os = "linux", windows))]
             mixed_port_input,
+            #[cfg(any(target_os = "linux", windows))]
+            settings_port_shortcut: false,
             #[cfg(any(target_os = "linux", windows))]
             mixed_port_notice: None,
             #[cfg(any(target_os = "linux", windows))]
@@ -2084,6 +2088,12 @@ impl Paw {
     }
 
     fn page_issue_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        #[cfg(any(target_os = "linux", windows))]
+        if let meow_paw::app::EngineStatus::MixedPortInUse { port } = self.snapshot.engine {
+            // A failed bind is authoritative, not a reason to take over the
+            // existing listener or quietly switch to a different port.
+            return Some(self.mixed_port_conflict(port, cx));
+        }
         #[cfg(not(any(target_os = "linux", windows)))]
         let _ = cx;
         #[cfg(any(target_os = "linux", windows))]
@@ -2099,6 +2109,57 @@ impl Paw {
                 .text_color(rgb(0xa83a33))
                 .child(issue)
         })
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn mixed_port_conflict(&self, port: u16, cx: &mut Context<Self>) -> Div {
+        let message = match self.locale {
+            Locale::En => format!("Local proxy port 127.0.0.1:{port} is already in use."),
+            Locale::ZhCn => format!("本地代理端口 127.0.0.1:{port} 已被占用。"),
+        };
+        let guidance = self.locale.message(Message::MixedProxyPortConflictHelp);
+        let banner = div()
+            .id("mixed-proxy-port-conflict")
+            .test_support()
+            .p_3()
+            .mb_3()
+            .rounded_md()
+            .bg(rgb(0xffece9))
+            .text_color(rgb(0x8b322b))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .test_text(message.clone())
+                            .child(message),
+                    )
+                    .child(div().text_sm().child(guidance)),
+            )
+            .when(self.page != Page::Settings, |banner| {
+                banner.child(
+                    semantic_secondary_button(
+                        "mixed-proxy-port-settings",
+                        self.locale.message(Message::MixedProxyPortOpenSettings),
+                    )
+                    .on_click(cx.listener(|this, event, window, cx| {
+                        if matches!(event, ClickEvent::Keyboard(_)) {
+                            cx.stop_propagation();
+                        }
+                        this.navigate_to(Page::Settings);
+                        this.settings_port_shortcut = true;
+                        this.mixed_port_input.focus_handle(cx).focus(window, cx);
+                        cx.notify();
+                    })),
+                )
+            });
+        div().child(banner)
     }
 
     #[cfg(any(target_os = "linux", windows))]
@@ -2381,7 +2442,7 @@ impl Paw {
             .child(status_row(
                 self.locale.message(Message::MeowEngine),
                 div().flex().child(session_state),
-                self.home_session_action(cx),
+                div().into_any_element(),
             ))
             .child(status_row(
                 self.locale.message(Message::LocalListener),
@@ -3506,6 +3567,7 @@ impl Paw {
             #[cfg(any(target_os = "linux", windows))]
             {
                 self.home_proxy_review = None;
+                self.settings_port_shortcut = false;
             }
             self.revealed_local_profile_path = None;
             self.file_picker.leave_page();
@@ -5696,7 +5758,16 @@ impl Paw {
                     gpui_kit::component::tooltip::Tooltip::new(shown_path.clone()).build(window, cx)
                 })
             });
+        let (phase, color, port) = self.state();
+        let status = self
+            .locale
+            .message(session_affordance::phase_message(phase));
         let engine = settings_card(self.locale.message(Message::MeowEngine), "icons/server.svg")
+            .child(form_row_with_detail(
+                self.locale.message(Message::EngineSession),
+                session_affordance::status_chip(status, color, port.is_some()),
+                self.settings_session_action(cx),
+            ))
             .child(form_row_with_detail(
                 self.locale.message(Message::MeowExecutable),
                 path_detail,
@@ -5777,73 +5848,81 @@ impl Paw {
                 )
             });
         #[cfg(any(target_os = "linux", windows))]
-        let engine = engine.child(
-            div()
-                .mx_4()
-                .py_3()
-                .border_t_1()
-                .border_color(rgb(LINE))
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.locale.message(Message::MixedProxyPort)),
-                )
-                .child(
+        let port_field = div()
+            .id("settings-mixed-port")
+            .test_support()
+            .mx_4()
+            .py_3()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.locale.message(Message::MixedProxyPort)),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(FAINT))
+                    .child(self.locale.message(Message::MixedProxyPortHelp)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w(px(125.)).child(Input::new(&self.mixed_port_input)))
+                    .child(
+                        subscription_button(
+                            "save-mixed-port",
+                            self.locale.message(Message::MixedProxyPortSave),
+                            false,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let value = this.mixed_port_input.read(cx).value();
+                            this.mixed_port_notice =
+                                Some(match value.trim().parse::<std::num::NonZeroU16>() {
+                                    Err(_) => Message::MixedProxyPortInvalid,
+                                    Ok(port) => match this.preferences.save_mixed_port(port) {
+                                        Err(_) => Message::MixedProxyPortSaveFailed,
+                                        Ok(()) => {
+                                            if !this.preferences.has_mixed_port_override()
+                                                && let Some(desktop) = &this.desktop
+                                            {
+                                                desktop.set_next_mixed_port(port);
+                                            }
+                                            Message::MixedProxyPortSaved
+                                        }
+                                    },
+                                });
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .when(self.preferences.has_mixed_port_override(), |row| {
+                row.child(
                     div()
                         .text_xs()
                         .text_color(rgb(FAINT))
-                        .child(self.locale.message(Message::MixedProxyPortHelp)),
+                        .child(self.locale.message(Message::MixedProxyPortCli)),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(div().w(px(125.)).child(Input::new(&self.mixed_port_input)))
-                        .child(
-                            subscription_button(
-                                "save-mixed-port",
-                                self.locale.message(Message::MixedProxyPortSave),
-                                false,
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let value = this.mixed_port_input.read(cx).value();
-                                this.mixed_port_notice =
-                                    Some(match value.trim().parse::<std::num::NonZeroU16>() {
-                                        Err(_) => Message::MixedProxyPortInvalid,
-                                        Ok(port) => match this.preferences.save_mixed_port(port) {
-                                            Err(_) => Message::MixedProxyPortSaveFailed,
-                                            Ok(()) => {
-                                                if !this.preferences.has_mixed_port_override()
-                                                    && let Some(desktop) = &this.desktop
-                                                {
-                                                    desktop.set_next_mixed_port(port);
-                                                }
-                                                Message::MixedProxyPortSaved
-                                            }
-                                        },
-                                    });
-                                cx.notify();
-                            })),
-                        ),
-                )
-                .when(self.preferences.has_mixed_port_override(), |row| {
-                    row.child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(FAINT))
-                            .child(self.locale.message(Message::MixedProxyPortCli)),
-                    )
-                })
-                .when_some(self.mixed_port_notice, |row, notice| {
-                    row.child(div().text_xs().child(self.locale.message(notice)))
-                }),
-        );
+            })
+            .when_some(self.mixed_port_notice, |row, notice| {
+                row.child(div().text_xs().child(self.locale.message(notice)))
+            });
+        #[cfg(any(target_os = "linux", windows))]
+        let (engine, port_shortcut) = if self.settings_port_shortcut {
+            (engine, Some(port_field))
+        } else {
+            (engine.child(port_field), None)
+        };
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let port_shortcut: Option<Stateful<Div>> = None;
         let reduce_motion = self.preferences.reduce_motion();
         let (tray_status, tray_detail, tray_ready) =
             crate::tray::settings_messages(cx.try_global::<crate::tray::SettingsSignals>());
@@ -5899,6 +5978,13 @@ impl Paw {
                 subscription_button("quit-paw", self.locale.message(Message::QuitPaw), false, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.request_quit(cx))),
             ));
+        let system = system.into_any_element();
+        let engine = engine.into_any_element();
+        let (first, second) = if port_shortcut.is_some() {
+            (engine, system)
+        } else {
+            (system, engine)
+        };
         div()
             .flex()
             .gap_3()
@@ -5912,8 +5998,15 @@ impl Paw {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(system)
-                    .child(engine),
+                    .children(port_shortcut.map(|field| {
+                        settings_card(
+                            self.locale.message(Message::MixedProxyPort),
+                            "icons/server.svg",
+                        )
+                        .child(field)
+                    }))
+                    .child(first)
+                    .child(second),
             )
             .child(
                 div()
@@ -6752,7 +6845,9 @@ fn session_phase(engine: &meow_paw::app::EngineStatus) -> (&'static str, u32, Op
         EngineStatus::Running { mixed_port } => ("Running", GREEN, Some(*mixed_port)),
         EngineStatus::Starting => ("Starting", BLUE, None),
         EngineStatus::Stopping => ("Stopping", BLUE, None),
-        EngineStatus::Error(_) => ("Needs attention", 0xa83a33, None),
+        EngineStatus::Error(_) | EngineStatus::MixedPortInUse { .. } => {
+            ("Needs attention", 0xa83a33, None)
+        }
         EngineStatus::Stopped => ("Stopped", FAINT, None),
     }
 }

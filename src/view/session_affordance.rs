@@ -1,4 +1,4 @@
-//! Engine status is global; mutating session controls belong to Home.
+//! Engine status is global; mutating session controls belong to Settings.
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,12 +82,12 @@ impl Paw {
         )
     }
 
-    pub(super) fn home_session_action(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_session_action(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(action) = self.session_action(self.state().0) else {
             return div().into_any_element();
         };
         semantic_secondary_button(
-            "home-session-control",
+            "settings-session-control",
             self.locale.message(action.message()),
         )
         .on_click(cx.listener(move |this, event, _, cx| {
@@ -98,7 +98,7 @@ impl Paw {
             // between paint and click. Re-read the worker rather than
             // treating the render snapshot as command authority.
             let phase = this.fresh_session_phase();
-            if this.session_action(phase) != Some(action) {
+            if this.page != Page::Settings || this.session_action(phase) != Some(action) {
                 return;
             }
             match action {

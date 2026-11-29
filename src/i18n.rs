@@ -189,6 +189,9 @@ pub enum Message {
     MixedProxyPortCli,
     MixedProxyPortSave,
     MixedProxyPortSaved,
+    MixedProxyPortConflictHelp,
+    MixedProxyPortOpenSettings,
+    EngineSession,
     MixedProxyPortInvalid,
     MixedProxyPortSaveFailed,
     ReduceMotion,
@@ -666,6 +669,11 @@ fn english(key: Message) -> &'static str {
         }
         Message::MixedProxyPortSave => "Save port",
         Message::MixedProxyPortSaved => "Port saved. The active session is unchanged.",
+        Message::MixedProxyPortConflictHelp => {
+            "Choose another port in Settings. Paw will not stop the service using this port."
+        }
+        Message::MixedProxyPortOpenSettings => "Change local proxy port",
+        Message::EngineSession => "Managed engine",
         Message::MixedProxyPortInvalid => "Enter a port from 1 to 65535.",
         Message::MixedProxyPortSaveFailed => "Could not save the mixed proxy port.",
         Message::ReduceMotion => "Reduce motion",
@@ -1087,6 +1095,11 @@ fn chinese(key: Message) -> &'static str {
         Message::MixedProxyPortCli => "本次启动参数优先；重启 Paw 后使用保存的端口。",
         Message::MixedProxyPortSave => "保存端口",
         Message::MixedProxyPortSaved => "端口已保存，当前会话不受影响。",
+        Message::MixedProxyPortConflictHelp => {
+            "请在设置中更换端口。Paw 不会停止正在使用该端口的服务。"
+        }
+        Message::MixedProxyPortOpenSettings => "更改本地代理端口",
+        Message::EngineSession => "托管内核",
         Message::MixedProxyPortInvalid => "请输入 1 到 65535 之间的端口。",
         Message::MixedProxyPortSaveFailed => "未能保存混合代理端口。",
         Message::ReduceMotion => "减少动态效果",

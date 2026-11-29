@@ -30,12 +30,25 @@ use windows::OwnedChild;
 
 pub const DEFAULT_MIXED_PORT: u16 = 7890;
 
+#[derive(Debug)]
+pub(crate) struct MixedPortConflict(pub(crate) u16);
+
+impl std::fmt::Display for MixedPortConflict {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "Paw mixed proxy port 127.0.0.1:{} is already in use; choose another port with --mixed-port",
+            self.0,
+        )
+    }
+}
+
+impl std::error::Error for MixedPortConflict {}
+
 fn reserve_mixed_port(port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
         if error.kind() == ErrorKind::AddrInUse {
-            Error::new(ErrorKind::AddrInUse, format!(
-                "Paw mixed proxy port 127.0.0.1:{port} is already in use; choose another port with --mixed-port"
-            ))
+            Error::new(ErrorKind::AddrInUse, MixedPortConflict(port))
         } else {
             error
         }
@@ -411,6 +424,13 @@ rules: ['MATCH,DIRECT']
             Err(error) => error,
         };
         assert_eq!(error.kind(), ErrorKind::AddrInUse);
+        assert_eq!(
+            error
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<MixedPortConflict>())
+                .map(|e| e.0),
+            Some(port),
+        );
         assert!(
             error
                 .to_string()

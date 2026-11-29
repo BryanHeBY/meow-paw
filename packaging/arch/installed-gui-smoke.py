@@ -156,17 +156,24 @@ def bundled_child(app):
     return matches[0] if matches else None
 
 
+def click_settings(win):
+    # The wide sidebar's Settings destination, in a fixed English viewport.
+    sp.run(["xdotool", "windowfocus", "--sync", win], check=True, timeout=4)
+    sp.run(["xdotool", "mousemove", "--window", win, "76", "445", "click", "1"],
+           check=True, timeout=4)
+
+
 def click_session_action(win, stopping):
-    # English Home, fixed 1120x738. The fixture's selected and applied
-    # profiles are identical once running, so the Next profile row disappears.
-    # Start and Stop are separated from Copy/system-proxy by their own bands.
-    x = 590
-    phase, top, bottom = ("Stop", 251, 306) if stopping else ("Start", 320, 375)
+    # English Settings, fixed 1120x738. Only the first row of the Meow
+    # engine card is eligible, above the executable and port controls.
+    # The private bus cannot change the preceding System card's layout.
+    x, top, bottom = 590, 493, 552
+    phase = "Stop" if stopping else "Start"
     sp.run(["xdotool", "windowfocus", "--sync", win], check=True, timeout=4)
     with WindowPixels() as pixels:
         y = eventually(lambda: pixels.action_center_y(int(win), x, top, bottom),
-                       f"rendered Home {phase} button in its Network row", 8)
-    print(f"Clicking rendered Home {phase} at ({x}, {y}).", flush=True)
+                       f"rendered Settings engine {phase} in its first row", 8)
+    print(f"Clicking rendered Settings {phase} at ({x}, {y}).", flush=True)
     sp.run(["xdotool", "mousemove", "--window", win, str(x), str(y), "click", "1"],
            check=True, timeout=4)
 
@@ -226,6 +233,7 @@ def bundled_loopback(home, width, height):
         try:
             win = verified_window(app, width, height)
             assert not child_ids(app.pid) and port_refused(port) and not seen.is_set()
+            click_settings(win)
             click_session_action(win, stopping=False)
 
             def ready():
@@ -255,8 +263,8 @@ def bundled_loopback(home, width, height):
             wm_close(int(win))
             assert app.wait(timeout=12) == 0
             assert not any((fresh / "config").iterdir())
-            print("PASS: explicit Start used packaged sibling, owned loopback DIRECT HTTP 200, "
-                  "explicit Stop retired child and listener; no preferences.", flush=True)
+            print("PASS: Settings Start used packaged sibling, owned loopback DIRECT HTTP 200, "
+                  "Settings Stop retired child and listener; no preferences.", flush=True)
         finally:
             try:
                 if win is not None and app.poll() is None:
