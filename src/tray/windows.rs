@@ -1,5 +1,5 @@
 //! Shell notification icons, backed by a hidden top-level Win32 window.
-use super::{Signals, paw_pixel};
+use super::{Destination, Signals, paw_pixel};
 use meow_paw::i18n::Locale;
 use std::{
     cell::Cell,
@@ -39,6 +39,8 @@ const CALLBACK: u32 = WM_APP + 3;
 const ID: u32 = 1;
 const MENU_SHOW: i32 = 1;
 const MENU_QUIT: i32 = 2;
+const MENU_PROXIES: i32 = 3;
+const MENU_SETTINGS: i32 = 4;
 // The shell can report one mouse selection in both raw and semantic forms.
 // Pair nearby opposite reports, not individual physical gestures; Windows
 // can deliver either form alone. Same-kind and keyboard input stays distinct.
@@ -87,13 +89,15 @@ impl PopupMenu {
             return None;
         }
         let menu = Self(handle);
-        let (show, quit) = match locale {
-            Locale::En => (w!("Show"), w!("Quit")),
-            Locale::ZhCn => (w!("显示"), w!("退出")),
+        let (show, proxies, settings, quit) = match locale {
+            Locale::En => (w!("Show"), w!("Proxies"), w!("Settings"), w!("Quit")),
+            Locale::ZhCn => (w!("显示"), w!("代理"), w!("设置"), w!("退出")),
         };
         // Strings are copied into the menu; ownership of the HMENU remains here.
         let populated = unsafe {
             AppendMenuW(menu.0, MF_STRING, MENU_SHOW as usize, show) != 0
+                && AppendMenuW(menu.0, MF_STRING, MENU_PROXIES as usize, proxies) != 0
+                && AppendMenuW(menu.0, MF_STRING, MENU_SETTINGS as usize, settings) != 0
                 && AppendMenuW(menu.0, MF_STRING, MENU_QUIT as usize, quit) != 0
         };
         populated.then_some(menu)
@@ -276,6 +280,8 @@ impl TrayState {
         }
         match command {
             Some(MENU_SHOW) => self.signals.show.store(true, Ordering::Release),
+            Some(MENU_PROXIES) => self.signals.navigate(Destination::Proxies),
+            Some(MENU_SETTINGS) => self.signals.navigate(Destination::Settings),
             Some(MENU_QUIT) => self.signals.quit.store(true, Ordering::Release),
             _ => {}
         }
@@ -533,6 +539,12 @@ mod tests {
         state.run_menu(|| Some(1234));
         assert!(!signals.take_show());
         assert!(!signals.take_quit());
+        state.run_menu(|| Some(MENU_PROXIES));
+        state.run_menu(|| Some(MENU_SHOW));
+        assert_eq!(signals.take_destination(), Some(Destination::Proxies));
+        assert!(signals.take_show());
+        state.run_menu(|| Some(MENU_SETTINGS));
+        assert_eq!(signals.take_destination(), Some(Destination::Settings));
         state.run_menu(|| Some(MENU_QUIT));
         assert!(signals.take_quit());
         assert!(!signals.take_quit());
@@ -559,7 +571,7 @@ mod tests {
 
     #[test]
     fn commands_returned_after_reentrant_destroy_are_ignored() {
-        for command in [MENU_SHOW, MENU_QUIT] {
+        for command in [MENU_SHOW, MENU_PROXIES, MENU_SETTINGS, MENU_QUIT] {
             let signals = Arc::new(Signals::default());
             let state = TrayState::new(signals.clone(), Locale::En, 0);
             signals.ready.store(true, Ordering::Release);
@@ -575,6 +587,7 @@ mod tests {
             assert!(dismissed.get());
             assert!(!signals.take_show());
             assert!(!signals.take_quit());
+            assert_eq!(signals.take_destination(), None);
             assert!(!state.menu_open.get());
             state.run_menu(|| panic!("destroyed tray must not track"));
         }
@@ -648,15 +661,17 @@ mod tests {
     }
 
     #[test]
-    fn native_popup_contains_only_the_two_localized_actions() {
+    fn native_popup_contains_localized_actions() {
         for (locale, labels) in [
-            (Locale::En, ["Show", "Quit"]),
-            (Locale::ZhCn, ["显示", "退出"]),
+            (Locale::En, ["Show", "Proxies", "Settings", "Quit"]),
+            (Locale::ZhCn, ["显示", "代理", "设置", "退出"]),
         ] {
             let menu = PopupMenu::new(locale).expect("allocate an unattached Win32 menu");
-            assert_eq!(unsafe { GetMenuItemCount(menu.0) }, 2);
-            for (position, (id, label)) in
-                [MENU_SHOW, MENU_QUIT].into_iter().zip(labels).enumerate()
+            assert_eq!(unsafe { GetMenuItemCount(menu.0) }, 4);
+            for (position, (id, label)) in [MENU_SHOW, MENU_PROXIES, MENU_SETTINGS, MENU_QUIT]
+                .into_iter()
+                .zip(labels)
+                .enumerate()
             {
                 assert_eq!(unsafe { GetMenuItemID(menu.0, position as i32) }, id as u32);
                 let mut buffer = [0; 16];

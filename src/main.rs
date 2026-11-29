@@ -240,6 +240,41 @@ fn install_close_guard(
     });
 }
 
+// The window slot is updated only after opening succeeds. Every request in a
+// poll shares this path, so a successful reopen is reused by later requests.
+fn activate_or_reopen<H: Copy, C>(
+    visible: &Cell<Option<H>>,
+    context: &mut C,
+    activate: impl FnOnce(H, &mut C) -> bool,
+    open: impl FnOnce(&mut C) -> Option<H>,
+) -> bool {
+    if visible
+        .get()
+        .is_some_and(|handle| activate(handle, context))
+    {
+        return true;
+    }
+    if let Some(handle) = open(context) {
+        visible.set(Some(handle));
+        true
+    } else {
+        visible.set(None);
+        false
+    }
+}
+
+fn update_pending_destination(
+    pending: &mut Option<tray::Destination>,
+    incoming: Option<tray::Destination>,
+    quitting: bool,
+) {
+    if quitting {
+        *pending = None;
+    } else if incoming.is_some() {
+        *pending = incoming;
+    }
+}
+
 fn retain_when_tray_is_ready(
     initial: AnyWindowHandle,
     paw: gpui_kit::Entity<view::Paw>,
@@ -256,6 +291,7 @@ fn retain_when_tray_is_ready(
     });
     let mut retry_reopen = Instant::now();
     let mut observed_tray = None;
+    let mut pending_destination = None;
     cx.spawn(async move |cx| {
         let _observer = observer;
         loop {
@@ -270,33 +306,73 @@ fn retain_when_tray_is_ready(
                     observed_tray = Some(available);
                     paw.update(cx, |_, cx| cx.notify());
                 }
-                let show = (signals.take_show() && available) || (quit && visible.get().is_none());
+                let show = signals.take_show();
+                // Quit is independent of the navigation mailbox and wins this
+                // tick, including when a previous reopen needs a retry.
+                let quitting = quit || paw.read(cx).quit_pending();
+                update_pending_destination(
+                    &mut pending_destination,
+                    signals.take_destination(),
+                    quitting,
+                );
+                let should_show = !quitting
+                    && ((show && available)
+                        || (pending_destination.is_some()
+                            && (visible.get().is_some() || Instant::now() >= retry_reopen)));
                 // The tray may disappear after the close callback checked
                 // it but before our next poll. Reopen our controls regardless
                 // of whether this timer had previously observed availability.
                 let restore =
                     !available && visible.get().is_none() && Instant::now() >= retry_reopen;
-                if show || restore {
-                    let activated = visible.get().is_some_and(|handle| {
+                if should_show || restore || (quit && visible.get().is_none()) {
+                    let activated = activate_or_reopen(
+                        &visible,
+                        cx,
+                        |handle, cx| {
+                            handle
+                                .update(cx, |_, window, _| window.activate_window())
+                                .is_ok()
+                        },
+                        |cx| {
+                            let result =
+                                gpui_kit::open_window(window_options(cx), cx, |window, cx| {
+                                    window.set_window_title(locale.message(Message::AppTitle));
+                                    view::rebind_window(&paw, window, cx);
+                                    install_close_guard(
+                                        window,
+                                        cx,
+                                        &paw,
+                                        Some(Arc::clone(&signals)),
+                                    );
+                                    paw.clone()
+                                });
+                            result.ok().map(|(handle, _)| {
+                                cx.activate(true);
+                                handle
+                            })
+                        },
+                    );
+                    if !activated && (restore || pending_destination.is_some()) {
+                        // Retain the process/listener while there is no
+                        // control surface; retry instead of force quitting.
+                        retry_reopen = Instant::now() + Duration::from_secs(1);
+                    }
+                }
+                if let Some(destination) = pending_destination {
+                    let page = match destination {
+                        tray::Destination::Proxies => view::Page::Proxies,
+                        tray::Destination::Settings => view::Page::Settings,
+                    };
+                    if visible.get().is_some_and(|handle| {
                         handle
-                            .update(cx, |_, window, _| window.activate_window())
+                            .update(cx, |_, window, cx| {
+                                paw.update(cx, |view, cx| {
+                                    view.navigate_from_tray(page, window, cx)
+                                });
+                            })
                             .is_ok()
-                    });
-                    if !activated {
-                        let result = gpui_kit::open_window(window_options(cx), cx, |window, cx| {
-                            window.set_window_title(locale.message(Message::AppTitle));
-                            view::rebind_window(&paw, window, cx);
-                            install_close_guard(window, cx, &paw, Some(Arc::clone(&signals)));
-                            paw.clone()
-                        });
-                        if let Ok((handle, _)) = result {
-                            visible.set(Some(handle));
-                            cx.activate(true);
-                        } else if restore {
-                            // Retain the process/listener while there is no
-                            // control surface; retry instead of force quitting.
-                            retry_reopen = Instant::now() + Duration::from_secs(1);
-                        }
+                    }) {
+                        pending_destination = None;
                     }
                 }
                 if quit {
@@ -312,6 +388,49 @@ fn retain_when_tray_is_ready(
 mod bundled_tests {
     use super::*;
     use preferences::LanguagePreference;
+
+    #[test]
+    fn tray_reopen_is_singleton_and_retries_failed_open() {
+        let visible = Cell::new(None);
+        let mut opens = 0;
+        assert!(!activate_or_reopen(
+            &visible,
+            &mut opens,
+            |_, _| true,
+            |count| {
+                *count += 1;
+                None::<u8>
+            }
+        ));
+        assert!(activate_or_reopen(
+            &visible,
+            &mut opens,
+            |_, _| true,
+            |count| {
+                *count += 1;
+                Some(7)
+            }
+        ));
+        for _ in 0..3 {
+            assert!(activate_or_reopen(
+                &visible,
+                &mut opens,
+                |handle, _| handle == 7,
+                |_| { panic!("existing window must be reused") }
+            ));
+        }
+        assert_eq!(visible.get(), Some(7));
+        assert_eq!(opens, 2);
+    }
+
+    #[test]
+    fn tray_quit_discards_pending_and_incoming_navigation() {
+        let mut pending = Some(tray::Destination::Proxies);
+        update_pending_destination(&mut pending, None, false);
+        assert_eq!(pending, Some(tray::Destination::Proxies));
+        update_pending_destination(&mut pending, Some(tray::Destination::Settings), true);
+        assert_eq!(pending, None);
+    }
 
     #[test]
     fn native_close_veto_does_not_depend_on_a_stale_tray_poll() {

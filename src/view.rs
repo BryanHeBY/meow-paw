@@ -3484,6 +3484,21 @@ impl Paw {
         page
     }
 
+    /// Route a tray destination through the same cleanup as sidebar navigation.
+    pub(crate) fn navigate_from_tray(
+        &mut self,
+        page: Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        debug_assert!(matches!(page, Page::Proxies | Page::Settings));
+        self.navigate_to(page);
+        if !self.subscription_busy && self.subscription_rename.is_some() {
+            self.cancel_rename(window, cx);
+        }
+        cx.notify();
+    }
+
     fn navigate_to(&mut self, page: Page) {
         if self.page != page {
             #[cfg(any(target_os = "linux", windows))]

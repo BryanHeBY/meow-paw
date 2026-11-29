@@ -1,13 +1,14 @@
 //! Only a confirmed native reopen control is allowed to hold the app open.
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
 #[derive(Default)]
 pub struct Signals {
     ready: AtomicBool,
     show: AtomicBool,
+    page: AtomicU8,
     quit: AtomicBool,
 }
 
@@ -22,6 +23,34 @@ impl Signals {
 
     pub fn take_show(&self) -> bool {
         self.show.swap(false, Ordering::AcqRel)
+    }
+}
+
+/// Navigation requests are bounded to the latest requested page. Show has a
+/// separate bit so it cannot overwrite a pending navigation request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Destination {
+    Proxies,
+    Settings,
+}
+
+impl Signals {
+    fn navigate(&self, destination: Destination) {
+        self.page.store(
+            match destination {
+                Destination::Proxies => 1,
+                Destination::Settings => 2,
+            },
+            Ordering::Release,
+        );
+    }
+
+    pub fn take_destination(&self) -> Option<Destination> {
+        match self.page.swap(0, Ordering::AcqRel) {
+            1 => Some(Destination::Proxies),
+            2 => Some(Destination::Settings),
+            _ => None,
+        }
     }
 }
 
@@ -51,6 +80,22 @@ pub(crate) fn settings_messages(
 mod settings_tests {
     use super::*;
     use meow_paw::i18n::Message;
+
+    #[test]
+    fn navigation_is_bounded_show_does_not_replace_it_and_quit_is_independent() {
+        let signals = Signals::default();
+        signals.navigate(Destination::Proxies);
+        signals.show.store(true, Ordering::Release);
+        signals.quit.store(true, Ordering::Release);
+        assert!(signals.take_show());
+        assert_eq!(signals.take_destination(), Some(Destination::Proxies));
+        assert!(signals.take_quit());
+        signals.navigate(Destination::Proxies);
+        signals.navigate(Destination::Settings);
+        signals.navigate(Destination::Settings);
+        assert_eq!(signals.take_destination(), Some(Destination::Settings));
+        assert_eq!(signals.take_destination(), None);
+    }
 
     #[test]
     fn tray_badge_follows_current_native_readiness() {
