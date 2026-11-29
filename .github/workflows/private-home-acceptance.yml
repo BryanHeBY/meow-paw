@@ -1,0 +1,174 @@
+name: Private Home acceptance
+
+on:
+  push:
+    branches: ['ci/paw-home-route-visual']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-home-acceptance
+  cancel-in-progress: false
+
+env:
+  CANDIDATE: 'd5b64ff6a2610d0e0e3660878aa1068c682c0ed9'
+  CANDIDATE_TREE: '315177e24b184411068a2815108c1c4a0c6b0c70'
+  BASELINE: '7ae2adc556617ed9d86450ff6f078f36c5afc7e5'
+  CORE: '7508723aa9347268399f7e5e8b28b0008df70cc0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+  RUSTUP_AUTO_INSTALL: '0'
+
+jobs:
+  home:
+    if: github.repository == 'BryanHeBY/meow-paw' && github.event_name == 'push' && github.ref == 'refs/heads/ci/paw-home-route-visual'
+    # Never use a real desktop or a self-hosted runner.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify isolated CI child and trusted source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = BryanHeBY/meow-paw
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/ci/paw-home-route-visual
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^^)" = "$BASELINE"
+          test "$(git rev-parse "$CANDIDATE^{tree}")" = "$CANDIDATE_TREE"
+          test -z "$(git status --porcelain)"
+          diff -u <(printf '%s\n' .github/workflows/private-home-acceptance.yml tools/private/home-capture-matrix.py tools/private/home-isolated-run.sh tools/private/home-x11-run.py) \
+            <(git diff --name-only "$CANDIDATE" HEAD)
+          for ref in "$BASELINE" "$CANDIDATE"; do
+            test "$(git ls-tree "$ref" vendor/meow-rs | awk '{print $3}')" = "$CORE"
+          done
+          git worktree add --detach "$RUNNER_TEMP/paw-candidate" "$CANDIDATE"
+          git worktree add --detach "$RUNNER_TEMP/paw-baseline" "$BASELINE"
+          # Fail before building if the hosted outer namespace or its
+          # irreversible ordinary-UID drop cannot be established.
+          bash tools/private/home-isolated-run.sh --github-hosted-private-only /usr/bin/true
+
+      - name: Install existing Linux desktop build dependencies and isolated capture tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y build-essential clang pkg-config \
+            libfontconfig1-dev libvulkan-dev libwayland-dev libx11-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            xvfb xauth x11-utils xdotool imagemagick fonts-noto-core fonts-noto-cjk \
+            mesa-vulkan-drivers vulkan-tools
+
+      - name: Prove bounded authenticated X11 before building
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B -c 'import runpy; runpy.run_path("tools/private/home-capture-matrix.py")["test_geometry_controls"]()'
+          bash tools/private/home-isolated-run.sh --github-hosted-private-only \
+            /usr/bin/python3 tools/private/home-x11-run.py display-preflight /usr/bin/true
+
+      - name: Select Rust stable
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+
+      - name: Restore pinned Linux dependency cache (read-only)
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        with:
+          key: private-home-linux
+          cache-bin: 'false'
+          save-if: 'false'
+          workspaces: '. -> target'
+
+      - name: Locked Rust preparation and exact Home tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/paw-proof"
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          cd "$RUNNER_TEMP/paw-candidate"
+          cargo +stable fetch --locked
+          cargo +stable fmt --all --check
+          cargo +stable clippy --offline --locked --features visual-test --tests -- -D warnings
+          cargo +stable test --offline --locked --features visual-test --bin meow-paw --no-run --message-format=json >"$RUNNER_TEMP/paw-proof/cargo-tests.jsonl"
+          artifact=$(python3 -c 'import json,sys; print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="meow-paw" and x["profile"]["test"] and x["manifest_path"]==sys.argv[1]))' "$PWD/Cargo.toml" <"$RUNNER_TEMP/paw-proof/cargo-tests.jsonl")
+          proof="$RUNNER_TEMP/paw-proof"
+          isolate="$GITHUB_WORKSPACE/tools/private/home-isolated-run.sh"
+          x11="$GITHUB_WORKSPACE/tools/private/home-x11-run.py"
+          filter=view::home_dashboard::ui_tests::current_route_header_keeps_proxies_navigation_out_of_the_detail
+          echo 'Paw Home phase: test-list begin'
+          bash "$isolate" --github-hosted-private-only \
+            /usr/bin/timeout --kill-after=5s 15s "$artifact" "$filter" --exact --list | tee "$proof/test-list.log"
+          grep -Fx "$filter: test" "$proof/test-list.log"
+          grep -Fx '1 test, 0 benchmarks' "$proof/test-list.log"
+          echo 'Paw Home phase: test-list passed'
+          bash "$isolate" --github-hosted-private-only \
+            /usr/bin/python3 "$x11" click-tests "$artifact" "$filter" --exact --test-threads=1 --nocapture | tee "$proof/click-tests.log"
+          grep -Fx 'running 1 test' "$proof/click-tests.log"
+          grep -Fx "test $filter ... ok" "$proof/click-tests.log"
+
+      - name: Native X11 screenshot matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          out="$RUNNER_TEMP/paw-proof"
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -gt 7000000000
+          build_native() {
+            local label=$1 expected=$2
+            cd "$RUNNER_TEMP/paw-$label"
+            test "$(git rev-parse HEAD)" = "$expected"
+            test -z "$(git status --porcelain)"
+            test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -gt 7000000000
+            # The CI target is discardable and only this job writes it.
+            # Keep deps warm, but never reuse a previous Paw artifact.
+            cargo +stable clean --offline --locked -p meow-paw
+            cargo +stable build --offline --locked --features desktop --bin meow-paw --message-format=json >"$out/$label-build.jsonl"
+            local artifact
+            artifact=$(python3 -c 'import json,sys; print(next(x["executable"] for x in map(json.loads,sys.stdin) if x.get("executable") and x["target"]["name"]=="meow-paw" and not x["profile"]["test"] and not x["fresh"] and x["manifest_path"]==sys.argv[1]))' "$PWD/Cargo.toml" <"$out/$label-build.jsonl")
+            install -m 755 "$artifact" "$RUNNER_TEMP/paw-$label.bin"
+            {
+              git rev-parse HEAD HEAD^{tree}
+              sha256sum "$RUNNER_TEMP/paw-$label.bin"
+            } >"$out/$label-build-identity.txt"
+          }
+          build_native candidate "$CANDIDATE"
+          build_native baseline "$BASELINE"
+          ! cmp -s "$RUNNER_TEMP/paw-candidate.bin" "$RUNNER_TEMP/paw-baseline.bin"
+          rustc +stable -Vv >"$out/toolchain.txt"
+          fc-match -f '%{family}\n' 'sans:lang=zh-cn' >"$out/fonts.txt"
+          grep -Ei 'Noto Sans CJK (SC|TC|JP|KR|HK)' "$out/fonts.txt"
+          fc-match -f '%{family}\n' 'sans:lang=en' >>"$out/fonts.txt"
+          bash "$GITHUB_WORKSPACE/tools/private/home-isolated-run.sh" --github-hosted-private-only \
+            /usr/bin/python3 "$GITHUB_WORKSPACE/tools/private/home-x11-run.py" native-capture \
+            /usr/bin/python3 "$GITHUB_WORKSPACE/tools/private/home-capture-matrix.py" \
+            --baseline "$RUNNER_TEMP/paw-baseline.bin" \
+            --candidate "$RUNNER_TEMP/paw-candidate.bin" \
+            --candidate-tools "$RUNNER_TEMP/paw-candidate/tools" --out "$out/screens" | tee "$out/native-capture.log"
+          cd "$out"
+          find screens -name '*.png' -print0 | sort -z | xargs -0 sha256sum >images.sha256
+
+      - name: Store screenshots and click evidence only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: private-home-proof-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/paw-proof/screens/*/home.png
+            ${{ runner.temp }}/paw-proof/screens/*/evidence.json
+            ${{ runner.temp }}/paw-proof/click-tests.log
+            ${{ runner.temp }}/paw-proof/test-list.log
+            ${{ runner.temp }}/paw-proof/native-capture.log
+            ${{ runner.temp }}/paw-proof/toolchain.txt
+            ${{ runner.temp }}/paw-proof/fonts.txt
+            ${{ runner.temp }}/paw-proof/*-build-identity.txt
+            ${{ runner.temp }}/paw-proof/images.sha256
+          if-no-files-found: error
+          retention-days: 7
