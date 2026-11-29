@@ -72,7 +72,8 @@ fn rule_set_refresh_affordance_admits_only_owned_http_and_file(cx: &mut TestAppC
             let button = window.find(("rule-set-refresh", i));
             assert_eq!(button.role(), Some(gpui_kit::Role::Button));
             assert_eq!(button.label(), Some(expected));
-            assert_eq!(button.disabled(), Some(i >= 2));
+            // GPUI emits disabled state only for inert controls.
+            assert_eq!(button.disabled(), (i >= 2).then_some(true));
         }
         for index in 0..5usize {
             window.click(("rule-set-refresh", index), cx);
