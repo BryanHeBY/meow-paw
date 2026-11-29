@@ -23,13 +23,9 @@ pub enum Message {
     SessionTotal,
     Upload,
     Download,
-    StopSession,
     Stopping,
     ChooseEngine,
     ChooseProfile,
-    StartSession,
-    RetrySession,
-    CancelSessionStart,
     ModeRule,
     ModeGlobal,
     ModeDirect,
@@ -137,7 +133,7 @@ pub enum Message {
     Loopback,
     KeepRunning,
     NoExecutableSelected,
-    UnlockStartSession,
+    UnlockApplyProfile,
     UnlockChooseGroup,
     UnlockGroup,
     UnlockCancel,
@@ -253,6 +249,8 @@ pub enum Message {
     NextSession,
     Applying,
     Reload,
+    ProfileApplyNeedsEngine,
+    ApplyProfile,
     ApplyLive,
     Use,
     UseOnNextStart,
@@ -552,13 +550,9 @@ fn english(key: Message) -> &'static str {
         Message::SessionTotal => "Session total",
         Message::Upload => "Upload",
         Message::Download => "Download",
-        Message::StopSession => "Stop session",
         Message::Stopping => "Stopping…",
         Message::ChooseEngine => "Choose engine",
         Message::ChooseProfile => "Choose profile",
-        Message::StartSession => "Start session",
-        Message::RetrySession => "Retry session",
-        Message::CancelSessionStart => "Cancel start",
         Message::ModeRule => "Rule",
         Message::ModeGlobal => "Global",
         Message::ModeDirect => "Direct",
@@ -694,7 +688,7 @@ fn english(key: Message) -> &'static str {
         Message::ProviderRefreshUnknown => "Result unknown",
         Message::ProviderRefreshNotAttempted => "Not attempted",
         Message::ProviderRefreshRestartRequired => {
-            "The last refresh may still be running. Stop and start Meow before refreshing or applying a profile."
+            "The last refresh may still be running. Quit and reopen Paw, then apply a profile before refreshing again."
         }
         Message::ProviderRefreshBusy => "Another provider is refreshing",
         Message::ProviderRefreshUnavailable => "Refresh unavailable",
@@ -704,9 +698,7 @@ fn english(key: Message) -> &'static str {
         Message::NoMatchingGroups => "No matching groups",
         Message::TryAnotherRoute => "Try another route or group name.",
         Message::NoProxyGroups => "No proxy groups yet",
-        Message::StartToViewGroups => {
-            "Select a YAML profile and start the engine to view its groups."
-        }
+        Message::StartToViewGroups => "Apply a profile in Profiles to view its groups.",
         Message::Route => "route",
         Message::Routes => "routes",
         Message::Groups => "groups",
@@ -724,7 +716,7 @@ fn english(key: Message) -> &'static str {
         Message::Loopback => "Loopback",
         Message::KeepRunning => "Keep running",
         Message::NoExecutableSelected => "No executable selected",
-        Message::UnlockStartSession => "Start a managed Meow session to check routes.",
+        Message::UnlockApplyProfile => "Apply a profile in Profiles to check routes.",
         Message::UnlockChooseGroup => "Run checks for a proxy group",
         Message::UnlockGroup => "Proxy group",
         Message::UnlockCancel => "Cancel checks",
@@ -838,6 +830,8 @@ fn english(key: Message) -> &'static str {
         Message::NextSession => "Next session",
         Message::Applying => "Applying…",
         Message::Reload => "Reload",
+        Message::ProfileApplyNeedsEngine => "Choose a Meow executable in Settings before applying.",
+        Message::ApplyProfile => "Apply",
         Message::ApplyLive => "Apply live",
         Message::Use => "Use",
         Message::UseOnNextStart => "Use on next start",
@@ -895,7 +889,9 @@ fn english(key: Message) -> &'static str {
         Message::ConnectionSortOriginal => "Sort: Original order",
         Message::ConnectionSortDestination => "Sort: Destination",
         Message::ConnectionSortTotalData => "Sort: Most data",
-        Message::StartToViewConnections => "Start a profile to monitor its live connections.",
+        Message::StartToViewConnections => {
+            "Apply a profile in Profiles to monitor its live connections."
+        }
         Message::DestinationColumn => "DESTINATION",
         Message::ConnectionTransfersColumn => "TRANSFERRED",
         Message::RouteColumn => "ROUTE",
@@ -945,7 +941,7 @@ fn english(key: Message) -> &'static str {
         Message::RefreshRulesDetail => "Refresh to read the live rules from Meow.",
         Message::NoRunningSession => "No running session",
         Message::StartToViewRules => {
-            "Start a profile to inspect its rule order and routing policies."
+            "Apply a profile in Profiles to inspect its rules and routing policies."
         }
         Message::LogLevelAll => "All levels",
         Message::LogLevelDebug => "Debug",
@@ -966,7 +962,7 @@ fn english(key: Message) -> &'static str {
         Message::WaitingForLogs => "Waiting for log entries",
         Message::WaitingForLogsDetail => "New messages from this Meow session appear here.",
         Message::StartToViewLogs => {
-            "Start a profile to view live Meow logs. Entries are kept only for the current session."
+            "Apply a profile in Profiles to view live Meow logs. Entries are kept only for the current session."
         }
     }
 }
@@ -988,13 +984,9 @@ fn chinese(key: Message) -> &'static str {
         Message::SessionTotal => "会话总流量",
         Message::Upload => "上传",
         Message::Download => "下载",
-        Message::StopSession => "停止会话",
         Message::Stopping => "正在停止…",
         Message::ChooseEngine => "选择引擎",
         Message::ChooseProfile => "选择配置",
-        Message::StartSession => "启动会话",
-        Message::RetrySession => "重试启动",
-        Message::CancelSessionStart => "取消启动",
         Message::ModeRule => "规则",
         Message::ModeGlobal => "全局",
         Message::ModeDirect => "直连",
@@ -1126,7 +1118,7 @@ fn chinese(key: Message) -> &'static str {
         Message::NoMatchingGroups => "没有匹配的代理组",
         Message::TryAnotherRoute => "请尝试其他路线或代理组名称。",
         Message::NoProxyGroups => "暂无代理组",
-        Message::StartToViewGroups => "选择 YAML 配置并启动引擎以查看代理组。",
+        Message::StartToViewGroups => "在配置页应用配置后，即可查看代理组。",
         Message::Route => "条路线",
         Message::Routes => "条路线",
         Message::Groups => "个代理组",
@@ -1142,7 +1134,7 @@ fn chinese(key: Message) -> &'static str {
         Message::Loopback => "回环",
         Message::KeepRunning => "继续运行",
         Message::NoExecutableSelected => "未选择可执行文件",
-        Message::UnlockStartSession => "启动托管的 Meow 会话后，即可检测路线。",
+        Message::UnlockApplyProfile => "在配置页应用配置后，即可检测路线。",
         Message::UnlockChooseGroup => "为代理组运行检测",
         Message::UnlockGroup => "代理组",
         Message::UnlockCancel => "取消检测",
@@ -1230,6 +1222,8 @@ fn chinese(key: Message) -> &'static str {
         Message::NextSession => "下次会话",
         Message::Applying => "正在应用…",
         Message::Reload => "重新加载",
+        Message::ProfileApplyNeedsEngine => "请先在设置中选择 Meow 可执行文件。",
+        Message::ApplyProfile => "应用",
         Message::ApplyLive => "实时应用",
         Message::Use => "使用",
         Message::UseOnNextStart => "下次启动时使用",
@@ -1277,7 +1271,7 @@ fn chinese(key: Message) -> &'static str {
         Message::ConnectionSortOriginal => "排序：原始顺序",
         Message::ConnectionSortDestination => "排序：目标地址",
         Message::ConnectionSortTotalData => "排序：流量从高到低",
-        Message::StartToViewConnections => "启动配置后即可监控实时连接。",
+        Message::StartToViewConnections => "在配置页应用配置后，即可监控实时连接。",
         Message::DestinationColumn => "目标地址",
         Message::ConnectionTransfersColumn => "已传输",
         Message::RouteColumn => "路线",
@@ -1324,7 +1318,7 @@ fn chinese(key: Message) -> &'static str {
         Message::NoRuleSnapshot => "暂无规则快照",
         Message::RefreshRulesDetail => "刷新以读取 Meow 的实时规则。",
         Message::NoRunningSession => "没有运行中的会话",
-        Message::StartToViewRules => "启动配置后即可查看规则顺序和路由策略。",
+        Message::StartToViewRules => "在配置页应用配置后，即可查看规则顺序和路由策略。",
         Message::LogLevelAll => "全部级别",
         Message::LogLevelDebug => "调试",
         Message::LogLevelInfo => "信息",
@@ -1343,7 +1337,9 @@ fn chinese(key: Message) -> &'static str {
         Message::PausedLogsEmptyDetail => "恢复后可查看当前日志。",
         Message::WaitingForLogs => "等待日志",
         Message::WaitingForLogsDetail => "此 Meow 会话的新消息会显示在这里。",
-        Message::StartToViewLogs => "启动配置后即可查看 Meow 的实时日志。日志仅在当前会话中保留。",
+        Message::StartToViewLogs => {
+            "在配置页应用配置后，即可查看 Meow 的实时日志。日志仅在当前会话中保留。"
+        }
     }
 }
 
@@ -1458,11 +1454,9 @@ mod tests {
             Message::SessionTotal,
             Message::Upload,
             Message::Download,
-            Message::StopSession,
             Message::Stopping,
             Message::ChooseEngine,
             Message::ChooseProfile,
-            Message::StartSession,
             Message::ModeRule,
             Message::ModeGlobal,
             Message::ModeDirect,
@@ -1838,8 +1832,8 @@ mod tests {
             ),
             (
                 Message::StartToViewRules,
-                "Start a profile to inspect its rule order and routing policies.",
-                "启动配置后即可查看规则顺序和路由策略。",
+                "Apply a profile in Profiles to inspect its rules and routing policies.",
+                "在配置页应用配置后，即可查看规则顺序和路由策略。",
             ),
             (Message::ClearLogs, "Clear", "清空"),
             (
@@ -1854,8 +1848,8 @@ mod tests {
             ),
             (
                 Message::StartToViewLogs,
-                "Start a profile to view live Meow logs. Entries are kept only for the current session.",
-                "启动配置后即可查看 Meow 的实时日志。日志仅在当前会话中保留。",
+                "Apply a profile in Profiles to view live Meow logs. Entries are kept only for the current session.",
+                "在配置页应用配置后，即可查看 Meow 的实时日志。日志仅在当前会话中保留。",
             ),
         ];
         for (key, en, zh) in cases {
@@ -2157,8 +2151,8 @@ mod tests {
             ),
             (
                 Message::StartToViewConnections,
-                "Start a profile to monitor its live connections.",
-                "启动配置后即可监控实时连接。",
+                "Apply a profile in Profiles to monitor its live connections.",
+                "在配置页应用配置后，即可监控实时连接。",
             ),
             (Message::DestinationColumn, "DESTINATION", "目标地址"),
             (Message::RouteColumn, "ROUTE", "路线"),
@@ -2257,8 +2251,8 @@ mod tests {
             (Message::NoProxyGroups, "No proxy groups yet", "暂无代理组"),
             (
                 Message::StartToViewGroups,
-                "Select a YAML profile and start the engine to view its groups.",
-                "选择 YAML 配置并启动引擎以查看代理组。",
+                "Apply a profile in Profiles to view its groups.",
+                "在配置页应用配置后，即可查看代理组。",
             ),
             (Message::Route, "route", "条路线"),
             (Message::Routes, "routes", "条路线"),

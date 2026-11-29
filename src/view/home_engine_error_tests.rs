@@ -116,6 +116,16 @@ fn home_has_no_lifecycle_button_and_conflict_opens_the_port_setting(cx: &mut Tes
                 assert!(window.try_find("home-session-control").is_none());
                 assert!(window.try_find("settings-session-control").is_none());
                 assert!(window.try_find("mixed-proxy-port-settings").is_none());
+                paw.update(cx, |view, cx| {
+                    view.navigate_to(Page::Settings);
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                assert!(window.try_find("settings-session-control").is_none());
+                paw.update(cx, |view, cx| {
+                    view.navigate_to(Page::Overview);
+                    cx.notify();
+                });
             }
             let before = paw.read(cx).preferences.saved_mixed_port();
             paw.update(cx, |view, cx| {
@@ -140,7 +150,7 @@ fn home_has_no_lifecycle_button_and_conflict_opens_the_port_setting(cx: &mut Tes
                     .is_focused(window)
             );
             assert!(window.try_find("mixed-proxy-port-settings").is_none());
-            assert!(window.find("settings-session-control").visible());
+            assert!(window.try_find("settings-session-control").is_none());
             assert_eq!(paw.read(cx).preferences.saved_mixed_port(), before);
         });
     }

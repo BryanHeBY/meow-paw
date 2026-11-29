@@ -584,6 +584,13 @@ enum ConnectionDetailSelection {
     Closed(meow_paw::app::ClosedConnectionKey),
 }
 
+#[cfg(any(target_os = "linux", windows))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProfileApplyIntent {
+    Cold(u64),
+    Live(u64),
+}
+
 pub struct Paw {
     #[cfg(any(target_os = "linux", windows))]
     _page_filter_shortcut: Subscription,
@@ -605,7 +612,7 @@ pub struct Paw {
     subscription_removal: Option<(PathBuf, RemovalSnapshot)>,
     subscription_removal_focus: FocusHandle,
     #[cfg(any(target_os = "linux", windows))]
-    subscription_removal_start_pending: bool,
+    pending_start_epoch: Option<u64>,
     subscription_name: Entity<InputState>,
     subscription_notice: Option<Message>,
     subscription_entry_open: bool,
@@ -1032,7 +1039,7 @@ pub fn open(
             subscription_removal: None,
             subscription_removal_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", windows))]
-            subscription_removal_start_pending: false,
+            pending_start_epoch: None,
             subscription_name,
             subscription_notice,
             subscription_entry_open: false,
@@ -1178,6 +1185,14 @@ impl Paw {
     }
 
     fn start(&mut self) {
+        let Some(profile) = self.profile.clone() else {
+            self.error = Some(self.locale.message(Message::ChooseYaml).into());
+            return;
+        };
+        self.start_profile(profile);
+    }
+
+    fn start_profile(&mut self, profile: PathBuf) {
         self.error = None;
         self.copied_listener = None;
         #[cfg(any(target_os = "linux", windows))]
@@ -1190,40 +1205,38 @@ impl Paw {
                 self.error = Some("Choose a Meow executable in Settings before starting.".into());
                 return;
             };
-            let Some(profile) = self.profile.clone() else {
-                self.error = Some("Choose a profile in Profiles before starting.".into());
+            let snapshot = desktop.snapshot();
+            if self.profile_apply_intent(&snapshot)
+                != Some(ProfileApplyIntent::Cold(snapshot.probe_epoch))
+            {
                 return;
-            };
+            }
             let result = if let Some((store, id)) = self.subscription_for(&profile) {
                 desktop.start_subscription(store, id)
             } else {
                 desktop.start(profile)
             };
             if result.is_ok() {
-                self.subscription_removal_start_pending = true;
+                self.pending_start_epoch = Some(snapshot.probe_epoch);
             }
             self.error = result.err().map(|e| e.to_string());
         }
         #[cfg(not(any(target_os = "linux", windows)))]
         {
+            let _ = profile;
             self.error =
                 Some("Managed engine sessions are not enabled on this platform yet.".into());
         }
     }
-    fn stop(&mut self) {
-        #[cfg(any(target_os = "linux", windows))]
-        if let Some(desktop) = &self.desktop {
-            self.home_proxy_review = None;
-            desktop.stop();
-        }
-    }
-
     fn refresh(&mut self) -> bool {
         #[cfg(any(target_os = "linux", windows))]
         if let Some(desktop) = &self.desktop {
             let snap = desktop.snapshot();
-            if !matches!(snap.engine, meow_paw::app::EngineStatus::Stopped) {
-                self.subscription_removal_start_pending = false;
+            if self
+                .pending_start_epoch
+                .is_some_and(|epoch| snap.probe_epoch != epoch)
+            {
+                self.pending_start_epoch = None;
             }
             if self.snapshot.revision != snap.revision {
                 if !matches!(&snap.engine, meow_paw::app::EngineStatus::Running { .. }) {
@@ -2992,6 +3005,27 @@ impl Paw {
                 },
             ));
         }
+        #[cfg(any(target_os = "linux", windows))]
+        if !profiles.is_empty() && self.binary.is_none() {
+            page = page.child(
+                div()
+                    .text_sm()
+                    .child(self.locale.message(Message::ProfileApplyNeedsEngine))
+                    .child(
+                        semantic_secondary_button(
+                            "profile-engine-settings",
+                            self.locale.message(Message::ChooseEngine),
+                        )
+                        .on_click(cx.listener(|paw, event, _, cx| {
+                            if matches!(event, ClickEvent::Keyboard(_)) {
+                                cx.stop_propagation();
+                            }
+                            paw.navigate_to(Page::Settings);
+                            cx.notify();
+                        })),
+                    ),
+            );
+        }
         if profile_list_state(profiles.len(), 0) == ProfileListState::Empty {
             page = page.child(empty_state(
                 self.locale.message(Message::NoLocalProfiles),
@@ -3046,7 +3080,6 @@ impl Paw {
                 ) == Some(profile.as_path());
                 #[cfg(not(any(target_os = "linux", windows)))]
                 let confirmed_active = false;
-                let apply_path = profile.clone();
                 let use_path = profile.clone();
                 let forget_path = profile.clone();
                 let detach_path = profile.clone();
@@ -3058,6 +3091,30 @@ impl Paw {
                         .get(profile)
                         .is_some_and(Option::is_none);
                 let action_id = |action: &str| SharedString::from(format!("{action}:{profile:?}"));
+                #[cfg(any(target_os = "linux", windows))]
+                let apply_action = self.profile_apply_intent(&self.snapshot)
+                    .filter(|_| !unreadable)
+                    .map(|intent| {
+                        let path = profile.clone();
+                        let action = match (intent, active) {
+                            (ProfileApplyIntent::Cold(_), _) => Message::ApplyProfile,
+                            (ProfileApplyIntent::Live(_), true) => Message::Reload,
+                            (ProfileApplyIntent::Live(_), false) => Message::ApplyLive,
+                        };
+                        subscription_button(action_id("profile-apply"), self.locale.message(action), false, cx)
+                            .accessibility_label(self.locale.profile_action_label(action, &name))
+                            .on_click(cx.listener(move |paw, _, _, cx| {
+                                paw.apply_local_profile(path.clone(), intent);
+                                cx.notify();
+                            }))
+                    });
+                #[cfg(not(any(target_os = "linux", windows)))]
+                let apply_action: Option<Button> = None;
+                let (cold_apply, live_apply) = if live {
+                    (None, apply_action)
+                } else {
+                    (apply_action, None)
+                };
                 let path_expanded = subscription.is_none()
                     && self.revealed_local_profile_path.as_deref() == Some(profile.as_path());
                 let interval = self
@@ -3281,6 +3338,7 @@ impl Paw {
                             .flex_wrap()
                             .items_center()
                             .gap_2()
+                            .children(cold_apply)
                             .when(confirmed_active, |el| {
                                 el.child(chip(
                                     self.locale.message(Message::Running),
@@ -3302,30 +3360,7 @@ impl Paw {
                                     SOFT_BLUE,
                                 ))
                             })
-                            .when(live && applying.is_none() && !unreadable, |el| {
-                                let action = if active {
-                                    Message::Reload
-                                } else {
-                                    Message::ApplyLive
-                                };
-                                el.child(
-                                    subscription_button(
-                                        action_id("profile-apply"),
-                                        self.locale.message(action),
-                                        false,
-                                        cx,
-                                    )
-                                    .accessibility_label(
-                                        self.locale.profile_action_label(action, &name),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |paw, _, _, cx| {
-                                            paw.apply_local_profile(apply_path.clone());
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                            })
+                            .children(live_apply)
                             .when_some(
                                 subscription.filter(|_| {
                                     !self.subscription_busy
@@ -3728,7 +3763,7 @@ impl Paw {
         #[cfg(any(target_os = "linux", windows))]
         if let Some(desktop) = &self.desktop {
             let snapshot = desktop.snapshot();
-            if self.subscription_removal_start_pending
+            if self.pending_start_epoch.is_some()
                 || !matches!(snapshot.engine, meow_paw::app::EngineStatus::Stopped)
                 || removal_has_profile_reference(
                     path,
@@ -3754,7 +3789,7 @@ impl Paw {
         #[cfg(any(target_os = "linux", windows))]
         if let Some(desktop) = &self.desktop {
             let snapshot = desktop.snapshot();
-            if self.subscription_removal_start_pending
+            if self.pending_start_epoch.is_some()
                 || !matches!(snapshot.engine, meow_paw::app::EngineStatus::Stopped)
                 || removal_has_profile_reference(
                     path,
@@ -4104,18 +4139,65 @@ impl Paw {
         .detach();
     }
 
-    fn apply_local_profile(&mut self, path: PathBuf) {
-        #[cfg(any(target_os = "linux", windows))]
-        if let Some(desktop) = &self.desktop {
-            let result = if let Some((store, id)) = self.subscription_for(&path) {
-                desktop.apply_subscription(store, id)
-            } else {
-                desktop.apply_profile(path)
-            };
-            self.error = result.err().map(|error| error.to_string());
+    #[cfg(any(target_os = "linux", windows))]
+    fn profile_apply_intent(
+        &self,
+        snapshot: &meow_paw::app::Snapshot,
+    ) -> Option<ProfileApplyIntent> {
+        if !self.desktop_available()
+            || self.binary.is_none()
+            || self.quit_pending()
+            || self.pending_start_epoch == Some(snapshot.probe_epoch)
+            || snapshot.apply_pending()
+        {
+            return None;
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
-        let _ = path;
+        use meow_paw::app::EngineStatus;
+        match snapshot.engine {
+            EngineStatus::Stopped
+            | EngineStatus::Error(_)
+            | EngineStatus::MixedPortInUse { .. } => {
+                Some(ProfileApplyIntent::Cold(snapshot.probe_epoch))
+            }
+            EngineStatus::Running { .. } => Some(ProfileApplyIntent::Live(snapshot.probe_epoch)),
+            EngineStatus::Starting | EngineStatus::Stopping => None,
+        }
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    fn apply_local_profile(&mut self, path: PathBuf, intent: ProfileApplyIntent) {
+        if self.page != Page::Profiles
+            || (self.profile.as_ref() != Some(&path)
+                && !self.preferences.profiles().contains(&path)
+                && !self.subscription_paths.contains(&path))
+        {
+            return;
+        }
+        if self.subscription_for(&path).is_some()
+            && self
+                .subscription_metadata
+                .get(&path)
+                .is_some_and(Option::is_none)
+        {
+            return;
+        }
+        let Some(desktop) = &self.desktop else {
+            return;
+        };
+        let snapshot = desktop.snapshot();
+        if self.profile_apply_intent(&snapshot) != Some(intent) {
+            return;
+        }
+        if matches!(intent, ProfileApplyIntent::Cold(_)) {
+            self.start_profile(path);
+            return;
+        }
+        let result = if let Some((store, id)) = self.subscription_for(&path) {
+            desktop.apply_subscription(store, id)
+        } else {
+            desktop.apply_profile(path)
+        };
+        self.error = result.err().map(|error| error.to_string());
     }
 
     fn select_local_profile(&mut self, path: PathBuf) {
@@ -5303,7 +5385,7 @@ impl Paw {
         #[cfg(any(target_os = "linux", windows))]
         {
             if !self.can_change_binary() {
-                self.error = Some("Stop the current session before changing the engine.".into());
+                self.error = Some("Quit Paw before changing the engine in use.".into());
                 return;
             }
             if !path.is_file() {
@@ -5412,7 +5494,7 @@ impl Paw {
     fn can_change_binary(&self) -> bool {
         let phase = self.state().0;
         #[cfg(any(target_os = "linux", windows))]
-        if self.quit_after_stop {
+        if self.quit_after_stop || self.pending_start_epoch.is_some() {
             return false;
         }
         cfg!(any(target_os = "linux", windows))
@@ -5447,7 +5529,7 @@ impl Paw {
             let summary = match (&self.snapshot.engine, &state.phase) {
                 (EngineStatus::Starting, _) => Some(Message::OverviewStarting),
                 (EngineStatus::Stopping, _) => Some(Message::Stopping),
-                (_, _) if !running => Some(Message::UnlockStartSession),
+                (_, _) if !running => Some(Message::UnlockApplyProfile),
                 (_, _) if self.snapshot.applying_profile.is_some() => Some(Message::Applying),
                 (_, Phase::Idle) if state.is_busy() => Some(Message::UnlockCancelling),
                 (_, Phase::Idle) if inventory.is_none() => Some(Message::OverviewRouteUnavailable),
@@ -5780,7 +5862,7 @@ impl Paw {
             .child(form_row_with_detail(
                 self.locale.message(Message::EngineSession),
                 session_affordance::status_chip(status, color, port.is_some()),
-                self.settings_session_action(cx),
+                div().into_any_element(),
             ))
             .child(form_row_with_detail(
                 self.locale.message(Message::MeowExecutable),

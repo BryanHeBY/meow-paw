@@ -28,7 +28,7 @@ fn staging_a_profile_does_not_change_the_running_profile(cx: &mut TestAppContext
         let running_profile = current.clone();
         let (_, ui) = cx.add_window_view(move |window, cx| {
             let paw = open(
-                None,
+                Some(std::path::PathBuf::from("/fixture/render-only-meow")),
                 Some(running_profile.clone()),
                 (Page::Profiles, locale),
                 false,
@@ -106,7 +106,7 @@ fn local_path_disclosure_is_compact_reversible_and_owned_by_exact_profile(cx: &m
     let capture = holder.clone();
     let (_, ui) = cx.add_window_view(move |window, cx| {
         let paw = open(
-            None,
+            Some(std::path::PathBuf::from("/fixture/render-only-meow")),
             Some(fixture.1.clone()),
             (Page::Profiles, Locale::En),
             false,
@@ -405,7 +405,7 @@ fn profiles_first_viewport_keeps_drop_receiver_and_first_card_visible(cx: &mut T
         let capture = holder.clone();
         let (_, ui) = cx.add_window_view(move |window, cx| {
             let paw = open(
-                None,
+                Some(std::path::PathBuf::from("/fixture/render-only-meow")),
                 Some(selected.clone()),
                 (Page::Profiles, locale),
                 false,
@@ -468,6 +468,86 @@ fn profiles_first_viewport_keeps_drop_receiver_and_first_card_visible(cx: &mut T
             });
             window.render_frame(cx);
             assert!(window.try_find("profiles-live-apply-warning").is_none());
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn cold_profile_apply_requires_known_target_and_only_one_attempt(cx: &mut TestAppContext) {
+    use super::ProfileApplyIntent;
+    use gpui_kit::SharedString;
+    use std::{
+        net::TcpListener,
+        num::NonZeroU16,
+        path::PathBuf,
+        time::{Duration, Instant},
+    };
+
+    cx.update(gpui_kit::init);
+    let files = tempfile::tempdir().unwrap();
+    let profile = files.path().join("First.yaml");
+    std::fs::write(&profile, "mode: rule\nrules: ['MATCH,DIRECT']\n").unwrap();
+    let occupied = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = NonZeroU16::new(occupied.local_addr().unwrap().port()).unwrap();
+    for binary in [None, Some(PathBuf::from("/bin/false"))] {
+        let enabled = binary.is_some();
+        let holder = Rc::new(RefCell::new(None));
+        let capture = holder.clone();
+        let selected = profile.clone();
+        let mut preferences = Preferences::discover(false).0;
+        preferences.set_mixed_port_override(Some(port));
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                binary,
+                Some(selected),
+                (Page::Profiles, Locale::En),
+                false,
+                (preferences, None),
+                window,
+                cx,
+            );
+            *capture.borrow_mut() = Some(paw.clone());
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        let paw = holder.borrow_mut().take().unwrap();
+        let apply = SharedString::from(format!("profile-apply:{profile:?}"));
+        ui.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            if !enabled {
+                assert!(window.try_find(apply.clone()).is_none());
+                assert!(window.find("profile-engine-settings").visible());
+                return;
+            }
+            assert_eq!(window.find(apply.clone()).label(), Some("Apply: First.yaml"));
+            let epoch = paw.read(cx).desktop.as_ref().unwrap().snapshot().probe_epoch;
+            paw.update(cx, |paw, _| {
+                paw.apply_local_profile(files.path().join("removed.yaml"), ProfileApplyIntent::Cold(epoch));
+                paw.apply_local_profile(profile.clone(), ProfileApplyIntent::Cold(epoch.wrapping_add(1)));
+                assert!(paw.pending_start_epoch.is_none());
+                assert_eq!(paw.desktop.as_ref().unwrap().snapshot().probe_epoch, epoch);
+            });
+            window.click(apply.clone(), cx);
+            paw.update(cx, |paw, _| {
+                // Replaying the exact rendered request must not queue another
+                // launch, whether or not the worker consumed the first one.
+                paw.apply_local_profile(profile.clone(), ProfileApplyIntent::Cold(epoch));
+                let desktop = paw.desktop.as_ref().unwrap();
+                let deadline = Instant::now() + Duration::from_secs(3);
+                loop {
+                    let snapshot = desktop.snapshot();
+                    if matches!(snapshot.engine, EngineStatus::MixedPortInUse { port: p } if p == port.get()) {
+                        assert_eq!(snapshot.probe_epoch, epoch.wrapping_add(1));
+                        assert_eq!(snapshot.profile.as_ref(), Some(&profile));
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "expected occupied-port state, got {:?}", snapshot.engine);
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let original = occupied.local_addr().unwrap();
+                assert_eq!(original.port(), port.get());
+                assert!(TcpListener::bind(original).is_err());
+            });
         });
     }
 }
