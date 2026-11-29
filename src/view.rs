@@ -3193,6 +3193,8 @@ impl Paw {
                     .when(live && index == 0, |card| {
                         card.child(
                             div()
+                                .id("profiles-live-apply-warning")
+                                .test_support()
                                 .text_xs()
                                 .text_color(rgb(FAINT))
                                 .child(self.locale.message(Message::LiveApplyWarning)),

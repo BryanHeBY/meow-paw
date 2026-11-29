@@ -401,6 +401,8 @@ fn profiles_first_viewport_keeps_drop_receiver_and_first_card_visible(cx: &mut T
         let mut preferences = Preferences::discover(false).0;
         preferences.remember(false, &path).unwrap();
         let selected = path.clone();
+        let holder = Rc::new(RefCell::new(None));
+        let capture = holder.clone();
         let (_, ui) = cx.add_window_view(move |window, cx| {
             let paw = open(
                 None,
@@ -417,8 +419,10 @@ fn profiles_first_viewport_keeps_drop_receiver_and_first_card_visible(cx: &mut T
                 paw.snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
                 paw.snapshot.profile = Some(selected);
             });
+            *capture.borrow_mut() = Some(paw.clone());
             gpui_kit::base::Root::new(paw, window, cx)
         });
+        let paw = holder.borrow_mut().take().expect("test-owned Profiles");
         for width in [1120., 760.] {
             ui.simulate_resize(size(px(width), px(738.)));
             ui.update(|window, cx| {
@@ -443,13 +447,27 @@ fn profiles_first_viewport_keeps_drop_receiver_and_first_card_visible(cx: &mut T
                 assert!(card.origin.y >= toolbar.origin.y + toolbar.size.height);
                 assert!(card.origin.y < px(if width == 1120. { 325. } else { 400. }));
                 assert!(card.origin.y + card.size.height <= px(738.));
-                assert!(
-                    gpui_kit::base::test_support::texts(window)
-                        .iter()
-                        .any(|text| text.visible()
-                            && text.text() == locale.message(Message::LiveApplyWarning))
-                );
+                // The notice may wrap differently across fonts/locales. Test
+                // the visible element itself and its position next to a live
+                // action rather than matching whole painted strings.
+                let notice = window.find("profiles-live-apply-warning");
+                assert!(notice.visible(), "{locale:?} at {width}");
+                let notice = notice.bounds();
+                let reload = window
+                    .find(SharedString::from(format!("profile-apply:{path:?}")))
+                    .bounds();
+                assert!(notice.size.height > px(0.));
+                assert!(notice.origin.y >= card.origin.y);
+                assert!(notice.origin.y + notice.size.height <= reload.origin.y);
             });
         }
+        ui.update(|window, cx| {
+            paw.update(cx, |paw, _| {
+                paw.snapshot.engine = EngineStatus::Stopped;
+                paw.snapshot.profile = None;
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("profiles-live-apply-warning").is_none());
+        });
     }
 }
