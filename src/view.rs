@@ -4811,17 +4811,18 @@ impl Paw {
                                                         )
                                                     })
                                                     .map(|(source, status)| {
-                                                        let text = match status {
-                                                            ProxyProbeStatus::Running => labels.4.to_owned(),
-                                                            ProxyProbeStatus::Measured(ms) => format!("{ms} ms"),
-                                                            ProxyProbeStatus::Unavailable => labels.5.to_owned(),
+                                                        let (text, measured_ms) = match status {
+                                                            ProxyProbeStatus::Running => (labels.4.to_owned(), None),
+                                                            ProxyProbeStatus::Measured(ms) => (format!("{ms} ms"), Some(ms)),
+                                                            ProxyProbeStatus::Unavailable => (labels.5.to_owned(), None),
                                                         };
-                                                        (text, Some(source))
+                                                        (text, Some(source), measured_ms)
                                                     });
                                                 let indicator = status_text.or_else(|| {
                                                     route_delay(&delays, member).map(|ms| (
                                                         format!("{ms} ms"),
-                                                        None
+                                                        None,
+                                                        Some(ms),
                                                     ))
                                                 });
                                                 let details = route_details.get(member).copied().flatten();
@@ -4909,7 +4910,7 @@ impl Paw {
                                                                     .when(details.udp, |row| row.child(route_type_badge("UDP"))))
                                                             }),
                                                     )
-                                                    .when_some(indicator, |el, (text, source)| {
+                                                    .when_some(indicator, |el, (text, source, measured_ms)| {
                                                         let label = proxy_feedback_label(
                                                             self.locale,
                                                             source,
@@ -4932,7 +4933,7 @@ impl Paw {
                                                                 .min_w_0()
                                                                 .truncate()
                                                                 .text_xs()
-                                                                .text_color(rgb(FAINT))
+                                                                .text_color(rgb(proxy_feedback_color(measured_ms)))
                                                                 .child(text),
                                                         )
                                                     });
@@ -7541,6 +7542,22 @@ fn route_delays<'a>(
 }
 
 #[cfg(any(target_os = "linux", windows))]
+// Use tones with enough contrast on both white and the selected blue fill.
+const PROXY_LATENCY_WARNING: u32 = 0x995d00;
+#[cfg(any(target_os = "linux", windows))]
+const PROXY_LATENCY_SUCCESS: u32 = 0x137653;
+
+#[cfg(any(target_os = "linux", windows))]
+fn proxy_feedback_color(measured_ms: Option<u32>) -> u32 {
+    match measured_ms {
+        Some(1..=249) => PROXY_LATENCY_SUCCESS,
+        Some(250..=399) => BLUE,
+        Some(400..) => PROXY_LATENCY_WARNING,
+        None | Some(0) => FAINT,
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
 fn proxy_feedback_label(
     locale: Locale,
     source: Option<meow_paw::app::ProxyProbeSource>,
@@ -9066,6 +9083,22 @@ mod tests {
             sorted(ProxyOrder::Name, Some(&results)),
             ["A", "Ambiguous", "B", "Changed", "Nested", "Tie", "Unknown"]
         );
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", windows))]
+    fn measured_proxy_feedback_uses_proxy_list_latency_bands() {
+        for (ms, color) in [
+            (None, super::FAINT),
+            (Some(0), super::FAINT),
+            (Some(1), super::PROXY_LATENCY_SUCCESS),
+            (Some(249), super::PROXY_LATENCY_SUCCESS),
+            (Some(250), super::BLUE),
+            (Some(399), super::BLUE),
+            (Some(400), super::PROXY_LATENCY_WARNING),
+        ] {
+            assert_eq!(super::proxy_feedback_color(ms), color, "{ms:?}");
+        }
     }
 
     #[test]
