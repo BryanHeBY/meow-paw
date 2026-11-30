@@ -7,7 +7,6 @@ extern crate gpui_kit as gpui;
 fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
 
-    let mut overflow = Vec::new();
     for locale in [Locale::En, Locale::ZhCn] {
         let (_, ui) = cx.add_window_view(move |window, cx| {
             let paw = open(
@@ -21,7 +20,13 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
             );
             gpui_kit::base::Root::new(paw, window, cx)
         });
-        for (width, height, columns) in [(1120., 738., true), (760., 738., false)] {
+        for (width, height, columns, summary_columns, check_fold) in [
+            (1120., 738., true, true, true),
+            (760., 738., false, true, true),
+            (748., 738., false, true, false),
+            (747., 738., false, false, false),
+            (640., 738., false, true, false),
+        ] {
             ui.simulate_resize(gpui_kit::size(px(width), px(height)));
             ui.update(|window, cx| {
                 window.activate_window();
@@ -36,35 +41,46 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
 
                 assert_eq!(profile.origin.x, network.origin.x);
                 assert!(network.origin.y >= profile.origin.y + profile.size.height);
-                if columns {
+                if summary_columns {
                     assert_eq!(profile.origin.y, route.origin.y);
-                    assert_eq!(network.origin.y, mode.origin.y);
-                    assert_eq!(route.origin.x, mode.origin.x);
                     assert!(route.origin.x >= profile.origin.x + profile.size.width);
                 } else {
                     assert_eq!(route.origin.x, profile.origin.x);
-                    assert_eq!(mode.origin.x, profile.origin.x);
                     assert!(route.origin.y >= profile.origin.y + profile.size.height);
-                    assert!(network.origin.y >= route.origin.y + route.size.height);
+                }
+                assert!(network.origin.y >= route.origin.y + route.size.height);
+                if columns {
+                    assert_eq!(network.origin.y, mode.origin.y);
+                    assert_eq!(route.origin.x, mode.origin.x);
+                } else {
+                    assert_eq!(mode.origin.x, profile.origin.x);
                     assert!(mode.origin.y >= network.origin.y + network.size.height);
+                }
+                for (id, card) in [("home-profiles", profile), ("home-proxies", route)] {
+                    let button = window.find(id).bounds();
+                    assert!(button.origin.x >= card.origin.x, "{id} at {width}px");
+                    assert!(
+                        button.origin.x + button.size.width <= card.origin.x + card.size.width,
+                        "{id} clips at {width}px: button={button:?}, card={card:?}"
+                    );
                 }
                 assert_eq!(traffic.origin.x, profile.origin.x);
                 assert!(traffic.origin.y >= network.origin.y + network.size.height);
                 assert!(traffic.origin.y >= mode.origin.y + mode.size.height);
-                assert!(network.origin.y + network.size.height <= px(height));
+                if check_fold {
+                    assert!(network.origin.y + network.size.height <= px(height));
+                    assert!(
+                        rates.origin.y + rates.size.height <= px(height),
+                        "rates clipped at {width}px (Chinese: {}): {rates:?}",
+                        locale == Locale::ZhCn
+                    );
+                }
                 let details = window.find("home-toggle-usage");
                 assert_eq!(details.role(), Some(gpui_kit::Role::Button));
                 assert_eq!(details.label(), Some(locale.message(Message::ShowDetails)));
                 let details_bounds = details.bounds();
-                let bottom = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| {
-                    (bounds.origin.y + bounds.size.height).as_f32()
-                };
-                println!(
-                    "home-fold width={width} zh={} profile={profile:?} route={route:?} network={network:?} mode={mode:?} traffic={traffic:?} rates={rates:?} details={details_bounds:?}",
-                    locale == Locale::ZhCn
-                );
-                if bottom(rates) > height || bottom(details_bounds) > height {
-                    overflow.push((width, locale == Locale::ZhCn, bottom(rates), bottom(details_bounds)));
+                if check_fold {
+                    assert!(details_bounds.origin.y + details_bounds.size.height <= px(height));
                 }
                 assert!(traffic.origin.x + traffic.size.width <= px(width));
                 for (id, label) in [
@@ -79,7 +95,6 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
             });
         }
     }
-    assert!(overflow.is_empty(), "fold overflow: {overflow:?}");
 }
 
 #[gpui_kit::test]

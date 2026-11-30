@@ -3,10 +3,12 @@ use super::*;
 
 const GAP: f32 = 12.;
 const MIN_COLUMN: f32 = 344.;
+const MIN_SUMMARY_COLUMN: f32 = 264.;
 const PAGE_INSET: f32 = 16.;
 
 pub(super) struct Layout {
     columns: bool,
+    summary_columns: bool,
 }
 
 impl Layout {
@@ -14,7 +16,16 @@ impl Layout {
         let available = viewport - sidebar.width() - px(PAGE_INSET * 2.);
         Self {
             columns: available >= px(MIN_COLUMN * 2. + GAP),
+            summary_columns: available >= px(MIN_SUMMARY_COLUMN * 2. + GAP),
         }
+    }
+
+    pub(super) fn is_compact(&self) -> bool {
+        !self.columns
+    }
+
+    pub(super) fn summary_row(&self, profile: Stateful<Div>, route: Stateful<Div>) -> Div {
+        Self::row(profile, route, self.summary_columns)
     }
 
     pub(super) fn status_and_traffic(
@@ -25,7 +36,7 @@ impl Layout {
     ) -> Vec<AnyElement> {
         if self.columns {
             vec![
-                self.row(network, mode).into_any_element(),
+                Self::row(network, mode, self.columns).into_any_element(),
                 traffic.into_any_element(),
             ]
         } else {
@@ -37,13 +48,12 @@ impl Layout {
         }
     }
 
-    pub(super) fn row(&self, first: Stateful<Div>, second: Stateful<Div>) -> Div {
-        let column =
-            |body: Stateful<Div>| body.min_w_0().w_full().when(self.columns, |el| el.flex_1());
+    fn row(first: Stateful<Div>, second: Stateful<Div>, columns: bool) -> Div {
+        let column = |body: Stateful<Div>| body.min_w_0().w_full().when(columns, |el| el.flex_1());
         div()
             .flex()
             .gap(px(GAP))
-            .when(!self.columns, |row| row.flex_col())
+            .when(!columns, |row| row.flex_col())
             .child(column(first).test_support())
             .child(column(second).test_support())
     }
@@ -108,7 +118,7 @@ pub(super) fn mode_receipt(snapshot: &meow_paw::app::Snapshot) -> Option<ModeRec
 }
 
 impl Paw {
-    pub(super) fn home_mode(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn home_mode(&self, _compact: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let panel = card(
             "home-mode-card",
             Page::Rules.icon(),
@@ -187,6 +197,7 @@ impl Paw {
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .when(_compact, |body| body.pb_2().gap_1())
                     .child(div().flex().flex_wrap().gap_2().children(choices))
                     .child(
                         div()
@@ -194,6 +205,7 @@ impl Paw {
                             .rounded_md()
                             .px_3()
                             .py_2()
+                            .when(_compact, |hint| hint.py_1())
                             .text_xs()
                             .text_color(rgb(FAINT))
                             .child(self.locale.message(hints)),
@@ -219,6 +231,16 @@ mod tests {
     use super::{Layout, px};
     #[cfg(any(target_os = "linux", windows))]
     use super::{Mode, mode_receipt};
+
+    #[test]
+    fn summary_grid_uses_available_space_without_changing_status_grid() {
+        for (width, expected) in [(640., true), (747., false), (748., true), (760., true)] {
+            let layout =
+                Layout::from_viewport(px(width), super::SidebarLayout::for_viewport(px(width)));
+            assert_eq!(layout.summary_columns, expected, "viewport {width}");
+            assert!(layout.is_compact(), "viewport {width}");
+        }
+    }
 
     #[test]
     fn grid_does_not_toggle_at_the_sidebar_breakpoint() {
