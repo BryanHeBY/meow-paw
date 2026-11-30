@@ -474,6 +474,12 @@ fn log_stream_guidance(
     }
 }
 
+// Keep the literal separators shared; highlight offsets are relative to this text.
+#[cfg(any(target_os = "linux", windows))]
+fn log_row_text(entry: &meow_paw::engine::controller::LogEntry) -> String {
+    format!("{} {} {}", entry.time, entry.level, entry.message)
+}
+
 #[cfg(any(target_os = "linux", windows))]
 fn filter_logs<'a>(
     entries: &'a [meow_paw::engine::controller::LogEntry],
@@ -485,10 +491,7 @@ fn filter_logs<'a>(
         .iter()
         .filter(|entry| {
             level.matches(&entry.level)
-                && (query.is_empty()
-                    || format!("{} {} {}", entry.time, entry.level, entry.message)
-                        .to_lowercase()
-                        .contains(&query))
+                && (query.is_empty() || log_row_text(entry).to_lowercase().contains(&query))
         })
         .collect()
 }
@@ -509,7 +512,7 @@ fn log_match_ranges(
     if query.is_empty() {
         return result;
     }
-    let combined = format!("{} {} {}", entry.time, entry.level, entry.message);
+    let combined = log_row_text(entry);
     let lowered = combined.to_lowercase();
     let fields = [
         0..entry.time.len(),
