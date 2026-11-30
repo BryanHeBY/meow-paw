@@ -1,0 +1,42 @@
+name: Paw shared Logs row format validation
+on:
+  push:
+    branches: [dot-validation/paw-log-row-format]
+permissions:
+  contents: read
+jobs:
+  logs-desktop:
+    if: github.repository == 'BryanHeBY/meow-paw' && github.ref == 'refs/heads/dot-validation/paw-log-row-format'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact source parent and workflow-only child
+        run: |
+          test "$(git rev-parse HEAD^)" = 1ab3349a31ba46cd6e5fa3ac101c61f51302071f
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/dot-paw-log-row-format.yml
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y build-essential clang pkg-config \
+            libfontconfig1-dev libvulkan-dev libwayland-dev libx11-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev
+      - name: Select same Rust stable as repository CI
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: Check formatting and strict desktop Clippy
+        run: |
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --locked --features desktop --all-targets -- -D warnings
+      - name: Exact log filter and highlight regressions
+        shell: bash
+        run: |
+          for test in log_filters_are_local_combined_and_preserve_order log_highlights_follow_filter_matching_and_source_boundaries log_highlights_bound_fragmented_rows_without_limiting_filtering; do
+            cargo +stable test --locked --features desktop --bin meow-paw "view::tests::$test" -- --exact | tee /tmp/paw-log-row-test
+            grep -F '1 passed; 0 failed' /tmp/paw-log-row-test
+          done
