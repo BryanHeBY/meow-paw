@@ -7,6 +7,7 @@ extern crate gpui_kit as gpui;
 fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
 
+    let mut overflow = Vec::new();
     for locale in [Locale::En, Locale::ZhCn] {
         let (_, ui) = cx.add_window_view(move |window, cx| {
             let paw = open(
@@ -58,29 +59,35 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
                 }
                 for (id, card) in [("home-profiles", profile), ("home-proxies", route)] {
                     let button = window.find(id).bounds();
-                    assert!(button.origin.x >= card.origin.x, "{id} at {width}px");
-                    assert!(
-                        button.origin.x + button.size.width <= card.origin.x + card.size.width,
-                        "{id} clips at {width}px: button={button:?}, card={card:?}"
-                    );
+                    if button.origin.x < card.origin.x
+                        || button.origin.x + button.size.width > card.origin.x + card.size.width
+                    {
+                        overflow.push(format!(
+                            "zh={} {width}px {id} clips: button={button:?}, card={card:?}",
+                            locale == Locale::ZhCn
+                        ));
+                    }
                 }
                 assert_eq!(traffic.origin.x, profile.origin.x);
                 assert!(traffic.origin.y >= network.origin.y + network.size.height);
                 assert!(traffic.origin.y >= mode.origin.y + mode.size.height);
-                if check_fold {
-                    assert!(network.origin.y + network.size.height <= px(height));
-                    assert!(
-                        rates.origin.y + rates.size.height <= px(height),
-                        "rates clipped at {width}px (Chinese: {}): {rates:?}",
-                        locale == Locale::ZhCn
-                    );
-                }
                 let details = window.find("home-toggle-usage");
                 assert_eq!(details.role(), Some(gpui_kit::Role::Button));
                 assert_eq!(details.label(), Some(locale.message(Message::ShowDetails)));
                 let details_bounds = details.bounds();
                 if check_fold {
-                    assert!(details_bounds.origin.y + details_bounds.size.height <= px(height));
+                    for (name, bounds) in [
+                        ("network", network),
+                        ("rates", rates),
+                        ("details", details_bounds),
+                    ] {
+                        if bounds.origin.y + bounds.size.height > px(height) {
+                            overflow.push(format!(
+                                "zh={} {width}px {name} below fold: {bounds:?}",
+                                locale == Locale::ZhCn
+                            ));
+                        }
+                    }
                 }
                 assert!(traffic.origin.x + traffic.size.width <= px(width));
                 for (id, label) in [
@@ -95,6 +102,7 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
             });
         }
     }
+    assert!(overflow.is_empty(), "{}", overflow.join("\n"));
 }
 
 #[gpui_kit::test]
