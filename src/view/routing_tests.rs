@@ -645,6 +645,13 @@ fn proxy_cards_keep_equal_tracks_and_expose_selected_protocol(cx: &mut TestAppCo
                 window,
                 cx,
             );
+            // A per-node action is intentionally absent before the user supplies
+            // an HTTPS probe URL. Rendering this synthetic value makes it eligible;
+            // the fixture performs no network request.
+            let probe_url = paw.read(cx).probe_url.clone();
+            probe_url.update(cx, |input, cx| {
+                input.set_value("https://example.invalid/fixture", window, cx)
+            });
             paw.update(cx, |paw, _| {
                 let members = [
                     "Selected",
