@@ -7,6 +7,7 @@ extern crate gpui_kit as gpui;
 fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
 
+    let mut overflow = Vec::new();
     for locale in [Locale::En, Locale::ZhCn] {
         let (_, ui) = cx.add_window_view(move |window, cx| {
             let paw = open(
@@ -51,12 +52,20 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
                 assert!(traffic.origin.y >= network.origin.y + network.size.height);
                 assert!(traffic.origin.y >= mode.origin.y + mode.size.height);
                 assert!(network.origin.y + network.size.height <= px(height));
-                assert!(rates.origin.y + rates.size.height <= px(height));
                 let details = window.find("home-toggle-usage");
                 assert_eq!(details.role(), Some(gpui_kit::Role::Button));
                 assert_eq!(details.label(), Some(locale.message(Message::ShowDetails)));
                 let details_bounds = details.bounds();
-                assert!(details_bounds.origin.y + details_bounds.size.height <= px(height));
+                let bottom = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| {
+                    (bounds.origin.y + bounds.size.height).as_f32()
+                };
+                println!(
+                    "home-fold width={width} zh={} profile={profile:?} route={route:?} network={network:?} mode={mode:?} traffic={traffic:?} rates={rates:?} details={details_bounds:?}",
+                    locale == Locale::ZhCn
+                );
+                if bottom(rates) > height || bottom(details_bounds) > height {
+                    overflow.push((width, locale == Locale::ZhCn, bottom(rates), bottom(details_bounds)));
+                }
                 assert!(traffic.origin.x + traffic.size.width <= px(width));
                 for (id, label) in [
                     ("home-mode-rule", Message::ModeRule),
@@ -70,6 +79,7 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
             });
         }
     }
+    assert!(overflow.is_empty(), "fold overflow: {overflow:?}");
 }
 
 #[gpui_kit::test]
