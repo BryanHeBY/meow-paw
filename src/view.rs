@@ -587,7 +587,7 @@ enum ConnectionDetailSelection {
     Closed(meow_paw::app::ClosedConnectionKey),
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProfileApplyIntent {
     Cold(u64),
@@ -614,7 +614,7 @@ pub struct Paw {
     subscription_rename: Option<PathBuf>,
     subscription_removal: Option<(PathBuf, RemovalSnapshot)>,
     subscription_removal_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pending_start_epoch: Option<u64>,
     subscription_name: Entity<InputState>,
     subscription_notice: Option<Message>,
@@ -636,7 +636,7 @@ pub struct Paw {
     settings_port_shortcut: bool,
     #[cfg(any(target_os = "linux", windows))]
     mixed_port_notice: Option<Message>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     quit_after_stop: bool,
     #[cfg(any(target_os = "linux", windows))]
     home_proxy_review: Option<system_proxy_control::EnableTicket>,
@@ -711,7 +711,7 @@ pub struct Paw {
     log_order_focus: FocusHandle,
     probe_url: Entity<InputState>,
     _probe_url_changes: Subscription,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     desktop: Option<meow_paw::app::Desktop>,
     #[cfg(any(target_os = "linux", windows))]
     expanded_groups: std::collections::HashSet<String>,
@@ -735,7 +735,7 @@ pub struct Paw {
     proxy_probe_settings_open: bool,
     #[cfg(any(target_os = "linux", windows))]
     locate_route: Option<home_routes::LocateRoute>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     snapshot: meow_paw::app::Snapshot,
 }
 
@@ -1019,6 +1019,11 @@ pub fn open(
             } else {
                 None
             },
+            #[cfg(target_os = "macos")]
+            desktop: binary.as_ref().and_then(|binary| {
+                meow_paw::app::Desktop::with_mixed_port(binary.clone(), preferences.mixed_port())
+                    .ok()
+            }),
             binary,
             #[cfg(any(target_os = "linux", windows))]
             expanded_groups: Default::default(),
@@ -1055,7 +1060,7 @@ pub fn open(
             subscription_rename: None,
             subscription_removal: None,
             subscription_removal_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             pending_start_epoch: None,
             subscription_name,
             subscription_notice,
@@ -1077,7 +1082,7 @@ pub fn open(
             settings_port_shortcut: false,
             #[cfg(any(target_os = "linux", windows))]
             mixed_port_notice: None,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             quit_after_stop: false,
             #[cfg(any(target_os = "linux", windows))]
             home_proxy_review: None,
@@ -1152,7 +1157,7 @@ pub fn open(
             log_order_focus: cx.focus_handle(),
             probe_url,
             _probe_url_changes: probe_url_changes,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             snapshot: Default::default(),
         };
         paw.load_subscription_metadata(cx);
@@ -1169,7 +1174,7 @@ pub fn open(
                         if paw.refresh() {
                             cx.notify();
                         }
-                        #[cfg(any(target_os = "linux", windows))]
+                        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                         if paw.quit_after_stop
                             && let Some(stopped) = paw.snapshot.stop_result
                         {
@@ -1195,18 +1200,23 @@ pub fn open(
 
 impl Paw {
     pub fn quit_pending(&self) -> bool {
-        #[cfg(any(target_os = "linux", windows))]
-        return self.quit_after_stop;
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        {
+            self.quit_after_stop
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         false
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(desktop) = &self.desktop {
             if !self.quit_after_stop {
                 self.quit_after_stop = true;
-                self.home_proxy_review = None;
+                #[cfg(any(target_os = "linux", windows))]
+                {
+                    self.home_proxy_review = None;
+                }
                 self.snapshot.stop_result = None;
                 desktop.stop();
             }
@@ -1226,7 +1236,7 @@ impl Paw {
     fn start_profile(&mut self, profile: PathBuf) {
         self.error = None;
         self.copied_listener = None;
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             let Some(desktop) = self
                 .desktop
@@ -1252,7 +1262,7 @@ impl Paw {
             }
             self.error = result.err().map(|e| e.to_string());
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             let _ = profile;
             self.error =
@@ -1260,7 +1270,7 @@ impl Paw {
         }
     }
     fn refresh(&mut self) -> bool {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(desktop) = &self.desktop {
             let snap = desktop.snapshot();
             if self
@@ -1270,24 +1280,27 @@ impl Paw {
                 self.pending_start_epoch = None;
             }
             if self.snapshot.revision != snap.revision {
-                if !matches!(&snap.engine, meow_paw::app::EngineStatus::Running { .. }) {
-                    self.rule_sets_read_failed = false;
-                }
-                if self.snapshot.probe_epoch != snap.probe_epoch
-                    || self.snapshot.profile != snap.profile
-                    || snap.applying_profile.is_some()
-                    || !matches!(snap.engine, meow_paw::app::EngineStatus::Running { .. })
+                #[cfg(any(target_os = "linux", windows))]
                 {
-                    self.connection_detail = None;
-                    self.connection_detail_return = None;
-                }
-                if log_review_context_changed(&self.snapshot, &snap) {
-                    self.log_review.reset_pause();
-                }
-                if self.snapshot.probe_epoch != snap.probe_epoch
-                    || self.snapshot.profile != snap.profile
-                {
-                    self.group_route_tools.clear();
+                    if !matches!(&snap.engine, meow_paw::app::EngineStatus::Running { .. }) {
+                        self.rule_sets_read_failed = false;
+                    }
+                    if self.snapshot.probe_epoch != snap.probe_epoch
+                        || self.snapshot.profile != snap.profile
+                        || snap.applying_profile.is_some()
+                        || !matches!(snap.engine, meow_paw::app::EngineStatus::Running { .. })
+                    {
+                        self.connection_detail = None;
+                        self.connection_detail_return = None;
+                    }
+                    if log_review_context_changed(&self.snapshot, &snap) {
+                        self.log_review.reset_pause();
+                    }
+                    if self.snapshot.probe_epoch != snap.probe_epoch
+                        || self.snapshot.profile != snap.profile
+                    {
+                        self.group_route_tools.clear();
+                    }
                 }
                 self.snapshot = snap;
                 return true;
@@ -1297,18 +1310,18 @@ impl Paw {
     }
 
     fn state(&self) -> (&'static str, u32, Option<u16>) {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             session_phase(&self.snapshot.engine)
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             ("Not enabled", FAINT, None)
         }
     }
 
     fn engine_error(&self) -> Option<&str> {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let meow_paw::app::EngineStatus::Error(error) = &self.snapshot.engine {
             return Some(error);
         }
@@ -1319,7 +1332,7 @@ impl Paw {
         if let Some(error) = self.engine_error() {
             return Some(error.to_owned());
         }
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             if self.snapshot.provider_error.is_some() {
                 return self.snapshot.provider_error.clone();
@@ -2139,7 +2152,7 @@ impl Paw {
         )
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn desktop_available(&self) -> bool {
         self.desktop.is_some()
     }
@@ -2339,13 +2352,13 @@ impl Paw {
         } else {
             chip(self.locale.message(Message::Loopback), BLUE, SOFT_BLUE).into_any_element()
         };
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let (running, applying, active) = (
             self.state().2.is_some(),
             self.snapshot.applying_profile.is_some(),
             self.snapshot.profile.as_deref(),
         );
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let (running, applying, active) = (false, false, None);
         let current = overview_current_profile(running, applying, active);
         let current_label = current.map_or_else(
@@ -3094,25 +3107,25 @@ impl Paw {
             }
             let cards = profiles.into_iter().enumerate().map(|(index, (profile, name))| {
                 let next = selected == Some(profile);
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 let active =
                     self.state().2.is_some() && self.snapshot.profile.as_ref() == Some(profile);
-                #[cfg(not(any(target_os = "linux", windows)))]
+                #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
                 let active = false;
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 let (live, applying) = (
                     self.state().2.is_some(),
                     self.snapshot.applying_profile.as_ref(),
                 );
-                #[cfg(not(any(target_os = "linux", windows)))]
+                #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
                 let (live, applying): (bool, Option<&PathBuf>) = (false, None);
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 let confirmed_active = overview_current_profile(
                     live,
                     applying.is_some(),
                     self.snapshot.profile.as_deref(),
                 ) == Some(profile.as_path());
-                #[cfg(not(any(target_os = "linux", windows)))]
+                #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
                 let confirmed_active = false;
                 let use_path = profile.clone();
                 let forget_path = profile.clone();
@@ -3125,7 +3138,7 @@ impl Paw {
                         .get(profile)
                         .is_some_and(Option::is_none);
                 let action_id = |action: &str| SharedString::from(format!("{action}:{profile:?}"));
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 let apply_action = self.profile_apply_intent(&self.snapshot)
                     .filter(|_| !unreadable)
                     .map(|intent| {
@@ -3142,7 +3155,7 @@ impl Paw {
                                 cx.notify();
                             }))
                     });
-                #[cfg(not(any(target_os = "linux", windows)))]
+                #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
                 let apply_action: Option<Button> = None;
                 let (cold_apply, live_apply) = if live {
                     (None, apply_action)
@@ -3794,7 +3807,7 @@ impl Paw {
     }
 
     fn subscription_removal_blocked(&self, path: &std::path::Path) -> bool {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(desktop) = &self.desktop {
             let snapshot = desktop.snapshot();
             if self.pending_start_epoch.is_some()
@@ -3820,7 +3833,7 @@ impl Paw {
     }
 
     fn subscription_detach_blocked(&self, path: &std::path::Path) -> bool {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(desktop) = &self.desktop {
             let snapshot = desktop.snapshot();
             if self.pending_start_epoch.is_some()
@@ -4254,7 +4267,7 @@ impl Paw {
         .detach();
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn profile_apply_intent(
         &self,
         snapshot: &meow_paw::app::Snapshot,
@@ -4279,7 +4292,7 @@ impl Paw {
         }
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn apply_local_profile(&mut self, path: PathBuf, intent: ProfileApplyIntent) {
         if self.page != Page::Profiles
             || (self.profile.as_ref() != Some(&path)
@@ -5148,22 +5161,71 @@ impl Paw {
                 page.children(groups)
             };
         }
+        #[cfg(target_os = "macos")]
+        if let Some(page) = self.macos_proxy_inventory() {
+            return page;
+        }
         let _ = (window, cx, navigator, header_tools);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if self.snapshot.apply_pending() {
             return proxy_apply_pending(self.locale);
         }
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if proxy_direct_active(&self.snapshot) {
             return direct_proxy_explanation(self.locale);
         }
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some((title, detail)) = proxy_missing_inventory_messages(&self.snapshot) {
             return empty_state(self.locale.message(title), self.locale.message(detail));
         }
         empty_state(
             self.locale.message(Message::NoProxyGroups),
             self.locale.message(Message::StartToViewGroups),
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    fn macos_proxy_inventory(&self) -> Option<Div> {
+        if self.snapshot.apply_pending()
+            || self.snapshot.inventory_stale
+            || !matches!(
+                self.snapshot.engine,
+                meow_paw::app::EngineStatus::Running { .. }
+            )
+        {
+            return None;
+        }
+        let inventory = self.snapshot.inventory.as_deref()?;
+        let groups = mode_groups(inventory, self.snapshot.mode);
+        if groups.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .children(groups.into_iter().map(|(name, group)| {
+                    card()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(div().font_weight(FontWeight::BOLD).child(name.clone()))
+                                .child(chip(group.kind.clone(), BLUE, SOFT_BLUE)),
+                        )
+                        .when_some(group.now.as_ref(), |row, current| {
+                            row.child(
+                                div()
+                                    .mt_2()
+                                    .text_sm()
+                                    .text_color(rgb(FAINT))
+                                    .child(current.clone()),
+                            )
+                        })
+                })),
         )
     }
 
@@ -5505,7 +5567,7 @@ impl Paw {
     }
 
     fn choose_binary(&mut self, path: PathBuf) {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             if !self.can_change_binary() {
                 self.error = Some("Quit Paw before changing the engine in use.".into());
@@ -5515,19 +5577,29 @@ impl Paw {
                 self.error = Some("Select an existing local Meow executable.".into());
                 return;
             }
-            match meow_paw::app::Desktop::with_desktop_proxy(
+            #[cfg(any(target_os = "linux", windows))]
+            let desktop = meow_paw::app::Desktop::with_desktop_proxy(
                 Some(path.clone()),
                 self.preferences.mixed_port(),
                 self.preferences.proxy_state_dir(),
-            ) {
+            );
+            #[cfg(target_os = "macos")]
+            let desktop = meow_paw::app::Desktop::with_mixed_port(
+                path.clone(),
+                self.preferences.mixed_port(),
+            );
+            match desktop {
                 Ok(desktop) => {
                     self.desktop = Some(desktop);
                     self.remember_selection(true, &path);
                     self.binary = Some(path);
                     self.show_engine_path = false;
                     self.snapshot = Default::default();
-                    self.group_route_tools.clear();
-                    self.log_review.reset_pause();
+                    #[cfg(any(target_os = "linux", windows))]
+                    {
+                        self.group_route_tools.clear();
+                        self.log_review.reset_pause();
+                    }
                     self.error = None;
                 }
                 Err(error) => {
@@ -5535,7 +5607,7 @@ impl Paw {
                 }
             }
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let _ = path;
     }
 
@@ -5616,11 +5688,11 @@ impl Paw {
 
     fn can_change_binary(&self) -> bool {
         let phase = self.state().0;
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if self.quit_after_stop || self.pending_start_epoch.is_some() {
             return false;
         }
-        cfg!(any(target_os = "linux", windows))
+        cfg!(any(target_os = "linux", target_os = "macos", windows))
             && !matches!(phase, "Starting" | "Running" | "Stopping")
     }
 
@@ -7063,7 +7135,7 @@ fn empty_state(title: &'static str, detail: &'static str) -> Div {
         .child(div().text_sm().text_color(rgb(FAINT)).child(detail))
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn session_phase(engine: &meow_paw::app::EngineStatus) -> (&'static str, u32, Option<u16>) {
     use meow_paw::app::EngineStatus;
     match engine {
@@ -7152,7 +7224,7 @@ fn overview_refresh_path<'a>(
     })
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn mode_groups(
     inventory: &meow_paw::engine::controller::Inventory,
     mode: Option<meow_paw::engine::controller::RoutingMode>,
@@ -7184,7 +7256,7 @@ fn mode_groups(
     visible
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn proxy_direct_active(snapshot: &meow_paw::app::Snapshot) -> bool {
     matches!(snapshot.engine, meow_paw::app::EngineStatus::Running { .. })
         && !snapshot.apply_pending()
@@ -7192,7 +7264,7 @@ fn proxy_direct_active(snapshot: &meow_paw::app::Snapshot) -> bool {
         && snapshot.mode == Some(meow_paw::engine::controller::RoutingMode::Direct)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn proxy_missing_inventory_messages(
     snapshot: &meow_paw::app::Snapshot,
 ) -> Option<(Message, Message)> {
@@ -7214,7 +7286,7 @@ fn proxy_missing_inventory_messages(
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn proxy_apply_pending(locale: Locale) -> Div {
     let message = match locale {
         Locale::En => "Profile apply pending. Waiting for current route information.",
@@ -7232,7 +7304,7 @@ fn proxy_apply_pending(locale: Locale) -> Div {
     )
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn direct_proxy_explanation(locale: Locale) -> Div {
     let explanation = match locale {
         Locale::En => {

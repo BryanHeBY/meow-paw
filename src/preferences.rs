@@ -125,7 +125,7 @@ impl Preferences {
         self.mixed_port_override = port;
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub fn mixed_port(&self) -> u16 {
         self.mixed_port_override
             .or(self.selected.mixed_port)
