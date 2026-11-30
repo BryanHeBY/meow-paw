@@ -118,6 +118,9 @@ pub enum Message {
     TryAnotherRoute,
     NoProxyGroups,
     StartToViewGroups,
+    ProxyRoutesWaiting,
+    ProxyRoutesWaitingDetail,
+    ProxyRoutesRetry,
     Route,
     Routes,
     Groups,
@@ -703,6 +706,13 @@ fn english(key: Message) -> &'static str {
         Message::TryAnotherRoute => "Try another route or group name.",
         Message::NoProxyGroups => "No proxy groups yet",
         Message::StartToViewGroups => "Apply a profile in Profiles to view its groups.",
+        Message::ProxyRoutesWaiting => "Waiting for proxy groups",
+        Message::ProxyRoutesWaitingDetail => {
+            "The controller has not provided the current routes yet."
+        }
+        Message::ProxyRoutesRetry => {
+            "The controller did not return routes. Paw will retry automatically."
+        }
         Message::Route => "route",
         Message::Routes => "routes",
         Message::Groups => "groups",
@@ -1129,6 +1139,9 @@ fn chinese(key: Message) -> &'static str {
         Message::TryAnotherRoute => "请尝试其他路线或代理组名称。",
         Message::NoProxyGroups => "暂无代理组",
         Message::StartToViewGroups => "在配置页应用配置后，即可查看代理组。",
+        Message::ProxyRoutesWaiting => "正在加载代理组",
+        Message::ProxyRoutesWaitingDetail => "控制器尚未提供当前路线。",
+        Message::ProxyRoutesRetry => "控制器未返回路线，Paw 将自动重试。",
         Message::Route => "条路线",
         Message::Routes => "条路线",
         Message::Groups => "个代理组",
