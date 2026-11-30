@@ -8573,7 +8573,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn overview_routes_report_mode_and_group_selections_without_guessing() {
         use super::home_routes::{Selection, overview_route_summary};
         use meow_paw::engine::controller::{Inventory, Proxy, RoutingMode};

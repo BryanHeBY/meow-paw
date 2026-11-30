@@ -104,12 +104,12 @@ pub(super) fn card_header(
     )
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(super) type Mode = meow_paw::engine::controller::RoutingMode;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(super) type ModeReceipt = (u64, u64, Mode);
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(super) fn mode_receipt(snapshot: &meow_paw::app::Snapshot) -> Option<ModeReceipt> {
     use meow_paw::app::EngineStatus;
     if !matches!(snapshot.engine, EngineStatus::Running { .. })
@@ -237,7 +237,7 @@ impl Paw {
 #[cfg(test)]
 mod tests {
     use super::{Layout, px};
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     use super::{Mode, mode_receipt};
 
     #[test]
@@ -270,7 +270,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn mode_requires_a_current_running_session() {
         use meow_paw::app::{EngineStatus, Snapshot};

@@ -1,18 +1,22 @@
 //! Home's route previews are navigation, never controller commands.
 use super::*;
 #[cfg(any(target_os = "linux", windows))]
-use home_dashboard::{Mode, ModeReceipt, mode_receipt};
+use home_dashboard::ModeReceipt;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use home_dashboard::{Mode, mode_receipt};
 #[cfg(any(target_os = "linux", windows))]
-use meow_paw::{app::Snapshot, engine::controller::Inventory};
+use meow_paw::app::Snapshot;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use meow_paw::engine::controller::Inventory;
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Selection {
     pub group: String,
     pub member: String,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Selection {
     pub(super) fn new(group: &str, member: &str) -> Self {
         Self {
@@ -181,7 +185,7 @@ fn route_text(label: String) -> Div {
 
 impl Paw {
     pub(super) fn overview_route(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let (detail, preview) = {
             let (detail, selections, excess) = if mode_receipt(&self.snapshot).is_some() {
                 overview_route_summary(self.snapshot.mode, self.snapshot.inventory.as_deref())
@@ -193,7 +197,18 @@ impl Paw {
                 preview = preview.child("—");
             } else {
                 for selection in selections {
-                    preview = preview.child(self.home_route_preview(selection, cx));
+                    #[cfg(any(target_os = "linux", windows))]
+                    let row = self.home_route_preview(selection, cx);
+                    #[cfg(target_os = "macos")]
+                    let row = div()
+                        .min_w_0()
+                        .py_1()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(line_icon("icons/git-branch.svg", FAINT, 14.))
+                        .child(div().min_w_0().truncate().child(selection.text()));
+                    preview = preview.child(row);
                 }
                 if excess > 0 {
                     preview = preview.child(self.locale.overview_route_excess(excess));
@@ -201,7 +216,7 @@ impl Paw {
             }
             (detail, preview)
         };
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let (detail, preview) = (Message::OverviewRouteUnavailable, div().child("—"));
         let proxies =
             semantic_secondary_button("home-proxies", self.locale.message(Message::Proxies))
@@ -240,7 +255,7 @@ impl Paw {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(super) fn overview_route_summary(
     mode: Option<Mode>,
     inventory: Option<&Inventory>,
