@@ -2339,12 +2339,17 @@ impl Paw {
             self.subscription_for(path)
                 .map(|(_, id)| (id, path.to_owned()))
         });
+        let profile_row = |row: Div| {
+            row.when(layout.has_compact_summary(), |row| {
+                row.min_h(px(42.)).py(px(2.))
+            })
+        };
         let profile = home_dashboard::card(
             "home-profile-card",
             Page::Profiles.icon(),
             self.locale.message(Message::OverviewCurrentProfile),
         )
-        .child(form_row(
+        .child(profile_row(form_row(
             self.locale.message(Message::OverviewAppliedProfile),
             current_label,
             subscription_button(
@@ -2358,15 +2363,15 @@ impl Paw {
                 this.load_subscription_metadata(cx);
                 cx.notify();
             })),
-        ))
+        )))
         .when(
             overview_show_next_profile(current, self.profile.as_deref()),
             |card| {
-                card.child(form_row(
+                card.child(profile_row(form_row(
                     self.locale.message(Message::OverviewNextProfile),
                     next_label,
                     div(),
-                ))
+                )))
             },
         )
         .when_some(refresh, |card, (id, path)| {
@@ -2510,6 +2515,9 @@ impl Paw {
             .flex_col()
             .gap_2()
             .when(layout.is_compact(), |card| card.py_2().gap_1())
+            .when(layout.has_compact_summary(), |card| {
+                card.pt(px(6.)).gap(px(2.))
+            })
             .child(
                 div()
                     .flex()

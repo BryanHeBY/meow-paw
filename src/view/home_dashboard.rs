@@ -24,6 +24,10 @@ impl Layout {
         !self.columns
     }
 
+    pub(super) fn has_compact_summary(&self) -> bool {
+        self.is_compact() && self.summary_columns
+    }
+
     pub(super) fn summary_row(&self, profile: Stateful<Div>, route: Stateful<Div>) -> Div {
         Self::row(profile, route, self.summary_columns)
     }
