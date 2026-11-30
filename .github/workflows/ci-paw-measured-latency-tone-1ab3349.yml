@@ -1,0 +1,48 @@
+name: Candidate Paw measured latency tone
+on:
+  push:
+    branches: [ci/paw-measured-latency-tone-1ab3349]
+permissions:
+  contents: read
+concurrency:
+  group: paw-measured-latency-tone-1ab3349-only
+  cancel-in-progress: false
+jobs:
+  latency-tone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Exact product identity and pinned workspace format
+        id: identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^^)" = 1ab3349a31ba46cd6e5fa3ac101c61f51302071f
+          test "$(git rev-parse 'HEAD^^{tree}')" = d35214b684fe3045b6cd4731fdf437946e0cf0b2
+          test "$(git diff --name-only HEAD^^ HEAD^)" = src/view.rs
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ci-paw-measured-latency-tone-1ab3349.yml
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy --no-self-update
+          rustc +1.100.1 -Vv | grep -Fx 'release: 1.100.1'
+          cargo +1.100.1 fmt --all -- --check
+      - name: Install same desktop build dependencies as canonical CI
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y build-essential clang pkg-config \
+            libfontconfig1-dev libvulkan-dev libwayland-dev libx11-dev libxcb1-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev
+      - name: Actual measured-tone boundaries and source/sort regressions
+        shell: bash
+        run: |
+          for name in measured_proxy_feedback_uses_proxy_list_latency_bands latency_cards_and_order_share_the_selected_delay_source; do
+            cargo +1.100.1 test --locked --features desktop --bin meow-paw "view::tests::$name" -- --exact | tee "$RUNNER_TEMP/$name.log"
+            grep -F "test view::tests::$name ... ok" "$RUNNER_TEMP/$name.log"
+          done
+      - name: Strict desktop lint
+        if: always() && steps.identity.outcome == 'success'
+        run: cargo +1.100.1 clippy --locked --features desktop --all-targets -- -D warnings
