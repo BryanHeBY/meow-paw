@@ -1494,21 +1494,37 @@ fn fake_controller_child() {
         }
     });
     let secret = config["secret"].as_str().unwrap().to_owned();
-    let state = Arc::new(Mutex::new("direct".to_owned()));
+    let state = Arc::new(Mutex::new(
+        if dir.join("proxy-actions-fixture").exists() {
+            "rule"
+        } else {
+            "direct"
+        }
+        .to_owned(),
+    ));
+    let selected = Arc::new(Mutex::new("Alpha".to_owned()));
     let log = Arc::new(Mutex::new(()));
     for connection in listener.incoming() {
-        let (stream, secret, dir, state, log) = (
+        let (stream, secret, dir, state, selected, log) = (
             connection.unwrap(),
             secret.clone(),
             dir.clone(),
             state.clone(),
+            selected.clone(),
             log.clone(),
         );
-        thread::spawn(move || serve(stream, &secret, &dir, &state, &log));
+        thread::spawn(move || serve(stream, &secret, &dir, &state, &selected, &log));
     }
 }
 
-fn serve(mut stream: TcpStream, secret: &str, dir: &Path, state: &Mutex<String>, log: &Mutex<()>) {
+fn serve(
+    mut stream: TcpStream,
+    secret: &str,
+    dir: &Path,
+    state: &Mutex<String>,
+    selected: &Mutex<String>,
+    log: &Mutex<()>,
+) {
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
@@ -1537,12 +1553,18 @@ fn serve(mut stream: TcpStream, secret: &str, dir: &Path, state: &Mutex<String>,
     reader.read_exact(&mut body).unwrap();
     let method = request.split_whitespace().next().unwrap();
     let path = request.split_whitespace().nth(1).unwrap();
+    let proxy_fixture = dir.join("proxy-actions-fixture").exists();
     let mode = if method == "PATCH" && path == "/configs" {
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(body.as_object().unwrap().len(), 1);
         let mode = body["mode"].as_str().unwrap().to_owned();
         *state.lock().unwrap() = mode.clone();
         format!(" {mode}")
+    } else if proxy_fixture && method == "PUT" && path == "/proxies/Fixture" {
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body, serde_json::json!({"name": "Beta"}));
+        *selected.lock().unwrap() = "Beta".into();
+        " Beta".into()
     } else {
         String::new()
     };
@@ -1573,8 +1595,20 @@ fn serve(mut stream: TcpStream, secret: &str, dir: &Path, state: &Mutex<String>,
             "200 OK",
             serde_json::json!({"mode": *state.lock().unwrap()}).to_string(),
         )
+    } else if proxy_fixture && method == "PUT" && path == "/proxies/Fixture" {
+        ("204 No Content", String::new())
+    } else if proxy_fixture && method == "GET" && path.starts_with("/proxies/Beta/delay?") {
+        ("200 OK", r#"{"delay":27}"#.to_owned())
     } else if path == "/proxies" {
-        ("200 OK", r#"{"proxies":{}}"#.to_owned())
+        let body = if proxy_fixture {
+            serde_json::json!({"proxies": {
+                "Fixture": {"type":"Selector","now":*selected.lock().unwrap(),"all":["Alpha","Beta"]},
+                "Alpha": {"type":"Socks5"}, "Beta": {"type":"Socks5"}
+            }}).to_string()
+        } else {
+            r#"{"proxies":{}}"#.to_owned()
+        };
+        ("200 OK", body)
     } else if path == "/providers/proxies" {
         ("200 OK", r#"{"providers":{}}"#.to_owned())
     } else if method == "DELETE" && path == "/connections/row-id" {
@@ -1596,6 +1630,129 @@ fn serve(mut stream: TcpStream, secret: &str, dir: &Path, state: &Mutex<String>,
         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
+}
+
+#[gpui_kit::test]
+fn proxy_tile_click_dispatches_exactly_one_action(cx: &mut TestAppContext) {
+    use meow_paw::{
+        app::{ProxyProbeStatus, ProxyProbeTarget, parse_probe_url},
+        engine::controller::Origin,
+    };
+
+    cx.update(gpui_kit::init);
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("proxy-actions-fixture"), "").unwrap();
+    let binary = dir.path().join("fake-controller");
+    let script = format!(
+        "#!/bin/sh\nconfig=\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -t) exit 0 ;;\n    -f) shift; config=$1 ;;\n  esac\n  shift\ndone\nPAW_ROUTING_FAKE_CONFIG=\"$config\" PAW_ROUTING_FAKE_DIR={} exec {} --ignored --exact view::routing_tests::fake_controller_child\n",
+        quote(dir.path()),
+        quote(&std::env::current_exe().unwrap())
+    );
+    fs::write(&binary, script).unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let profile = dir.path().join("synthetic.yaml");
+    fs::write(&profile, "mode: direct\nrules: ['MATCH,DIRECT']\n").unwrap();
+    let desktop = Desktop::with_mixed_port(binary, 0).unwrap();
+    desktop.start(profile).unwrap();
+    let is_selected = |snapshot: &meow_paw::app::Snapshot, expected: &str| {
+        snapshot
+            .inventory
+            .as_ref()
+            .and_then(|inventory| inventory.groups.get("Fixture"))
+            .and_then(|group| group.now.as_deref())
+            == Some(expected)
+    };
+    wait_for(|| {
+        let snapshot = desktop.snapshot();
+        assert!(
+            !matches!(snapshot.engine, EngineStatus::Error(_)),
+            "{snapshot:?}"
+        );
+        snapshot.mode == Some(RoutingMode::Rule) && is_selected(&snapshot, "Alpha")
+    });
+
+    const URL: &str = "https://example.invalid/fixture";
+    let snapshot = desktop.snapshot();
+    let holder = Rc::new(RefCell::new(None));
+    let capture = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Proxies, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        let probe_url = paw.read(cx).probe_url.clone();
+        probe_url.update(cx, |input, cx| input.set_value(URL, window, cx));
+        paw.update(cx, |paw, _| {
+            paw.desktop = Some(desktop);
+            paw.snapshot = snapshot;
+            paw.expanded_groups.insert("Fixture".into());
+        });
+        *capture.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    ui.simulate_resize(gpui_kit::size(gpui_kit::px(760.), gpui_kit::px(738.)));
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        window.click("probe:Fixture:1", cx);
+    });
+    let assert_requests = |expected_selects| {
+        let requests = requests(dir.path());
+        let delay: Vec<_> = requests
+            .iter()
+            .filter(|line| {
+                line.starts_with("GET /")
+                    && (line.contains("/delay?") || line.contains("/healthcheck?"))
+            })
+            .collect();
+        assert_eq!(delay.len(), 1, "unexpected probe receipts: {delay:?}");
+        assert!(
+            delay[0].starts_with("GET /proxies/Beta/delay?"),
+            "{delay:?}"
+        );
+        let selections: Vec<_> = requests
+            .iter()
+            .filter(|line| line.starts_with("PUT /proxies/"))
+            .collect();
+        assert_eq!(selections.len(), expected_selects, "{selections:?}");
+        for selection in selections {
+            assert_eq!(selection, "PUT /proxies/Fixture Beta");
+        }
+    };
+    ui.update(|_, cx| {
+        let desktop = paw.read(cx).desktop.as_ref().unwrap();
+        let url = parse_probe_url(URL).unwrap();
+        let target = ProxyProbeTarget {
+            name: "Beta".into(),
+            origin: Origin::Local,
+        };
+        wait_for(|| {
+            desktop.snapshot().probes.status(&url, &target) == Some(ProxyProbeStatus::Measured(27))
+        });
+        assert!(is_selected(&desktop.snapshot(), "Alpha"));
+        assert_requests(0);
+    });
+    paw.update(ui, |paw, cx| {
+        paw.snapshot = paw.desktop.as_ref().unwrap().snapshot();
+        cx.notify();
+    });
+    ui.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("proxy:Fixture:1", cx);
+    });
+    ui.update(|_, cx| {
+        let desktop = paw.read(cx).desktop.as_ref().unwrap();
+        wait_for(|| is_selected(&desktop.snapshot(), "Beta"));
+        assert_requests(1);
+        desktop.stop();
+        wait_for(|| matches!(desktop.snapshot().engine, EngineStatus::Stopped));
+    });
 }
 
 struct SecondaryAction(Rc<RefCell<usize>>);
