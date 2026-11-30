@@ -4434,7 +4434,7 @@ impl Paw {
                     let expandable = name != "GLOBAL";
                     let open = self.proxy_group_is_open(name, !query.is_empty());
                     let order = self.proxy_order.get(name).copied().unwrap_or_default();
-                    let comparison = self.snapshot.group_probe.as_ref().filter(|g| {
+                    let comparison_receipt = self.snapshot.group_probe.as_ref().filter(|g| {
                         open && ownership_available
                             && g.is_current_completed(&self.snapshot, name, probe_url.as_ref())
                     });
@@ -4442,7 +4442,7 @@ impl Paw {
                         order,
                         &history_delays,
                         inventory,
-                        comparison.map(|g| &g.results),
+                        comparison_receipt.map(|g| &g.results),
                     );
                     if open {
                         sort_route_members(&mut members, order, &delays);
@@ -4799,19 +4799,31 @@ impl Paw {
                                                     .as_ref()
                                                     .zip(probe_url.as_ref())
                                                     .and_then(|(target, url)| {
-                                                        self.snapshot.probes.status(url, target)
+                                                        self.snapshot.probes.display_status(
+                                                            url,
+                                                            target,
+                                                            comparison_receipt
+                                                                .filter(|_| order == ProxyOrder::Delay)
+                                                                .map(|g| &g.results),
+                                                        )
                                                     })
                                                     .map(|status| match status {
                                                         ProxyProbeStatus::Running => {
-                                                            "Testing…".into()
+                                                            labels.4.to_owned()
                                                         }
                                                         ProxyProbeStatus::Measured(ms) => {
-                                                            format!("Test: {ms} ms")
+                                                            format!("{ms} ms")
                                                         }
                                                         ProxyProbeStatus::Unavailable => {
-                                                            "Test unavailable".into()
+                                                            labels.5.to_owned()
                                                         }
                                                     });
+                                                // Fresh tests replace the historical delay instead of
+                                                // competing with it and the selected mark for label space.
+                                                let indicator = status_text.or_else(|| {
+                                                    route_delay(&delays, member)
+                                                        .map(|ms| format!("{ms} ms"))
+                                                });
                                                 let details = route_details.get(member).copied().flatten();
                                                 let mut selection_label = member.to_owned();
                                                 if let Some(details) = details {
@@ -4877,10 +4889,16 @@ impl Paw {
                                                             .flex_1()
                                                             .min_w_0()
                                                             .child(
-                                                                div()
-                                                                    .text_sm()
-                                                                    .truncate()
-                                                                    .child(member.to_owned()),
+                                                                div().flex().items_center().gap_1()
+                                                                    .when(selected, |name_row| name_row.child(
+                                                                        div().id(SharedString::from(format!(
+                                                                            "proxy-selected-mark:{name}:{index}"
+                                                                        )))
+                                                                        .test_support().flex_shrink_0()
+                                                                        .child(line_icon("icons/circle-check.svg", BLUE, 12.)),
+                                                                    ))
+                                                                    .child(div().min_w_0().text_sm().truncate()
+                                                                        .child(member.to_owned())),
                                                             )
                                                             .when_some(details.filter(|_| !hide_details), |detail, details| {
                                                                 detail.child(div().mt(px(3.)).flex().items_center().gap_1().min_w_0()
@@ -4891,33 +4909,21 @@ impl Paw {
                                                                     .when(details.udp, |row| row.child(route_type_badge("UDP"))))
                                                             }),
                                                     )
-                                                    .when_some(
-                                                        route_delay(&delays, member),
-                                                        |el, ms| {
-                                                            el.child(
-                                                                div()
-                                                                    .flex_shrink_0()
-                                                                    .text_xs()
-                                                                    .text_color(rgb(FAINT))
-                                                                    .child(format!("{ms} ms")),
-                                                            )
-                                                        },
-                                                    )
-                                                    .when(selected, |el| {
-                                                        el.child(line_icon(
-                                                            "icons/circle-check.svg",
-                                                            BLUE,
-                                                            16.,
-                                                        ))
-                                                    })
-                                                    .when_some(status_text, |el, status| {
+                                                    .when_some(indicator, |el, text| {
                                                         el.child(
                                                             div()
+                                                                .id(SharedString::from(format!(
+                                                                    "proxy-feedback:{name}:{index}"
+                                                                )))
+                                                                .test_support()
+                                                                .role(Role::Label)
+                                                                .aria_label(text.clone())
+                                                                .max_w(px(88.))
                                                                 .min_w_0()
                                                                 .truncate()
                                                                 .text_xs()
                                                                 .text_color(rgb(FAINT))
-                                                                .child(status),
+                                                                .child(text),
                                                         )
                                                     });
 

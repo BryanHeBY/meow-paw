@@ -196,7 +196,7 @@ const PROBE_RESULT_LIMIT: usize = 128;
 pub struct ProxyProbeResults {
     url: Option<url::Url>,
     running: Option<ProxyProbeTarget>,
-    settled: Arc<VecDeque<(ProxyProbeTarget, ProxyProbeStatus)>>,
+    settled: Arc<VecDeque<(ProxyProbeTarget, ProxyProbeStatus, u64)>>,
 }
 
 impl ProxyProbeResults {
@@ -213,8 +213,37 @@ impl ProxyProbeResults {
         }
         self.settled
             .iter()
-            .find(|(key, _)| key == target)
-            .map(|(_, status)| status.clone())
+            .find(|(key, _, _)| key == target)
+            .map(|(_, status, _)| status.clone())
+    }
+
+    /// Compare the two independently stored results only for the exact target.
+    /// The caller must supply only a completed, authoritative comparison that
+    /// is being used for the rendered rows. Group and single work is exclusive.
+    pub fn display_status(
+        &self,
+        url: &url::Url,
+        target: &ProxyProbeTarget,
+        comparison: Option<&GroupProbeResults>,
+    ) -> Option<ProxyProbeStatus> {
+        if self.url.as_ref() == Some(url) && self.running.as_ref() == Some(target) {
+            return Some(ProxyProbeStatus::Running);
+        }
+        let single = self
+            .url
+            .as_ref()
+            .filter(|current| *current == url)
+            .and_then(|_| self.settled.iter().find(|(key, _, _)| key == target));
+        if let Some(comparison) = comparison.filter(|comparison| comparison.url() == url)
+            && !single.is_some_and(|(_, _, run)| *run == comparison.run_id)
+            && let Some((
+                _,
+                Some(status @ (ProxyProbeStatus::Measured(_) | ProxyProbeStatus::Unavailable)),
+            )) = comparison.rows().iter().find(|(key, _)| key == target)
+        {
+            return Some(status.clone());
+        }
+        single.map(|(_, status, _)| status.clone())
     }
 
     fn begin(&mut self, url: url::Url, target: ProxyProbeTarget) {
@@ -225,17 +254,17 @@ impl ProxyProbeResults {
         self.running = Some(target);
     }
 
-    fn finish(&mut self, target: ProxyProbeTarget, status: ProxyProbeStatus) {
+    fn finish(&mut self, target: ProxyProbeTarget, status: ProxyProbeStatus, group_run: u64) {
         if self.running.as_ref() != Some(&target) {
             return;
         }
         self.running = None;
         let rows = Arc::make_mut(&mut self.settled);
-        rows.retain(|(key, _)| key != &target);
+        rows.retain(|(key, _, _)| key != &target);
         if rows.len() >= PROBE_RESULT_LIMIT {
             rows.pop_front();
         }
-        rows.push_back((target, status));
+        rows.push_back((target, status, group_run));
     }
 }
 
@@ -1755,7 +1784,9 @@ fn run(
                     {
                         probe_inflight = false;
                         s.probe_busy = false;
-                        s.probes.finish(target, ProxyProbeStatus::Unavailable);
+                        let group_run = s.group_run_id;
+                        s.probes
+                            .finish(target, ProxyProbeStatus::Unavailable, group_run);
                     }
                     s.revision = s.revision.wrapping_add(1);
                 }
@@ -2344,7 +2375,9 @@ fn finish_proxy_probe(
     status: ProxyProbeStatus,
 ) {
     if epoch == snapshot.probe_epoch {
-        snapshot.probes.finish(target, status);
+        snapshot
+            .probes
+            .finish(target, status, snapshot.group_run_id);
     }
 }
 
@@ -3887,6 +3920,33 @@ mod tests {
     }
 
     #[test]
+    fn probe_display_status_respects_cross_source_recency_and_exact_target() {
+        let url = parse_probe_url("https://example.invalid/check").unwrap();
+        let target = ProxyProbeTarget {
+            name: "node".into(),
+            origin: Origin::Local,
+        };
+        let mut probes = ProxyProbeResults::default();
+        probes.begin(url.clone(), target.clone());
+        probes.finish(target.clone(), ProxyProbeStatus::Unavailable, 3);
+        let mut group = GroupProbeResults::new(1, 4, url.clone(), vec![target.clone()]).unwrap();
+        assert!(group.begin(0));
+        assert!(group.finish(1, 4, 0, &target, ProxyProbeStatus::Measured(25)));
+        let result =
+            |probes: &ProxyProbeResults| probes.display_status(&url, &target, Some(&group));
+        assert_eq!(result(&probes), Some(ProxyProbeStatus::Measured(25)));
+        probes.begin(url.clone(), target.clone());
+        assert_eq!(result(&probes), Some(ProxyProbeStatus::Running));
+        probes.finish(target.clone(), ProxyProbeStatus::Unavailable, 4);
+        assert_eq!(result(&probes), Some(ProxyProbeStatus::Unavailable));
+        let mut changed = target.clone();
+        changed.origin = Origin::Provider("other".into());
+        assert_eq!(probes.display_status(&url, &changed, Some(&group)), None);
+        let other = parse_probe_url("https://example.invalid/other").unwrap();
+        assert_eq!(probes.display_status(&other, &target, Some(&group)), None);
+    }
+
+    #[test]
     fn probe_results_are_bounded_by_recency_and_bound_to_the_test_url() {
         let first_url = parse_probe_url("https://example.invalid/a").unwrap();
         let second_url = parse_probe_url("https://example.invalid/b").unwrap();
@@ -3897,10 +3957,10 @@ mod tests {
         let mut results = ProxyProbeResults::default();
         for i in 0..PROBE_RESULT_LIMIT {
             results.begin(first_url.clone(), target(i));
-            results.finish(target(i), ProxyProbeStatus::Measured(20));
+            results.finish(target(i), ProxyProbeStatus::Measured(20), 0);
         }
         results.begin(first_url.clone(), target(0));
-        results.finish(target(0), ProxyProbeStatus::Unavailable);
+        results.finish(target(0), ProxyProbeStatus::Unavailable, 0);
         results.begin(first_url.clone(), target(PROBE_RESULT_LIMIT));
         assert!(results.is_running());
         assert_eq!(
@@ -3908,7 +3968,7 @@ mod tests {
             Some(ProxyProbeStatus::Unavailable)
         );
         assert_eq!(results.status(&second_url, &target(0)), None);
-        results.finish(target(PROBE_RESULT_LIMIT), ProxyProbeStatus::Measured(5));
+        results.finish(target(PROBE_RESULT_LIMIT), ProxyProbeStatus::Measured(5), 0);
         assert!(!results.is_running());
         assert_eq!(results.settled.len(), PROBE_RESULT_LIMIT);
         assert_eq!(results.status(&first_url, &target(1)), None);
