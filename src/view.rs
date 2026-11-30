@@ -1474,7 +1474,10 @@ impl Paw {
                                 .id(("paw-nav-label", index))
                                 .test_support()
                                 .min_w_0()
-                                .truncate()
+                                // Ellipsize width without clipping the macOS font's descenders.
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .line_height(px(22.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(label),
                         )
