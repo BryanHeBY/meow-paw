@@ -729,7 +729,7 @@ fn english(key: Message) -> &'static str {
         Message::ListenerDescription => "Only apps configured to use Paw are routed through it.",
         Message::Unmanaged => "Unmanaged",
         Message::Unavailable => "Unavailable",
-        Message::Loopback => "Loopback",
+        Message::Loopback => "Local only",
         Message::KeepRunning => "Keep running",
         Message::NoExecutableSelected => "No executable selected",
         Message::UnlockApplyProfile => "Apply a profile in Profiles to check routes.",
@@ -1157,7 +1157,7 @@ fn chinese(key: Message) -> &'static str {
         Message::ListenerDescription => "只有配置为使用 Paw 的应用才会通过它连接。",
         Message::Unmanaged => "未管理",
         Message::Unavailable => "不可用",
-        Message::Loopback => "回环",
+        Message::Loopback => "仅本机",
         Message::KeepRunning => "继续运行",
         Message::NoExecutableSelected => "未选择可执行文件",
         Message::UnlockApplyProfile => "在配置页应用配置后，即可检测路线。",
@@ -1654,7 +1654,7 @@ mod tests {
         let cases = [
             (Message::Unmanaged, "Unmanaged", "未管理"),
             (Message::Unavailable, "Unavailable", "不可用"),
-            (Message::Loopback, "Loopback", "回环"),
+            (Message::Loopback, "Local only", "仅本机"),
             (Message::KeepRunning, "Keep running", "继续运行"),
             (
                 Message::NoExecutableSelected,

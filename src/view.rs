@@ -5932,7 +5932,7 @@ impl Paw {
                             .gap_1()
                             .p_1()
                             .rounded_lg()
-                            .bg(rgb(SOFT_BLUE))
+                            .bg(rgb(BG))
                             .children(
                                 [
                                     LanguagePreference::System,
@@ -5946,7 +5946,7 @@ impl Paw {
                                     subscription_button(
                                         ("language-choice", index),
                                         language_name(choice),
-                                        selected,
+                                        selected && can_save_language,
                                         cx,
                                     )
                                     .px_3()
@@ -6023,7 +6023,7 @@ impl Paw {
         let system = system.child(form_row(
             self.locale.message(Message::LocalListener),
             self.locale.message(Message::ListenerDescription),
-            chip(self.locale.message(Message::Loopback), BLUE, SOFT_BLUE),
+            chip(self.locale.message(Message::Loopback), FAINT, BG),
         ));
         let shown_path = binary.clone();
         let path_detail = div()
@@ -6043,7 +6043,11 @@ impl Paw {
         let engine = settings_card(self.locale.message(Message::MeowEngine), "icons/server.svg")
             .child(form_row_with_detail(
                 self.locale.message(Message::EngineSession),
-                session_affordance::status_chip(status, color, port.is_some()),
+                div().flex().child(session_affordance::status_chip(
+                    status,
+                    color,
+                    port.is_some(),
+                )),
                 div().into_any_element(),
             ))
             .child(form_row_with_detail(
@@ -6897,37 +6901,28 @@ fn compact_chip(label: impl Into<SharedString>, foreground: u32, background: u32
     chip(label, foreground, background).px_2().py(px(1.))
 }
 
-// Settings has its own card treatment.
 fn settings_card(title: &'static str, icon: &'static str) -> Div {
-    card().p_0().child(
-        div()
-            .px_4()
-            .pt_4()
-            .pb_3()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(
-                div()
-                    .size(px(36.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(0xe9bd56))
-                    .bg(rgb(0xffe5a3))
-                    .shadow_sm()
-                    .child(line_icon(icon, BLUE, 18.)),
-            )
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(INK))
-                    .child(title),
-            ),
-    )
+    div()
+        .rounded_lg()
+        .border_1()
+        .border_color(rgb(LINE))
+        .bg(rgb(SURFACE))
+        .child(
+            div()
+                .px_4()
+                .py_3()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(line_icon(icon, FAINT, 17.))
+                .child(
+                    div()
+                        .text_base()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(INK))
+                        .child(title),
+                ),
+        )
 }
 
 fn form_row(
