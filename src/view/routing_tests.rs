@@ -698,7 +698,13 @@ fn proxy_cards_keep_equal_tracks_and_expose_selected_protocol(cx: &mut TestAppCo
                 let first_bounds = first.bounds();
                 let feedback = window.find("proxy-feedback:Fixture:0");
                 assert_eq!(feedback.role(), Some(gpui_kit::Role::Label));
-                assert_eq!(feedback.label(), Some("27 ms"));
+                assert_eq!(
+                    feedback.label(),
+                    Some(match locale {
+                        Locale::En => "Connection history: 27 ms",
+                        Locale::ZhCn => "历史延迟: 27 ms",
+                    })
+                );
                 assert!(feedback.visible());
                 let feedback_bounds = feedback.bounds();
                 let selection_mark = window.find("proxy-selected-mark:Fixture:0").bounds();

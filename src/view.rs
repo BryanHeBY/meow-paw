@@ -4374,7 +4374,9 @@ impl Paw {
             let mut count = 0;
             let mut group_anchors = Vec::new();
             let columns = route_columns(window.viewport_size().width);
-            use meow_paw::app::{ProxyProbeStatus, ProxyProbeTarget, parse_probe_url};
+            use meow_paw::app::{
+                ProxyProbeSource, ProxyProbeStatus, ProxyProbeTarget, parse_probe_url,
+            };
             let default_probe_url = self.probe_url.read(cx).value();
             let ownership_available =
                 !self.snapshot.inventory_stale && inventory.provider_error.is_none();
@@ -4807,22 +4809,19 @@ impl Paw {
                                                                 .map(|g| &g.results),
                                                         )
                                                     })
-                                                    .map(|status| match status {
-                                                        ProxyProbeStatus::Running => {
-                                                            labels.4.to_owned()
-                                                        }
-                                                        ProxyProbeStatus::Measured(ms) => {
-                                                            format!("{ms} ms")
-                                                        }
-                                                        ProxyProbeStatus::Unavailable => {
-                                                            labels.5.to_owned()
-                                                        }
+                                                    .map(|(source, status)| {
+                                                        let text = match status {
+                                                            ProxyProbeStatus::Running => labels.4.to_owned(),
+                                                            ProxyProbeStatus::Measured(ms) => format!("{ms} ms"),
+                                                            ProxyProbeStatus::Unavailable => labels.5.to_owned(),
+                                                        };
+                                                        (text, Some(source))
                                                     });
-                                                // Fresh tests replace the historical delay instead of
-                                                // competing with it and the selected mark for label space.
                                                 let indicator = status_text.or_else(|| {
-                                                    route_delay(&delays, member)
-                                                        .map(|ms| format!("{ms} ms"))
+                                                    route_delay(&delays, member).map(|ms| (
+                                                        format!("{ms} ms"),
+                                                        None
+                                                    ))
                                                 });
                                                 let details = route_details.get(member).copied().flatten();
                                                 let mut selection_label = member.to_owned();
@@ -4909,7 +4908,14 @@ impl Paw {
                                                                     .when(details.udp, |row| row.child(route_type_badge("UDP"))))
                                                             }),
                                                     )
-                                                    .when_some(indicator, |el, text| {
+                                                    .when_some(indicator, |el, (text, source)| {
+                                                        let label = proxy_feedback_label(
+                                                            self.locale,
+                                                            source,
+                                                            &text,
+                                                            order == ProxyOrder::Delay && comparison_receipt.is_some(),
+                                                        );
+                                                        let tooltip = label.clone();
                                                         el.child(
                                                             div()
                                                                 .id(SharedString::from(format!(
@@ -4917,7 +4923,10 @@ impl Paw {
                                                                 )))
                                                                 .test_support()
                                                                 .role(Role::Label)
-                                                                .aria_label(text.clone())
+                                                                .aria_label(label)
+                                                                .tooltip(move |window, cx| {
+                                                                    gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                                                                })
                                                                 .max_w(px(88.))
                                                                 .min_w_0()
                                                                 .truncate()
@@ -7528,6 +7537,30 @@ fn route_delays<'a>(
     } else {
         std::borrow::Cow::Borrowed(history_delays)
     }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn proxy_feedback_label(
+    locale: Locale,
+    source: Option<meow_paw::app::ProxyProbeSource>,
+    text: &str,
+    comparison_orders_rows: bool,
+) -> String {
+    use meow_paw::app::ProxyProbeSource::{Comparison, Single};
+    let label = match (locale, source) {
+        (Locale::En, Some(Single)) => "Single test",
+        (Locale::En, Some(Comparison)) => "Group comparison",
+        (Locale::En, None) => "Connection history",
+        (Locale::ZhCn, Some(Single)) => "单节点测速",
+        (Locale::ZhCn, Some(Comparison)) => "分组测速",
+        (Locale::ZhCn, None) => "历史延迟",
+    };
+    let explanation = match (locale, comparison_orders_rows && source == Some(Single)) {
+        (Locale::En, true) => " · Sorted by group comparison",
+        (Locale::ZhCn, true) => " · 按分组测速结果排序",
+        (_, false) => "",
+    };
+    format!("{label}: {text}{explanation}")
 }
 
 #[cfg(any(target_os = "linux", windows))]

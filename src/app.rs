@@ -190,6 +190,12 @@ pub enum ProxyProbeStatus {
     Unavailable,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProxyProbeSource {
+    Single,
+    Comparison,
+}
+
 const PROBE_RESULT_LIMIT: usize = 128;
 
 #[derive(Clone, Debug, Default)]
@@ -225,9 +231,9 @@ impl ProxyProbeResults {
         url: &url::Url,
         target: &ProxyProbeTarget,
         comparison: Option<&GroupProbeResults>,
-    ) -> Option<ProxyProbeStatus> {
+    ) -> Option<(ProxyProbeSource, ProxyProbeStatus)> {
         if self.url.as_ref() == Some(url) && self.running.as_ref() == Some(target) {
-            return Some(ProxyProbeStatus::Running);
+            return Some((ProxyProbeSource::Single, ProxyProbeStatus::Running));
         }
         let single = self
             .url
@@ -241,9 +247,9 @@ impl ProxyProbeResults {
                 Some(status @ (ProxyProbeStatus::Measured(_) | ProxyProbeStatus::Unavailable)),
             )) = comparison.rows().iter().find(|(key, _)| key == target)
         {
-            return Some(status.clone());
+            return Some((ProxyProbeSource::Comparison, status.clone()));
         }
-        single.map(|(_, status, _)| status.clone())
+        single.map(|(_, status, _)| (ProxyProbeSource::Single, status.clone()))
     }
 
     fn begin(&mut self, url: url::Url, target: ProxyProbeTarget) {
@@ -3934,11 +3940,20 @@ mod tests {
         assert!(group.finish(1, 4, 0, &target, ProxyProbeStatus::Measured(25)));
         let result =
             |probes: &ProxyProbeResults| probes.display_status(&url, &target, Some(&group));
-        assert_eq!(result(&probes), Some(ProxyProbeStatus::Measured(25)));
+        assert_eq!(
+            result(&probes),
+            Some((ProxyProbeSource::Comparison, ProxyProbeStatus::Measured(25)))
+        );
         probes.begin(url.clone(), target.clone());
-        assert_eq!(result(&probes), Some(ProxyProbeStatus::Running));
+        assert_eq!(
+            result(&probes),
+            Some((ProxyProbeSource::Single, ProxyProbeStatus::Running))
+        );
         probes.finish(target.clone(), ProxyProbeStatus::Unavailable, 4);
-        assert_eq!(result(&probes), Some(ProxyProbeStatus::Unavailable));
+        assert_eq!(
+            result(&probes),
+            Some((ProxyProbeSource::Single, ProxyProbeStatus::Unavailable))
+        );
         let mut changed = target.clone();
         changed.origin = Origin::Provider("other".into());
         assert_eq!(probes.display_status(&url, &changed, Some(&group)), None);
