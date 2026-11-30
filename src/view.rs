@@ -5136,12 +5136,16 @@ impl Paw {
             return direct_proxy_explanation(self.locale);
         }
         #[cfg(any(target_os = "linux", windows))]
-        if self.snapshot.inventory_stale {
+        if self.snapshot.inventory_stale || proxy_inventory_pending(&self.snapshot) {
             return empty_state(
                 self.locale.message(Message::OverviewRouteUnavailable),
-                match self.locale {
-                    Locale::En => "Waiting for the controller to provide routes.",
-                    Locale::ZhCn => "正在等待控制器提供路线。",
+                match (self.snapshot.inventory_stale, self.locale) {
+                    (true, Locale::En) => {
+                        "The controller did not return routes. Paw will retry automatically."
+                    }
+                    (true, Locale::ZhCn) => "控制器未返回路线，Paw 将自动重试。",
+                    (false, Locale::En) => "Waiting for the controller to provide routes.",
+                    (false, Locale::ZhCn) => "正在等待控制器提供路线。",
                 },
             );
         }
@@ -7173,6 +7177,35 @@ fn proxy_direct_active(snapshot: &meow_paw::app::Snapshot) -> bool {
         && !snapshot.apply_pending()
         && !snapshot.inventory_stale
         && snapshot.mode == Some(meow_paw::engine::controller::RoutingMode::Direct)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn proxy_inventory_pending(snapshot: &meow_paw::app::Snapshot) -> bool {
+    use meow_paw::app::EngineStatus;
+    !snapshot.inventory_stale
+        && snapshot.inventory.is_none()
+        && matches!(
+            snapshot.engine,
+            EngineStatus::Starting | EngineStatus::Running { .. }
+        )
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+#[test]
+fn confirmed_profile_without_sample_waits_for_proxy_inventory() {
+    use meow_paw::app::{EngineStatus, Snapshot};
+    let mut snapshot = Snapshot::default();
+    assert!(!proxy_inventory_pending(&snapshot));
+    snapshot.engine = EngineStatus::Starting;
+    assert!(proxy_inventory_pending(&snapshot));
+    snapshot.engine = EngineStatus::Running { mixed_port: 7890 };
+    snapshot.profile = Some("fixture-subscription".into());
+    assert!(proxy_inventory_pending(&snapshot));
+    snapshot.inventory_stale = true;
+    assert!(!proxy_inventory_pending(&snapshot));
+    snapshot.inventory_stale = false;
+    snapshot.inventory = Some(std::sync::Arc::new(Default::default()));
+    assert!(!proxy_inventory_pending(&snapshot));
 }
 
 #[cfg(any(target_os = "linux", windows))]

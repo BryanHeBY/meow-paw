@@ -179,19 +179,33 @@ struct Sample {
 
 impl Sample {
     fn read(controller: &Controller, invalidated: &AtomicBool) -> Option<Self> {
+        Self::read_with(
+            invalidated,
+            || controller.inventory().ok().map(Arc::new),
+            || controller.connections().ok().map(Arc::new),
+            || controller.traffic().ok(),
+        )
+    }
+
+    fn read_with(
+        invalidated: &AtomicBool,
+        inventory: impl FnOnce() -> Option<Arc<Inventory>>,
+        connections: impl FnOnce() -> Option<Arc<Vec<Connection>>>,
+        traffic: impl FnOnce() -> Option<Traffic>,
+    ) -> Option<Self> {
         let valid = || !invalidated.load(Ordering::Acquire);
         if !valid() {
             return None;
         }
-        let inventory = controller.inventory().ok().map(Arc::new);
+        let inventory = inventory();
         if !valid() {
             return None;
         }
-        let connections = controller.connections().ok().map(Arc::new);
+        let connections = connections();
         if !valid() {
             return None;
         }
-        let traffic = controller.traffic().ok();
+        let traffic = traffic();
         valid().then(|| Self {
             at: Instant::now(),
             inventory,
@@ -222,5 +236,91 @@ impl Sample {
         snapshot.connections = connections;
         snapshot.traffic = traffic;
         snapshot.revision = snapshot.revision.wrapping_add(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{ApplyReservation, EngineStatus, finish_apply};
+    use crate::engine::controller::{Proxy, RoutingMode};
+    use std::path::PathBuf;
+
+    #[test]
+    fn confirmed_subscription_apply_automatically_reads_and_publishes_groups() {
+        let path = PathBuf::from("fixture-subscription");
+        let mut snapshot = Snapshot {
+            engine: EngineStatus::Running { mixed_port: 7890 },
+            applying_profile: Some(path.clone()),
+            probe_epoch: 8,
+            ..Default::default()
+        };
+        let receipt = ApplyReservation {
+            id: 1,
+            generation: 7,
+        };
+        snapshot.apply_reservation = Some(receipt);
+        let mut prior_inventory = Inventory::default();
+        prior_inventory
+            .groups
+            .insert("old group".into(), Proxy::default());
+        snapshot.inventory = Some(Arc::new(prior_inventory));
+        finish_apply(
+            &mut snapshot,
+            receipt,
+            path.clone(),
+            Some(RoutingMode::Rule),
+            Ok(()),
+        );
+        assert_eq!(snapshot.profile.as_ref(), Some(&path));
+        assert!(!snapshot.apply_pending());
+        assert!(snapshot.inventory.is_none());
+        assert!(!snapshot.inventory_stale);
+        let state = Mutex::new(snapshot);
+
+        let (request, work) = mpsc::sync_channel(1);
+        let (done, completed) = mpsc::sync_channel(1);
+        let mut telemetry = Telemetry {
+            reader: Some(Reader {
+                request,
+                completed,
+                pending: None,
+            }),
+            next: None,
+        };
+        // This constructor opens no socket. The real dispatch and polling
+        // logic is fed entirely by the in-process fake reader below.
+        let endpoint = Controller::new("127.0.0.1:9".parse().unwrap(), "fixture".into()).unwrap();
+        telemetry.poll(&endpoint, 8, &state, || false);
+        let job = work
+            .try_recv()
+            .expect("confirmed apply must schedule a new sample");
+        let mut inventory_reads = 0;
+        let sample = Sample::read_with(
+            &job.invalidated,
+            || {
+                inventory_reads += 1;
+                let mut inventory = Inventory::default();
+                inventory
+                    .groups
+                    .insert("new group".into(), Proxy::default());
+                Some(Arc::new(inventory))
+            },
+            || None,
+            || None,
+        );
+        assert_eq!(inventory_reads, 1);
+        done.send(sample).unwrap();
+        telemetry.poll(&endpoint, 8, &state, || false);
+        let latest = state.lock().unwrap();
+        let groups = &latest
+            .inventory
+            .as_ref()
+            .expect("fresh inventory was published")
+            .groups;
+        assert!(groups.contains_key("new group"));
+        assert!(!groups.contains_key("old group"));
+        assert!(!latest.inventory_stale);
+        assert_eq!(latest.profile.as_ref(), Some(&path));
     }
 }
