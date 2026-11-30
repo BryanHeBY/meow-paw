@@ -93,7 +93,7 @@ impl SystemProxy {
         #[cfg(not(any(target_os = "linux", windows)))]
         {
             let _ = state_dir;
-            return Err(ProxyError::Unsupported);
+            Err(ProxyError::Unsupported)
         }
         #[cfg(any(target_os = "linux", windows))]
         {

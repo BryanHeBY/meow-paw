@@ -35,6 +35,7 @@ pub enum Destination {
 }
 
 impl Signals {
+    #[cfg(any(test, target_os = "linux", windows))]
     fn navigate(&self, destination: Destination) {
         self.page.store(
             match destination {
@@ -73,59 +74,6 @@ pub(crate) fn settings_messages(
             false,
         ),
         None => (Message::TrayDisabled, Message::TrayQuitDescription, false),
-    }
-}
-
-#[cfg(test)]
-mod settings_tests {
-    use super::*;
-    use meow_paw::i18n::Message;
-
-    #[test]
-    fn navigation_is_bounded_show_does_not_replace_it_and_quit_is_independent() {
-        let signals = Signals::default();
-        signals.navigate(Destination::Proxies);
-        signals.show.store(true, Ordering::Release);
-        signals.quit.store(true, Ordering::Release);
-        assert!(signals.take_show());
-        assert_eq!(signals.take_destination(), Some(Destination::Proxies));
-        assert!(signals.take_quit());
-        signals.navigate(Destination::Proxies);
-        signals.navigate(Destination::Settings);
-        signals.navigate(Destination::Settings);
-        assert_eq!(signals.take_destination(), Some(Destination::Settings));
-        assert_eq!(signals.take_destination(), None);
-    }
-
-    #[test]
-    fn tray_badge_follows_current_native_readiness() {
-        let signals = SettingsSignals(Arc::new(Signals::default()));
-        assert_eq!(
-            settings_messages(None),
-            (Message::TrayDisabled, Message::TrayQuitDescription, false)
-        );
-        assert_eq!(
-            settings_messages(Some(&signals)),
-            (
-                Message::TrayUnavailable,
-                Message::TrayQuitDescription,
-                false
-            )
-        );
-        signals.0.ready.store(true, Ordering::Release);
-        assert_eq!(
-            settings_messages(Some(&signals)),
-            (Message::KeepRunning, Message::TrayDescription, true)
-        );
-        signals.0.ready.store(false, Ordering::Release);
-        assert_eq!(
-            settings_messages(Some(&signals)),
-            (
-                Message::TrayUnavailable,
-                Message::TrayQuitDescription,
-                false
-            )
-        );
     }
 }
 
@@ -285,5 +233,58 @@ mod linux {
             signals.ready.store(host, Ordering::Release);
             std::thread::sleep(Duration::from_millis(800));
         }
+    }
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+    use meow_paw::i18n::Message;
+
+    #[test]
+    fn navigation_is_bounded_show_does_not_replace_it_and_quit_is_independent() {
+        let signals = Signals::default();
+        signals.navigate(Destination::Proxies);
+        signals.show.store(true, Ordering::Release);
+        signals.quit.store(true, Ordering::Release);
+        assert!(signals.take_show());
+        assert_eq!(signals.take_destination(), Some(Destination::Proxies));
+        assert!(signals.take_quit());
+        signals.navigate(Destination::Proxies);
+        signals.navigate(Destination::Settings);
+        signals.navigate(Destination::Settings);
+        assert_eq!(signals.take_destination(), Some(Destination::Settings));
+        assert_eq!(signals.take_destination(), None);
+    }
+
+    #[test]
+    fn tray_badge_follows_current_native_readiness() {
+        let signals = SettingsSignals(Arc::new(Signals::default()));
+        assert_eq!(
+            settings_messages(None),
+            (Message::TrayDisabled, Message::TrayQuitDescription, false)
+        );
+        assert_eq!(
+            settings_messages(Some(&signals)),
+            (
+                Message::TrayUnavailable,
+                Message::TrayQuitDescription,
+                false
+            )
+        );
+        signals.0.ready.store(true, Ordering::Release);
+        assert_eq!(
+            settings_messages(Some(&signals)),
+            (Message::KeepRunning, Message::TrayDescription, true)
+        );
+        signals.0.ready.store(false, Ordering::Release);
+        assert_eq!(
+            settings_messages(Some(&signals)),
+            (
+                Message::TrayUnavailable,
+                Message::TrayQuitDescription,
+                false
+            )
+        );
     }
 }

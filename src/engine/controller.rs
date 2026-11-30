@@ -394,6 +394,7 @@ impl Controller {
         Ok(())
     }
 
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn reload_config(&self, path: &std::path::Path) -> Result<(), ControllerError> {
         let path = path.to_str().ok_or(ControllerError::InvalidResponse)?;
         let url = self.endpoint(&["configs"]);
@@ -466,6 +467,7 @@ impl Controller {
             .providers)
     }
 
+    #[cfg(any(test, target_os = "linux", windows))]
     pub(crate) fn refresh_rule_provider(&self, name: &str) -> Result<(), ControllerError> {
         if self.secret.is_empty() || !is_rule_provider_segment(name) {
             return Err(ControllerError::InvalidResponse);
@@ -614,6 +616,7 @@ fn is_log_idle_timeout(error: &std::io::Error) -> bool {
         )
 }
 
+#[cfg(any(test, target_os = "linux", windows))]
 pub(crate) fn is_rule_provider_segment(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 512

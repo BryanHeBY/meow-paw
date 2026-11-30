@@ -71,6 +71,7 @@ impl Profile {
     }
 
     /// Identify a saved document independently of its changing contents.
+    #[cfg(any(test, target_os = "linux", windows))]
     pub(crate) fn with_cache_scope(mut self, path: &std::path::Path) -> Self {
         self.cache_scope = Some(path.as_os_str().as_encoded_bytes().to_vec());
         self
@@ -90,6 +91,7 @@ impl Profile {
                 })
     }
 
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn declares_geoip(&self) -> bool {
         geodata::diagnostics(&self.root).any(|diagnostic| diagnostic.path == geodata::GEOIP_PATH)
     }

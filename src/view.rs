@@ -656,19 +656,31 @@ pub struct Paw {
     rule_filter: Entity<InputState>,
     _rule_filter_changes: Subscription,
     rule_page: usize,
+    #[cfg(any(target_os = "linux", windows))]
     rule_sets_open: bool,
+    #[cfg(any(target_os = "linux", windows))]
     rule_sets_read_failed: bool,
+    #[cfg(any(target_os = "linux", windows))]
     rules_tab_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
     rule_sets_tab_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
     rule_sets_read_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
     rule_previous_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
     rule_next_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
     closed_connections_open: bool,
     #[cfg(any(target_os = "linux", windows))]
     connection_detail: Option<ConnectionDetailSelection>,
+    #[cfg(any(target_os = "linux", windows))]
     connection_detail_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
     connection_detail_return: Option<ConnectionDetailSelection>,
+    #[cfg(any(target_os = "linux", windows))]
     active_connections_tab_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
     closed_connections_tab_focus: FocusHandle,
     connection_filter: Entity<InputState>,
     _connection_filter_changes: Subscription,
@@ -693,7 +705,9 @@ pub struct Paw {
     log_level: LogLevelFilter,
     #[cfg(any(target_os = "linux", windows))]
     log_review: LogReview,
+    #[cfg(any(target_os = "linux", windows))]
     log_pause_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", windows))]
     log_order_focus: FocusHandle,
     probe_url: Entity<InputState>,
     _probe_url_changes: Subscription,
@@ -755,10 +769,10 @@ fn subscribe_subscription_url(input: &Entity<InputState>, cx: &mut Context<Paw>)
 }
 
 fn subscribe_probe_url(input: &Entity<InputState>, cx: &mut Context<Paw>) -> Subscription {
-    cx.subscribe(input, |paw: &mut Paw, _, event, cx| {
+    cx.subscribe(input, |_paw: &mut Paw, _, event, cx| {
         if matches!(event, InputEvent::Change) {
             #[cfg(any(target_os = "linux", windows))]
-            if let Some(desktop) = &paw.desktop {
+            if let Some(desktop) = &_paw.desktop {
                 desktop.invalidate_group_probe();
             }
             cx.notify();
@@ -1083,19 +1097,31 @@ pub fn open(
             rule_filter,
             _rule_filter_changes: rule_filter_changes,
             rule_page: 0,
+            #[cfg(any(target_os = "linux", windows))]
             rule_sets_open: false,
+            #[cfg(any(target_os = "linux", windows))]
             rule_sets_read_failed: false,
+            #[cfg(any(target_os = "linux", windows))]
             rules_tab_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
             rule_sets_tab_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
             rule_sets_read_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
             rule_previous_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
             rule_next_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
             closed_connections_open: false,
             #[cfg(any(target_os = "linux", windows))]
             connection_detail: None,
+            #[cfg(any(target_os = "linux", windows))]
             connection_detail_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
             connection_detail_return: None,
+            #[cfg(any(target_os = "linux", windows))]
             active_connections_tab_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
             closed_connections_tab_focus: cx.focus_handle(),
             connection_filter,
             _connection_filter_changes: connection_filter_changes,
@@ -1120,7 +1146,9 @@ pub fn open(
             log_level: LogLevelFilter::All,
             #[cfg(any(target_os = "linux", windows))]
             log_review: LogReview::default(),
+            #[cfg(any(target_os = "linux", windows))]
             log_pause_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", windows))]
             log_order_focus: cx.focus_handle(),
             probe_url,
             _probe_url_changes: probe_url_changes,
@@ -2111,15 +2139,9 @@ impl Paw {
         )
     }
 
+    #[cfg(any(target_os = "linux", windows))]
     fn desktop_available(&self) -> bool {
-        #[cfg(any(target_os = "linux", windows))]
-        {
-            self.desktop.is_some()
-        }
-        #[cfg(not(any(target_os = "linux", windows)))]
-        {
-            false
-        }
+        self.desktop.is_some()
     }
 
     fn page_issue_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -6811,6 +6833,7 @@ fn chip(label: impl Into<SharedString>, foreground: u32, background: u32) -> Div
         .child(label.into())
 }
 
+#[cfg(any(target_os = "linux", windows))]
 fn compact_chip(label: impl Into<SharedString>, foreground: u32, background: u32) -> Div {
     chip(label, foreground, background).px_2().py(px(1.))
 }

@@ -1,5 +1,7 @@
 use super::{Phase, ROUTE_LIMIT, Row, State, Status};
-use crate::engine::controller::{Inventory, Origin};
+#[cfg(any(target_os = "linux", windows))]
+use crate::engine::controller::Inventory;
+use crate::engine::controller::Origin;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     cmp::Reverse,
