@@ -1,19 +1,27 @@
 //! Geometry for the Profiles page. Owns no actions or data.
 use super::*;
 
-const MIN_CARD: f32 = 310.;
-const GAP: f32 = 12.;
+mod columns;
+
+use columns::GAP;
+
+const CONTENT_GUTTERS: f32 = 32.;
 
 pub(super) struct Layout {
-    columns: bool,
+    columns: usize,
 }
 
 impl Layout {
     pub(super) fn from_viewport(viewport: Pixels, sidebar: SidebarLayout) -> Self {
-        let available = viewport - sidebar.width() - px(32.);
-        Self {
-            columns: available >= px(2. * MIN_CARD + GAP),
-        }
+        let available = (viewport - sidebar.width()).as_f32() - CONTENT_GUTTERS;
+        // A narrow window stays single-column even when the navigation rail
+        // collapses; widening it must not take a column back away.
+        let columns = if sidebar == SidebarLayout::Icons {
+            1
+        } else {
+            columns::for_content_width(available)
+        };
+        Self { columns }
     }
 
     pub(super) fn cards(
@@ -26,25 +34,49 @@ impl Layout {
             .flex()
             .flex_col()
             .gap(px(GAP));
-        if !self.columns {
+        if self.columns == 1 {
             return grid.children(cards);
         }
 
         while let Some(card) = cards.next() {
-            let row = div()
+            let mut row = div()
                 .flex()
                 .min_w_0()
                 .items_start()
                 .gap(px(GAP))
                 .child(div().flex_1().min_w_0().child(card));
-            let row = if let Some(next) = cards.next() {
-                row.child(div().flex_1().min_w_0().child(next))
-            } else {
-                // Preserve the same column width for an odd last profile.
-                row.child(div().flex_1().min_w_0())
-            };
+            for _ in 1..self.columns {
+                // Fill empty slots too so the last row retains the same grid.
+                row = row.child(div().flex_1().min_w_0().children(cards.next()));
+            }
             grid = grid.child(row);
         }
         grid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Layout, SidebarLayout, px};
+
+    #[test]
+    fn profile_grid_tracks_follow_the_mvr_content_width() {
+        for (viewport, columns) in [
+            (640., 1),
+            (709., 1),
+            (710., 1),
+            (735., 1),
+            (736., 2),
+            (760., 2),
+            (1000., 2),
+            (1120., 3),
+            (1300., 4),
+            (1900., 4),
+            (2800., 5),
+        ] {
+            let viewport = px(viewport);
+            let rail = SidebarLayout::for_viewport(viewport);
+            assert_eq!(Layout::from_viewport(viewport, rail).columns, columns);
+        }
     }
 }

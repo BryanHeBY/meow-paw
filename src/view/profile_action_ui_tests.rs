@@ -320,6 +320,7 @@ fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mu
         "A-\u{65e5}\u{5e38}-Operations-Long-Long-Long-Long-Long-Long.yaml",
         "B-\u{529e}\u{516c}-Office.yaml",
         "C-\u{5907}\u{7528}-Backup.yaml",
+        "D-Travel.yaml",
     ];
     let paths = names.map(|name| files.path().join(name));
     for path in &paths {
@@ -347,7 +348,7 @@ fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mu
             );
             gpui_kit::base::Root::new(paw, window, cx)
         });
-        for (width, columns) in [(640., false), (760., false), (820., false), (1120., true)] {
+        for (width, columns) in [(640., 1), (760., 2), (820., 2), (1120., 3)] {
             ui.simulate_resize(size(px(width), px(1080.)));
             ui.update(|window, cx| {
                 window.activate_window();
@@ -369,18 +370,22 @@ fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mu
                         .unwrap()
                         .then_with(|| a.origin.x.partial_cmp(&b.origin.x).unwrap())
                 });
-                let [first, second, third] = cards;
+                let first = cards[0];
                 assert!(toolbar.origin.y + toolbar.size.height <= first.origin.y);
-                assert_eq!(first.origin.x, third.origin.x);
-                assert!((first.size.width - third.size.width).as_f32().abs() <= 1.);
-                assert!(third.origin.y >= first.origin.y + first.size.height);
-                assert!(second.origin.x + second.size.width <= px(width));
-                if columns {
-                    assert_eq!(first.origin.y, second.origin.y);
-                    assert!(second.origin.x >= first.origin.x + first.size.width);
-                } else {
-                    assert_eq!(first.origin.x, second.origin.x);
-                    assert!(second.origin.y >= first.origin.y + first.size.height);
+                for (index, card) in cards.into_iter().enumerate() {
+                    assert!(card.origin.x + card.size.width <= px(width));
+                    assert!((card.size.width - first.size.width).as_f32().abs() <= 1.);
+                    if index < columns {
+                        assert_eq!(card.origin.y, first.origin.y);
+                        if index != 0 {
+                            let prev = cards[index - 1];
+                            let gap = card.origin.x - prev.origin.x - prev.size.width;
+                            assert!((gap - px(8.)).as_f32().abs() <= 1.);
+                        }
+                    } else {
+                        assert!(card.origin.y >= first.origin.y + first.size.height);
+                        assert_eq!(card.origin.x, cards[index % columns].origin.x);
+                    }
                 }
             });
         }
