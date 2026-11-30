@@ -3,6 +3,8 @@
 use super::{Diagnostic, ProfileError};
 use serde_json::{Map, Value};
 
+pub(super) const GEOIP_PATH: &str = "geodata (GeoIP)";
+
 pub(super) fn validate_paths(root: &Map<String, Value>) -> Result<(), ProfileError> {
     if let Some(geodata) = root.get("geodata").and_then(Value::as_object) {
         for key in ["mmdb-path", "asn-path", "geosite-path"] {
@@ -93,7 +95,7 @@ pub(super) fn diagnostics(root: &Map<String, Value>) -> impl Iterator<Item = Dia
     [
         (
             needs[0] || dns_geoip,
-            "geodata (GeoIP)",
+            GEOIP_PATH,
             "This profile references GeoIP data. A configuration check does not verify availability; missing data may delay startup or applying this profile.",
         ),
         (

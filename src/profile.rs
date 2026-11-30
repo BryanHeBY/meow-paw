@@ -90,6 +90,10 @@ impl Profile {
                 })
     }
 
+    pub(crate) fn declares_geoip(&self) -> bool {
+        geodata::diagnostics(&self.root).any(|diagnostic| diagnostic.path == geodata::GEOIP_PATH)
+    }
+
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
         self.root
             .get("proxies")

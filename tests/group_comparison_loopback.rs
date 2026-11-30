@@ -80,6 +80,48 @@ fn setup_fixture(dir: &Path) -> (Desktop, PathBuf) {
 }
 
 #[test]
+fn known_cold_geoip_keeps_the_owner_starting_until_both_listeners_are_ready() {
+    for geoip in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (desktop, profile) = setup_fixture(dir.path());
+        if geoip {
+            fs::write(
+                &profile,
+                "mode: rule\nrules: ['GEOIP,CN,DIRECT', 'MATCH,DIRECT']\n",
+            )
+            .unwrap();
+        }
+        fs::write(dir.path().join("delay-before-listen"), "7").unwrap();
+        desktop.start(profile).unwrap();
+        if geoip {
+            let started = wait_for(&desktop, |snapshot| {
+                matches!(snapshot.engine, EngineStatus::Running { .. })
+            });
+            assert!(matches!(started.engine, EngineStatus::Running { .. }));
+            desktop.stop();
+            wait_for(&desktop, |snapshot| {
+                matches!(snapshot.engine, EngineStatus::Stopped)
+            });
+        } else {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let state = desktop.snapshot().engine;
+                assert!(
+                    !matches!(state, EngineStatus::Running { .. }),
+                    "ordinary starts may not inherit the cold burst budget: {state:?}",
+                );
+                if let EngineStatus::Error(message) = state {
+                    assert!(message.contains("6 s startup budget"), "{message}");
+                    break;
+                }
+                assert!(Instant::now() < deadline, "normal timeout never reported");
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+}
+
+#[test]
 fn an_unresponsive_inventory_read_does_not_own_the_stop_path() {
     let dir = tempfile::tempdir().unwrap();
     let (desktop, profile) = setup_fixture(dir.path());
@@ -551,6 +593,10 @@ fn fake_controller_child() {
     };
     let config = fs::read_to_string(config_path).unwrap();
     let config: serde_json::Value = serde_saphyr::from_str(&config).unwrap();
+    let dir = PathBuf::from(std::env::var_os("PAW_FAKE_DIR").unwrap());
+    if let Ok(delay) = fs::read_to_string(dir.join("delay-before-listen")) {
+        thread::sleep(Duration::from_secs(delay.parse().unwrap()));
+    }
     let controller = TcpListener::bind(config["external-controller"].as_str().unwrap()).unwrap();
     let mixed = TcpListener::bind((
         Ipv4Addr::LOCALHOST,
@@ -563,7 +609,6 @@ fn fake_controller_child() {
         }
     });
     let secret = config["secret"].as_str().unwrap().to_owned();
-    let dir = PathBuf::from(std::env::var_os("PAW_FAKE_DIR").unwrap());
     for connection in controller.incoming() {
         let stream = connection.unwrap();
         let secret = secret.clone();

@@ -154,38 +154,28 @@ impl Session {
             thread::sleep(Duration::from_millis(30));
         }
         drop(preflight);
+        let budget = StartupBudget::for_profile(profile, directory.path());
         drop(control_slot);
         drop(mixed_slot);
         let mut process = OwnedChild::spawn(&binary, directory.path(), &args)?;
         let controller =
             Controller::new(controller_addr.into(), secret.clone()).map_err(Error::other)?;
-        let deadline = Instant::now() + Duration::from_secs(6);
-        loop {
-            if cancelled() {
-                return Err(Error::from(ErrorKind::Interrupted));
-            }
-            if let Some(status) = process.try_wait()? {
-                return Err(Error::other(format!(
-                    "Meow exited before its listeners became ready ({status})"
-                )));
-            }
-            if Instant::now() >= deadline {
-                return Err(Error::new(
-                    ErrorKind::TimedOut,
-                    "Meow listeners did not become ready",
-                ));
-            }
-            if controller.verify().is_ok()
-                && TcpStream::connect_timeout(
+        let started = Instant::now();
+        wait_for_listeners(
+            budget,
+            || started.elapsed(),
+            thread::sleep,
+            &cancelled,
+            || process.try_wait(),
+            || {
+                TcpStream::connect_timeout(
                     &(Ipv4Addr::LOCALHOST, mixed_port).into(),
-                    Duration::from_millis(100),
+                    MIXED_PROBE_TIMEOUT,
                 )
                 .is_ok()
-            {
-                break;
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
+            },
+            || controller.verify().is_ok(),
+        )?;
         Ok(Self {
             controller,
             mixed_port,
@@ -289,6 +279,223 @@ impl Session {
 
     pub fn stop(mut self) -> io::Result<()> {
         self.process.stop()
+    }
+}
+
+const NORMAL_START_BUDGET: Duration = Duration::from_secs(6);
+// One short exceptional window for a known cold GeoIP input, not a
+// guarantee for the core's complete download or fallback retry budget.
+const COLD_GEOIP_START_BUDGET: Duration = Duration::from_secs(15);
+const MIXED_PROBE_TIMEOUT: Duration = Duration::from_millis(100);
+const READY_POLL: Duration = Duration::from_millis(50);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartupBudget {
+    Normal,
+    MissingGeoIp,
+}
+
+impl StartupBudget {
+    fn for_profile(profile: &Profile, directory: &Path) -> Self {
+        Self::for_geoip_input(profile.declares_geoip(), || country_mmdb_present(directory))
+    }
+
+    fn for_geoip_input(
+        declared: bool,
+        asset_present: impl FnOnce() -> io::Result<bool>,
+    ) -> Self {
+        if declared && matches!(asset_present(), Ok(false)) {
+            Self::MissingGeoIp
+        } else {
+            Self::Normal
+        }
+    }
+
+    const fn duration(self) -> Duration {
+        match self {
+            Self::Normal => NORMAL_START_BUDGET,
+            Self::MissingGeoIp => COLD_GEOIP_START_BUDGET,
+        }
+    }
+}
+
+fn country_mmdb_present(directory: &Path) -> io::Result<bool> {
+    // Bundled core's default_geoip_path accepts exact and case-insensitive
+    // Country.mmdb in -d. Paw rejects geodata path overrides before launch.
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if entry.file_name().eq_ignore_ascii_case("Country.mmdb") {
+            // Any matching path is conservative: a present but invalid seed
+            // is not evidence of a missing-asset startup.
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn wait_for_listeners(
+    budget: StartupBudget,
+    elapsed: impl Fn() -> Duration,
+    mut sleep: impl FnMut(Duration),
+    cancelled: impl Fn() -> bool,
+    mut status: impl FnMut() -> io::Result<Option<ExitStatus>>,
+    mut mixed_ready: impl FnMut() -> bool,
+    mut controller_ready: impl FnMut() -> bool,
+) -> io::Result<()> {
+    let deadline = budget.duration();
+    let mut observed_mixed_listener = false;
+    loop {
+        if cancelled() {
+            return Err(Error::from(ErrorKind::Interrupted));
+        }
+        if let Some(status) = status()? {
+            return Err(Error::other(format!(
+                "Meow exited before its listeners became ready ({status}); configuration preflight does not check network bootstrap"
+            )));
+        }
+        if elapsed() >= deadline {
+            let reason = if observed_mixed_listener {
+                "Meow mixed listener responded, but controller readiness was not confirmed"
+            } else if budget == StartupBudget::MissingGeoIp {
+                "Meow did not open its listeners; the profile requires GeoIP and the session had no local Country.mmdb"
+            } else {
+                "Meow did not open its listeners"
+            };
+            return Err(Error::new(
+                ErrorKind::TimedOut,
+                format!("{reason} ({} s startup budget)", deadline.as_secs()),
+            ));
+        }
+
+        // Do not start the authenticated HTTP check on a merely reserved
+        // controller endpoint while the child is still bootstrapping.
+        let mixed = mixed_ready();
+        observed_mixed_listener |= mixed;
+        if cancelled() {
+            return Err(Error::from(ErrorKind::Interrupted));
+        }
+        if mixed && elapsed() < deadline && controller_ready() {
+            if cancelled() {
+                return Err(Error::from(ErrorKind::Interrupted));
+            }
+            if elapsed() < deadline && status()?.is_none() {
+                return Ok(());
+            }
+        }
+        sleep(READY_POLL.min(deadline.saturating_sub(elapsed())));
+    }
+}
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn seven_second_cold_bootstrap_is_not_a_readiness_timeout() {
+        let time = Cell::new(Duration::ZERO);
+        wait_for_listeners(
+            StartupBudget::MissingGeoIp,
+            || time.get(),
+            |step| time.set(time.get() + step),
+            || false,
+            || Ok(None),
+            || time.get() >= Duration::from_secs(7),
+            || true,
+        )
+        .unwrap();
+        assert_eq!(time.get(), Duration::from_secs(7));
+    }
+
+    #[test]
+    fn absent_listener_is_bounded_and_does_not_probe_controller() {
+        let time = Cell::new(Duration::ZERO);
+        let error = wait_for_listeners(
+            StartupBudget::Normal,
+            || time.get(),
+            |step| time.set(time.get() + step),
+            || false,
+            || Ok(None),
+            || false,
+            || panic!("controller must not be probed before mixed readiness"),
+        )
+        .unwrap_err();
+        assert_eq!(time.get(), NORMAL_START_BUDGET);
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+        assert!(error.to_string().contains("6 s startup budget"));
+    }
+
+    #[test]
+    fn extra_window_requires_declared_geoip_and_known_absence() {
+        use StartupBudget::{MissingGeoIp, Normal};
+
+        assert_eq!(
+            StartupBudget::for_geoip_input(false, || panic!("no file check needed")),
+            Normal
+        );
+        assert_eq!(StartupBudget::for_geoip_input(true, || Ok(true)), Normal);
+        assert_eq!(
+            StartupBudget::for_geoip_input(true, || Err(ErrorKind::PermissionDenied.into())),
+            Normal
+        );
+        assert_eq!(
+            StartupBudget::for_geoip_input(true, || Ok(false)),
+            MissingGeoIp
+        );
+    }
+
+    #[test]
+    fn exited_child_is_rejected_without_listener_probes() {
+        let error = wait_for_listeners(
+            StartupBudget::MissingGeoIp,
+            || Duration::ZERO,
+            |_| panic!("an exited child must not be polled again"),
+            || false,
+            || Ok(Some(ExitStatus::default())),
+            || panic!("mixed probe must not run after exit"),
+            || panic!("controller probe must not run after exit"),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("Meow exited"));
+    }
+
+    #[test]
+    fn late_controller_response_cannot_mark_ready() {
+        let time = Cell::new(Duration::ZERO);
+        let error = wait_for_listeners(
+            StartupBudget::MissingGeoIp,
+            || time.get(),
+            |step| time.set(time.get() + step),
+            || false,
+            || Ok(None),
+            || true,
+            || {
+                time.set(COLD_GEOIP_START_BUDGET);
+                true
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+        assert!(error.to_string().contains("controller readiness was not confirmed"));
+    }
+
+    #[test]
+    fn cancellation_during_controller_probe_wins_over_success() {
+        let cancelled = Cell::new(false);
+        let error = wait_for_listeners(
+            StartupBudget::MissingGeoIp,
+            || Duration::ZERO,
+            |_| panic!("the cancelled operation must not poll again"),
+            || cancelled.get(),
+            || Ok(None),
+            || true,
+            || {
+                cancelled.set(true);
+                true
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Interrupted);
     }
 }
 
