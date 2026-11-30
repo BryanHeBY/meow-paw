@@ -80,6 +80,7 @@ pub(super) fn card_header(
             .child(
                 div()
                     .size(px(32.))
+                    .flex_shrink_0()
                     .rounded_md()
                     .bg(rgb(SOFT_BLUE))
                     .flex()
@@ -87,11 +88,14 @@ pub(super) fn card_header(
                     .justify_center()
                     .child(line_icon(icon, BLUE, 17.)),
             )
-            .child(div().font_weight(FontWeight::BOLD).child(title))
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .when(action.is_some(), |label| label.min_w_0().flex_1())
+                    .child(title),
+            )
             .when_some(action, |header, action| {
-                header
-                    .child(div().flex_1())
-                    .child(div().flex_shrink_0().child(action))
+                header.child(div().flex_shrink_0().child(action))
             }),
     )
 }
