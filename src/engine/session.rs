@@ -16,11 +16,17 @@ use std::{
 };
 use tempfile::TempDir;
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::OwnedChild;
+#[cfg(target_os = "macos")]
+pub use macos::{SUPERVISOR_ARG, run_supervisor};
 #[cfg(windows)]
 mod windows;
 #[cfg(target_os = "linux")]
@@ -257,6 +263,7 @@ impl Session {
 
     /// Fail closed before exporting the mixed port to an operating-system proxy.
     /// Ordinary Paw sessions can still run on platforms without socket-owner evidence.
+    #[cfg(not(target_os = "macos"))]
     pub fn verified_mixed_listener_addr(&mut self) -> io::Result<SocketAddrV4> {
         if self.process.try_wait()?.is_some() {
             return Err(Error::other("the managed Meow process has exited"));
@@ -271,6 +278,14 @@ impl Session {
             return Err(Error::other("the managed Meow process has exited"));
         }
         Ok(endpoint)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn verified_mixed_listener_addr(&mut self) -> io::Result<SocketAddrV4> {
+        Err(Error::new(
+            ErrorKind::Unsupported,
+            "macOS mixed listener ownership is not verified for system proxy",
+        ))
     }
 
     pub fn status(&mut self) -> io::Result<Option<ExitStatus>> {
@@ -504,13 +519,13 @@ fn session_directory() -> io::Result<TempDir> {
     let mut builder = tempfile::Builder::new();
     builder.prefix("meow-paw-");
     // Set the mode on mkdir itself, before any credentials enter the directory.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     builder.permissions(fs::Permissions::from_mode(0o700));
     builder.tempdir()
 }
 
 fn write_config(path: &Path, contents: &[u8]) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         fs::OpenOptions::new()
             .write(true)
@@ -519,7 +534,7 @@ fn write_config(path: &Path, contents: &[u8]) -> io::Result<()> {
             .open(path)?
             .write_all(contents)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         fs::write(path, contents)
     }

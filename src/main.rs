@@ -16,7 +16,16 @@ mod tray;
 mod view;
 
 fn main() {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+    #[cfg(target_os = "macos")]
+    if args
+        .peek()
+        .is_some_and(|arg| arg == meow_paw::engine::session::SUPERVISOR_ARG)
+    {
+        args.next();
+        let code = meow_paw::engine::session::run_supervisor(args).unwrap_or(1);
+        std::process::exit(code);
+    }
     let mut profile = None;
     let mut page = view::Page::Overview;
     let mut start = false;

@@ -144,7 +144,7 @@ impl RefreshedSubscription {
         self.record.metadata()
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(crate) fn load_current(&self) -> io::Result<Profile> {
         let store = SubscriptionStore::new(self.dir.clone());
         let current = {

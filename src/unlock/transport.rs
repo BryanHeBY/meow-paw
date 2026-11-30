@@ -1,5 +1,5 @@
 use super::{Phase, ROUTE_LIMIT, Row, State, Status};
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use crate::engine::controller::Inventory;
 use crate::engine::controller::Origin;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -39,7 +39,7 @@ impl Route {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn routes(inventory: &Inventory, group: &str) -> Vec<Route> {
     crate::app::group_probe_targets(inventory, group)
         .unwrap_or_default()

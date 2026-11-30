@@ -36,20 +36,20 @@ pub struct Row {
 pub struct State {
     pub phase: Phase,
     pub rows: Vec<Row>,
-    #[cfg(any(target_os = "linux", windows, test))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
     active: Option<transport::Ticket>,
 }
 
 impl State {
-    #[cfg(any(target_os = "linux", windows, test))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
     pub fn is_busy(&self) -> bool {
         self.active.is_some()
     }
 }
 
-#[cfg(any(target_os = "linux", windows, test))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
 mod transport;
-#[cfg(any(target_os = "linux", windows, test))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
 pub(crate) use transport::Client;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) use transport::{Job, routes};
