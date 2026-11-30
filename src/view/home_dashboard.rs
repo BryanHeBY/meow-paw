@@ -31,8 +31,8 @@ impl Layout {
         } else {
             vec![
                 network.min_w_0().w_full().test_support().into_any_element(),
-                traffic.into_any_element(),
                 mode.min_w_0().w_full().test_support().into_any_element(),
+                traffic.into_any_element(),
             ]
         }
     }

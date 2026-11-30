@@ -45,13 +45,11 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
                     assert_eq!(mode.origin.x, profile.origin.x);
                     assert!(route.origin.y >= profile.origin.y + profile.size.height);
                     assert!(network.origin.y >= route.origin.y + route.size.height);
-                    assert!(traffic.origin.y >= network.origin.y + network.size.height);
-                    assert!(mode.origin.y >= traffic.origin.y + traffic.size.height);
+                    assert!(mode.origin.y >= network.origin.y + network.size.height);
                 }
-                if columns {
-                    assert!(traffic.origin.y >= network.origin.y + network.size.height);
-                    assert!(traffic.origin.y >= mode.origin.y + mode.size.height);
-                }
+                assert_eq!(traffic.origin.x, profile.origin.x);
+                assert!(traffic.origin.y >= network.origin.y + network.size.height);
+                assert!(traffic.origin.y >= mode.origin.y + mode.size.height);
                 assert!(network.origin.y + network.size.height <= px(height));
                 assert!(rates.origin.y + rates.size.height <= px(height));
                 let details = window.find("home-toggle-usage");
