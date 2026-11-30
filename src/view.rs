@@ -2489,7 +2489,7 @@ impl Paw {
             self.locale.message(Message::Network),
         )
         .child(network);
-        let mode = self.home_mode(cx);
+        let mode = self.home_mode(layout.is_compact(), cx);
         let usage_toggle = secondary_button(
             "home-toggle-usage",
             if self.show_usage {
@@ -2509,6 +2509,7 @@ impl Paw {
             .flex()
             .flex_col()
             .gap_2()
+            .when(layout.is_compact(), |card| card.py_2().gap_1())
             .child(
                 div()
                     .flex()
@@ -2549,7 +2550,7 @@ impl Paw {
             .flex()
             .flex_col()
             .gap_3()
-            .child(layout.row(profile, route))
+            .child(layout.summary_row(profile, route))
             .children(layout.status_and_traffic(network, mode, traffic))
             .when(self.show_usage, |body| body.child(self.traffic_timeline()))
     }
