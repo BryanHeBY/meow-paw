@@ -7,6 +7,25 @@ use columns::GAP;
 
 const CONTENT_GUTTERS: f32 = 32.;
 
+pub(super) fn toolbar() -> Div {
+    div().px_2().py_1().flex().flex_col().gap_2()
+}
+
+pub(super) fn profile_card(marker: u32) -> Div {
+    let marker = if marker == LINE { SURFACE } else { marker };
+    div()
+        .rounded_lg()
+        .bg(rgb(SURFACE))
+        .border_l(px(3.))
+        .border_color(rgb(marker))
+        .min_w_0()
+        .px_4()
+        .py_2()
+        .flex()
+        .flex_col()
+        .gap_1()
+}
+
 pub(super) struct Layout {
     columns: usize,
 }

@@ -2913,13 +2913,9 @@ impl Paw {
                         .cleanable(true),
                 ),
             );
-        let toolbar = card()
+        let toolbar = profiles_layout::toolbar()
             .id("profiles-toolbar")
             .test_support()
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_3()
             .child(import)
             .child(
                 div()
@@ -3184,25 +3180,21 @@ impl Paw {
                             self.locale.subscription_interval(label, minutes)
                         })
                     });
-                card()
+                profiles_layout::profile_card(profile_card_border(
+                    confirmed_active,
+                    applying == Some(profile),
+                    next,
+                ))
                     .id(action_id("profile-card"))
                     .test_support()
-                    .border_color(rgb(profile_card_border(
-                        confirmed_active,
-                        applying == Some(profile),
-                        next,
-                    )))
-                    .min_w_0()
-                    .p_4()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
                     .child(
                         div().flex().items_center().gap_2().min_w_0().child(
                             div()
                                 .min_w_0()
                                 .flex_1()
-                                .font_weight(FontWeight::BOLD)
+                                .text_size(px(18.))
+                                .line_height(px(26.))
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .truncate()
                                 .child(name.clone()),
                         ).when(subscription.is_none(), |row| row.child(
