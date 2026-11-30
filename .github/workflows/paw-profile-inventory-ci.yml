@@ -32,8 +32,8 @@ jobs:
           save-if: 'false'
       - name: Exact source and formatting
         run: |
-          test "$(git rev-parse HEAD^)" = 16aa90d04b7a60a170ac2ea79170896d684b8eb8
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/paw-profile-inventory-ci.yml
+          git cat-file -e 8230f32876a0cddb8ea9716c9c8a931df35639c1^{commit}
+          test "$(git diff --name-only 8230f32876a0cddb8ea9716c9c8a931df35639c1 HEAD)" = .github/workflows/paw-profile-inventory-ci.yml
           cargo +stable fmt --all -- --check
       - name: Run channel-driven snapshot and worker fixtures
         shell: bash

@@ -5136,18 +5136,8 @@ impl Paw {
             return direct_proxy_explanation(self.locale);
         }
         #[cfg(any(target_os = "linux", windows))]
-        if self.snapshot.inventory_stale || proxy_inventory_pending(&self.snapshot) {
-            return empty_state(
-                self.locale.message(Message::OverviewRouteUnavailable),
-                match (self.snapshot.inventory_stale, self.locale) {
-                    (true, Locale::En) => {
-                        "The controller did not return routes. Paw will retry automatically."
-                    }
-                    (true, Locale::ZhCn) => "控制器未返回路线，Paw 将自动重试。",
-                    (false, Locale::En) => "Waiting for the controller to provide routes.",
-                    (false, Locale::ZhCn) => "正在等待控制器提供路线。",
-                },
-            );
+        if let Some((title, detail)) = proxy_missing_inventory_messages(&self.snapshot) {
+            return empty_state(self.locale.message(title), self.locale.message(detail));
         }
         empty_state(
             self.locale.message(Message::NoProxyGroups),
@@ -7180,32 +7170,25 @@ fn proxy_direct_active(snapshot: &meow_paw::app::Snapshot) -> bool {
 }
 
 #[cfg(any(target_os = "linux", windows))]
-fn proxy_inventory_pending(snapshot: &meow_paw::app::Snapshot) -> bool {
+fn proxy_missing_inventory_messages(
+    snapshot: &meow_paw::app::Snapshot,
+) -> Option<(Message, Message)> {
     use meow_paw::app::EngineStatus;
-    !snapshot.inventory_stale
-        && snapshot.inventory.is_none()
-        && matches!(
-            snapshot.engine,
-            EngineStatus::Starting | EngineStatus::Running { .. }
-        )
-}
-
-#[cfg(all(test, any(target_os = "linux", windows)))]
-#[test]
-fn confirmed_profile_without_sample_waits_for_proxy_inventory() {
-    use meow_paw::app::{EngineStatus, Snapshot};
-    let mut snapshot = Snapshot::default();
-    assert!(!proxy_inventory_pending(&snapshot));
-    snapshot.engine = EngineStatus::Starting;
-    assert!(proxy_inventory_pending(&snapshot));
-    snapshot.engine = EngineStatus::Running { mixed_port: 7890 };
-    snapshot.profile = Some("fixture-subscription".into());
-    assert!(proxy_inventory_pending(&snapshot));
-    snapshot.inventory_stale = true;
-    assert!(!proxy_inventory_pending(&snapshot));
-    snapshot.inventory_stale = false;
-    snapshot.inventory = Some(std::sync::Arc::new(Default::default()));
-    assert!(!proxy_inventory_pending(&snapshot));
+    if snapshot.inventory.is_some() {
+        None
+    } else if snapshot.inventory_stale {
+        Some((Message::OverviewRouteUnavailable, Message::ProxyRoutesRetry))
+    } else if matches!(
+        snapshot.engine,
+        EngineStatus::Starting | EngineStatus::Running { .. }
+    ) {
+        Some((
+            Message::ProxyRoutesWaiting,
+            Message::ProxyRoutesWaitingDetail,
+        ))
+    } else {
+        None
+    }
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -7993,6 +7976,37 @@ fn paw_badge(size: f32) -> Div {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn confirmed_profile_without_sample_waits_for_proxy_inventory() {
+        use super::{Locale, Message, proxy_missing_inventory_messages};
+        use meow_paw::app::{EngineStatus, Snapshot};
+        let mut snapshot = Snapshot::default();
+        assert!(proxy_missing_inventory_messages(&snapshot).is_none());
+        snapshot.engine = EngineStatus::Starting;
+        let waiting = Some((
+            Message::ProxyRoutesWaiting,
+            Message::ProxyRoutesWaitingDetail,
+        ));
+        assert_eq!(proxy_missing_inventory_messages(&snapshot), waiting);
+        snapshot.engine = EngineStatus::Running { mixed_port: 7890 };
+        snapshot.profile = Some("fixture-subscription".into());
+        assert_eq!(proxy_missing_inventory_messages(&snapshot), waiting);
+        snapshot.inventory_stale = true;
+        assert!(
+            proxy_missing_inventory_messages(&snapshot)
+                == Some((Message::OverviewRouteUnavailable, Message::ProxyRoutesRetry))
+        );
+        snapshot.inventory = Some(std::sync::Arc::new(Default::default()));
+        assert!(proxy_missing_inventory_messages(&snapshot).is_none());
+        for locale in [Locale::En, Locale::ZhCn] {
+            assert_ne!(
+                locale.message(Message::ProxyRoutesWaiting),
+                locale.message(Message::OverviewRouteUnavailable)
+            );
+        }
+    }
+
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn provider_expiry_distinguishes_perpetual_expired_and_remaining_time() {
