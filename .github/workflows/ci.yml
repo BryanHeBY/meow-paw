@@ -58,3 +58,17 @@ jobs:
 
       - name: Run desktop and library tests
         run: cargo +stable test --locked --features desktop --all-targets
+
+      - name: Verify proxy provenance and independent actions
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get install --no-install-recommends -y fonts-noto-cjk
+          log="$RUNNER_TEMP/paw-proxy-provenance.log"
+          for name in proxy_tile_click_dispatches_exactly_one_action proxy_cards_keep_equal_tracks_and_expose_selected_protocol; do
+            cargo +stable test --locked --features visual-test --bin meow-paw "$name" -- --test-threads=1 | tee "$log"
+            grep -E "^test .*$name \.\.\. ok$" "$log"
+          done
+          name=probe_display_status_respects_cross_source_recency_and_exact_target
+          cargo +stable test --locked --features desktop --lib "$name" | tee "$log"
+          grep -E "^test .*$name \.\.\. ok$" "$log"
