@@ -2312,16 +2312,6 @@ impl Paw {
             )
     }
 
-    #[cfg(not(any(target_os = "linux", windows)))]
-    fn home_proxy_control(&self, label: Message, cx: &mut Context<Self>) -> AnyElement {
-        subscription_button("home-proxy-settings", self.locale.message(label), false, cx)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.navigate_to(Page::Settings);
-                cx.notify();
-            }))
-            .into_any_element()
-    }
-
     fn overview(&self, layout: home_dashboard::Layout, cx: &mut Context<Self>) -> Div {
         let (phase, color, port) = self.state();
         let raw_phase = phase;
@@ -2337,7 +2327,7 @@ impl Paw {
             },
             |p| format!("127.0.0.1:{p}"),
         );
-        let copy = if let Some(port) = port {
+        let copy = port.map(|port| {
             semantic_secondary_button(
                 "copy-listener",
                 if self.copied_listener == Some(port) {
@@ -2352,9 +2342,7 @@ impl Paw {
                 cx.notify();
             }))
             .into_any_element()
-        } else {
-            chip(self.locale.message(Message::Loopback), BLUE, SOFT_BLUE).into_any_element()
-        };
+        });
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let (running, applying, active) = (
             self.state().2.is_some(),
@@ -2482,7 +2470,11 @@ impl Paw {
         );
         #[cfg(not(any(target_os = "linux", windows)))]
         let (proxy_status, proxy_error) = (Message::SystemProxyUnavailable, None);
-        let proxy_action = overview_proxy_action(proxy_status, proxy_error);
+        #[cfg(any(target_os = "linux", windows))]
+        let proxy_action = overview_proxy_action(proxy_status, proxy_error)
+            .map(|action| self.home_proxy_control(action, cx));
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let proxy_action = None;
         // The local listener row already shows the owned address. Repeating
         // it next to a longer restore action clips the port in this card.
         let mut proxy_text = self.locale.message(proxy_status).to_owned();
@@ -2490,7 +2482,7 @@ impl Paw {
             proxy_text.push_str(" · ");
             proxy_text.push_str(self.locale.message(error));
         }
-        let status_row = |label: &'static str, value: Div, action: AnyElement| {
+        let status_row = |label: &'static str, value: Div, action: Option<AnyElement>| {
             div()
                 .flex()
                 .items_center()
@@ -2505,7 +2497,7 @@ impl Paw {
                         .child(label),
                 )
                 .child(div().min_w_0().flex_1().text_sm().child(value))
-                .child(action)
+                .children(action)
         };
         let network = div()
             .px_4()
@@ -2515,7 +2507,7 @@ impl Paw {
             .child(status_row(
                 self.locale.message(Message::MeowEngine),
                 div().flex().child(session_state),
-                div().into_any_element(),
+                None,
             ))
             .child(status_row(
                 self.locale.message(Message::LocalListener),
@@ -2525,13 +2517,13 @@ impl Paw {
             .child(status_row(
                 self.locale.message(Message::SystemProxy),
                 div().child(proxy_text),
-                self.home_proxy_control(proxy_action, cx),
+                proxy_action,
             ));
         #[cfg(any(target_os = "linux", windows))]
         let network = network.children(self.home_proxy_consent_panel(cx));
         let network = home_dashboard::card(
             "home-network-card",
-            Page::Settings.icon(),
+            "icons/radio-tower.svg",
             self.locale.message(Message::Network),
         )
         .child(network);
@@ -7186,13 +7178,16 @@ fn overview_proxy_status(
     (status, actionable.then_some(Message::OverviewProxyError))
 }
 
-fn overview_proxy_action(status: Message, error: Option<Message>) -> Message {
+#[cfg(any(target_os = "linux", windows, test))]
+fn overview_proxy_action(status: Message, error: Option<Message>) -> Option<Message> {
     if status == Message::OverviewProxyRecovery {
-        Message::OverviewProxyReviewRecovery
+        Some(Message::OverviewProxyReviewRecovery)
     } else if error.is_some() {
-        Message::OverviewProxyReviewError
+        Some(Message::OverviewProxyReviewError)
+    } else if status == Message::SystemProxyUnavailable {
+        None
     } else {
-        Message::Settings
+        Some(Message::Settings)
     }
 }
 
@@ -8398,6 +8393,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn home_proxy_settings_are_not_offered_for_an_unsupported_session() {
+        use super::{Message, overview_proxy_action};
+
+        assert_eq!(
+            overview_proxy_action(Message::SystemProxyUnavailable, None),
+            None
+        );
+        assert_eq!(
+            overview_proxy_action(
+                Message::SystemProxyUnavailable,
+                Some(Message::OverviewProxyError)
+            ),
+            Some(Message::OverviewProxyReviewError),
+        );
+    }
+
     #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn overview_proxy_status_preserves_ownership_and_errors() {
@@ -8436,28 +8448,24 @@ mod tests {
         let mut stopping_owned = stopping.clone();
         stopping_owned.system_proxy = ProxyState::On(NonZeroU16::new(7890).unwrap());
         let fixtures = [
-            (
-                unsupported,
-                (Message::SystemProxyUnavailable, None),
-                Message::Settings,
-            ),
+            (unsupported, (Message::SystemProxyUnavailable, None), None),
             (
                 failure,
                 (
                     Message::SystemProxyUnavailable,
                     Some(Message::OverviewProxyError),
                 ),
-                Message::OverviewProxyReviewError,
+                Some(Message::OverviewProxyReviewError),
             ),
             (
                 stopping,
                 (Message::OverviewProxyRecovery, None),
-                Message::OverviewProxyReviewRecovery,
+                Some(Message::OverviewProxyReviewRecovery),
             ),
             (
                 stopping_owned,
                 (Message::OverviewProxyOwned, None),
-                Message::Settings,
+                Some(Message::Settings),
             ),
         ];
         for (fixture, expected, action) in fixtures {
