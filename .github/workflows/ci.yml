@@ -58,3 +58,13 @@ jobs:
 
       - name: Run desktop and library tests
         run: cargo +stable test --locked --features desktop --all-targets
+
+      - name: Run the focused Home GPUI layout regression
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get install --no-install-recommends -y fonts-noto-cjk
+          log="$RUNNER_TEMP/paw-home-visual.log"
+          cargo +stable test --locked --features visual-test --bin meow-paw \
+            home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold -- --test-threads=1 | tee "$log"
+          grep -E '^test .*home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold \.\.\. ok$' "$log"
