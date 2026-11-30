@@ -300,10 +300,7 @@ impl StartupBudget {
         Self::for_geoip_input(profile.declares_geoip(), || country_mmdb_present(directory))
     }
 
-    fn for_geoip_input(
-        declared: bool,
-        asset_present: impl FnOnce() -> io::Result<bool>,
-    ) -> Self {
+    fn for_geoip_input(declared: bool, asset_present: impl FnOnce() -> io::Result<bool>) -> Self {
         if declared && matches!(asset_present(), Ok(false)) {
             Self::MissingGeoIp
         } else {
@@ -476,7 +473,11 @@ mod readiness_tests {
         )
         .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::TimedOut);
-        assert!(error.to_string().contains("controller readiness was not confirmed"));
+        assert!(
+            error
+                .to_string()
+                .contains("controller readiness was not confirmed")
+        );
     }
 
     #[test]
