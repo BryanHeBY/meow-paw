@@ -268,6 +268,10 @@ pub enum Message {
     ListSubscriptionsFailed,
     SubscriptionSaved,
     SubscriptionRefreshed,
+    ApplyingRefreshedSubscription,
+    SubscriptionRefreshedAndApplied,
+    SubscriptionRefreshedNotApplied,
+    SubscriptionRefreshedUnconfirmed,
     ChooseExistingYaml,
     InvalidSubscriptionUrl,
     SubscriptionDownloadFailed,
@@ -850,8 +854,14 @@ fn english(key: Message) -> &'static str {
         }
         Message::ListSubscriptionsFailed => "Could not list saved subscriptions.",
         Message::SubscriptionSaved => "Subscription saved. Select Use or Apply live when ready.",
-        Message::SubscriptionRefreshed => {
-            "Subscription refreshed. The running profile is unchanged."
+        Message::SubscriptionRefreshed => "Subscription refreshed and saved.",
+        Message::ApplyingRefreshedSubscription => "Subscription saved. Applying to Meow…",
+        Message::SubscriptionRefreshedAndApplied => "Subscription refreshed and applied.",
+        Message::SubscriptionRefreshedNotApplied => {
+            "Subscription saved, but not applied. Apply it from Profiles when ready."
+        }
+        Message::SubscriptionRefreshedUnconfirmed => {
+            "Subscription saved, but Meow did not confirm that it was applied."
         }
         Message::ChooseExistingYaml => "Choose an existing local YAML file.",
         Message::InvalidSubscriptionUrl => {
@@ -1240,7 +1250,11 @@ fn chinese(key: Message) -> &'static str {
         Message::FilePickerFailed => "无法打开文件选择器。请检查系统文件选择器后重试。",
         Message::ListSubscriptionsFailed => "无法列出已保存的订阅。",
         Message::SubscriptionSaved => "订阅已保存。准备就绪后请选择使用或实时应用。",
-        Message::SubscriptionRefreshed => "订阅已刷新。正在运行的配置未更改。",
+        Message::SubscriptionRefreshed => "订阅已刷新并保存。",
+        Message::ApplyingRefreshedSubscription => "订阅已保存，正在应用到 Meow…",
+        Message::SubscriptionRefreshedAndApplied => "订阅已刷新并应用。",
+        Message::SubscriptionRefreshedNotApplied => "订阅已保存，但未应用。可在配置页手动应用。",
+        Message::SubscriptionRefreshedUnconfirmed => "订阅已保存，但 Meow 未确认已应用。",
         Message::ChooseExistingYaml => "请选择存在的本地 YAML 文件。",
         Message::InvalidSubscriptionUrl => "请输入不含用户信息或片段的 HTTPS 订阅地址。",
         Message::SubscriptionDownloadFailed => "无法下载订阅",
@@ -2048,8 +2062,28 @@ mod tests {
             ),
             (
                 Message::SubscriptionRefreshed,
-                "Subscription refreshed. The running profile is unchanged.",
-                "订阅已刷新。正在运行的配置未更改。",
+                "Subscription refreshed and saved.",
+                "订阅已刷新并保存。",
+            ),
+            (
+                Message::ApplyingRefreshedSubscription,
+                "Subscription saved. Applying to Meow…",
+                "订阅已保存，正在应用到 Meow…",
+            ),
+            (
+                Message::SubscriptionRefreshedAndApplied,
+                "Subscription refreshed and applied.",
+                "订阅已刷新并应用。",
+            ),
+            (
+                Message::SubscriptionRefreshedNotApplied,
+                "Subscription saved, but not applied. Apply it from Profiles when ready.",
+                "订阅已保存，但未应用。可在配置页手动应用。",
+            ),
+            (
+                Message::SubscriptionRefreshedUnconfirmed,
+                "Subscription saved, but Meow did not confirm that it was applied.",
+                "订阅已保存，但 Meow 未确认已应用。",
             ),
             (
                 Message::ChooseExistingYaml,

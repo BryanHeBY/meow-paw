@@ -128,6 +128,52 @@ pub struct SubscriptionStore {
     dir: PathBuf,
 }
 
+/// Proof that this exact download was committed. It does not authorize a reload.
+pub struct RefreshedSubscription {
+    dir: PathBuf,
+    id: SubscriptionId,
+    record: SavedSubscription,
+}
+
+impl RefreshedSubscription {
+    pub fn path(&self) -> PathBuf {
+        SubscriptionStore::new(self.dir.clone()).record_path(self.id)
+    }
+
+    pub fn metadata(&self) -> SubscriptionMetadata {
+        self.record.metadata()
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn load_current(&self) -> io::Result<Profile> {
+        let store = SubscriptionStore::new(self.dir.clone());
+        let current = {
+            let _guard = store.write_guard()?;
+            store.require_regular_record(self.id)?;
+            store.read(self.id)?
+        };
+        if !current.same_refresh_revision(&self.record) {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "Subscription changed before its refresh could be applied",
+            ));
+        }
+        Ok(Profile::parse(current.yaml())
+            .map_err(io::Error::other)?
+            .with_cache_scope(&self.path()))
+    }
+}
+
+impl SavedSubscription {
+    fn same_refresh_revision(&self, other: &Self) -> bool {
+        self.url == other.url
+            && self.yaml == other.yaml
+            && self.policy == other.policy
+            && self.provider_interval_minutes == other.provider_interval_minutes
+            && self.incarnation == other.incarnation
+    }
+}
+
 impl SubscriptionStore {
     pub fn new(dir: PathBuf) -> Self {
         Self { dir }
@@ -211,7 +257,24 @@ impl SubscriptionStore {
         expected: &SavedSubscription,
         download: Download,
     ) -> io::Result<()> {
-        self.refresh_checked_with(id, Some(expected), download, replace_record)
+        self.commit_refresh(id, expected, download).map(|_| ())
+    }
+
+    /// Commit the refresh and return the exact revision for a possible live apply.
+    pub fn commit_refresh(
+        &mut self,
+        id: SubscriptionId,
+        expected: &SavedSubscription,
+        download: Download,
+    ) -> io::Result<RefreshedSubscription> {
+        let mut record = self.refresh_checked_with(id, Some(expected), download, replace_record)?;
+        // The read handle refers to the replaced file, not to the new revision.
+        record.identity = None;
+        Ok(RefreshedSubscription {
+            dir: self.dir.clone(),
+            id,
+            record,
+        })
     }
 
     fn refresh_with(
@@ -221,6 +284,7 @@ impl SubscriptionStore {
         commit: impl FnOnce(NamedTempFile, &Path) -> io::Result<()>,
     ) -> io::Result<()> {
         self.refresh_checked_with(id, None, download, commit)
+            .map(|_| ())
     }
 
     fn refresh_checked_with(
@@ -229,16 +293,12 @@ impl SubscriptionStore {
         expected: Option<&SavedSubscription>,
         download: Download,
         commit: impl FnOnce(NamedTempFile, &Path) -> io::Result<()>,
-    ) -> io::Result<()> {
+    ) -> io::Result<SavedSubscription> {
         validate(&download)?;
         let _guard = self.write_guard()?;
         let mut record = self.read(id)?;
         if let Some(expected) = expected
-            && (record.url != expected.url
-                || record.yaml != expected.yaml
-                || record.policy != expected.policy
-                || record.provider_interval_minutes != expected.provider_interval_minutes
-                || record.incarnation != expected.incarnation)
+            && !record.same_refresh_revision(expected)
         {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
@@ -247,7 +307,8 @@ impl SubscriptionStore {
         }
         record.yaml = download.yaml;
         record.provider_interval_minutes = download.suggested_interval_minutes;
-        self.write(id, &record, commit)
+        self.write(id, &record, commit)?;
+        Ok(record)
     }
 
     /// Update only the local display name, retaining the rest of the record.

@@ -2,10 +2,14 @@
 
 mod close_matching;
 mod rule_provider_refresh;
+mod subscription_refresh;
 mod system_proxy;
 mod telemetry;
 pub use close_matching::{CLOSE_MATCHING_LIMIT, CloseMatching, CloseMatchingProgress};
 pub use rule_provider_refresh::{RuleProviderRefresh, RuleProviderRefreshOutcome};
+pub use subscription_refresh::{
+    PendingSubscriptionRefresh, SubscriptionRefreshOutcome, SubscriptionRefreshTarget,
+};
 pub use system_proxy::ProxyState;
 use system_proxy::{ProxyAction, ProxyControl};
 use telemetry::Telemetry;
@@ -894,6 +898,7 @@ enum Command {
     SystemProxy(ProxyAction),
     Start(ProfileInput),
     ApplyProfile(ProfileInput, ApplyReservation),
+    ApplyRefreshedSubscription(subscription_refresh::Request),
     Select {
         epoch: u64,
         selector_revision: u64,
@@ -1388,6 +1393,7 @@ fn run(
                     Command::CloseConnection { .. } => change(snapshot, |s| {
                         s.action_error = Some(STALE_CONNECTION_CLOSE.into());
                     }),
+                    Command::ApplyRefreshedSubscription(request) => request.skip(),
                     _ => {}
                 }
             }
@@ -1473,6 +1479,27 @@ fn run(
                         || active.controller.connections(),
                         |id| active.controller.close_connection(id),
                     );
+                    telemetry.invalidate();
+                }
+            }
+            Ok(Command::ApplyRefreshedSubscription(request)) => {
+                let session_ready = session.is_some() && refresh_inflight != Some(generation);
+                if subscription_refresh::execute(
+                    request,
+                    snapshot,
+                    &mut generation,
+                    session_ready,
+                    cancelled,
+                    |profile| {
+                        let active = session.as_ref().expect("refresh requires a session");
+                        active.apply_profile(profile)?;
+                        Ok(if cancelled() {
+                            None
+                        } else {
+                            active.controller.mode().ok()
+                        })
+                    },
+                ) {
                     telemetry.invalidate();
                 }
             }

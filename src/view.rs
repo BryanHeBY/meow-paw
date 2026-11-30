@@ -4071,28 +4071,109 @@ impl Paw {
     }
 
     fn refresh_subscription(&mut self, id: SubscriptionId, cx: &mut Context<Self>) {
-        if self.subscription_rename.is_some() {
+        if self.subscription_busy || self.subscription_rename.is_some() {
             return;
         }
-        self.run_subscription_task(
-            Message::DownloadingSubscription,
-            Message::SubscriptionRefreshed,
-            cx,
-            move |store| {
-                let prior = store
-                    .read(id)
-                    .map_err(|_| Message::SubscriptionReadFailed)?;
-                let candidate = prior
-                    .fetch_latest()
-                    .map_err(subscription_download_feedback)?;
-                store
-                    .refresh_if_unchanged(id, &prior, candidate)
-                    .map_err(|error| {
-                        subscription_write_feedback(error, Message::SubscriptionRefreshSaveFailed)
-                    })?;
-                Ok((store.record_path(id), store.metadata(id).ok()))
-            },
-        );
+        let Some(dir) = self.preferences.subscription_dir() else {
+            return;
+        };
+        let mut store = SubscriptionStore::new(dir);
+        #[cfg(any(target_os = "linux", windows))]
+        let target = self
+            .desktop
+            .as_ref()
+            .and_then(|desktop| desktop.subscription_refresh_target(&store.record_path(id)));
+        self.subscription_busy = true;
+        self.subscription_busy_message = Message::DownloadingSubscription;
+        self.subscription_notice = None;
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let prior = store
+                        .read(id)
+                        .map_err(|_| Message::SubscriptionReadFailed)?;
+                    let candidate = prior
+                        .fetch_latest()
+                        .map_err(subscription_download_feedback)?;
+                    store
+                        .commit_refresh(id, &prior, candidate)
+                        .map_err(|error| {
+                            subscription_write_feedback(
+                                error,
+                                Message::SubscriptionRefreshSaveFailed,
+                            )
+                        })
+                })
+                .await;
+            let admission = weak.update(cx, |paw, cx| {
+                let notice = match result {
+                    Ok(saved) => {
+                        let path = saved.path();
+                        if !paw.subscription_paths.contains(&path) {
+                            paw.subscription_paths.push(path.clone());
+                        }
+                        paw.subscription_metadata
+                            .insert(path, Some(saved.metadata()));
+                        let notice = Message::SubscriptionRefreshed;
+                        #[cfg(any(target_os = "linux", windows))]
+                        let notice = if let Some(target) = target {
+                            if let Some(pending) = paw.desktop.as_ref().and_then(|desktop| {
+                                desktop.apply_refreshed_subscription(target, saved)
+                            }) {
+                                paw.subscription_busy_message =
+                                    Message::ApplyingRefreshedSubscription;
+                                cx.notify();
+                                return Some(pending);
+                            }
+                            Message::SubscriptionRefreshedNotApplied
+                        } else {
+                            notice
+                        };
+                        notice
+                    }
+                    Err(notice) => notice,
+                };
+                paw.subscription_busy = false;
+                paw.subscription_notice = Some(notice);
+                cx.notify();
+                #[cfg(any(target_os = "linux", windows))]
+                {
+                    None
+                }
+            });
+            #[cfg(any(target_os = "linux", windows))]
+            if let Ok(Some(pending)) = admission {
+                use meow_paw::app::SubscriptionRefreshOutcome;
+                let notice = loop {
+                    match pending.try_outcome() {
+                        Some(SubscriptionRefreshOutcome::Applied) => {
+                            break Message::SubscriptionRefreshedAndApplied;
+                        }
+                        Some(SubscriptionRefreshOutcome::NotApplied) => {
+                            break Message::SubscriptionRefreshedNotApplied;
+                        }
+                        Some(SubscriptionRefreshOutcome::Unconfirmed) => {
+                            break Message::SubscriptionRefreshedUnconfirmed;
+                        }
+                        None => {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(50))
+                                .await
+                        }
+                    }
+                };
+                let _ = weak.update(cx, |paw, cx| {
+                    paw.subscription_busy = false;
+                    paw.subscription_notice = Some(notice);
+                    cx.notify();
+                });
+            }
+            #[cfg(not(any(target_os = "linux", windows)))]
+            let _ = admission;
+        })
+        .detach();
     }
 
     fn run_subscription_task(

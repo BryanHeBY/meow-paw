@@ -102,6 +102,126 @@ fn an_unresponsive_inventory_read_does_not_own_the_stop_path() {
 }
 
 #[test]
+fn manual_subscription_refresh_applies_current_disk_commit_to_the_owned_controller() {
+    use meow_paw::{
+        app::{PendingSubscriptionRefresh, SubscriptionRefreshOutcome},
+        engine::controller::RoutingMode,
+        subscription::Download,
+        subscription_store::SubscriptionStore,
+    };
+
+    fn outcome(pending: PendingSubscriptionRefresh) -> SubscriptionRefreshOutcome {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(value) = pending.try_outcome() {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "manual refresh not acknowledged");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (desktop, _) = setup_fixture(dir.path());
+    let mut store = SubscriptionStore::new(dir.path().join("subscriptions"));
+    let download = |mode| Download {
+        yaml: format!(
+            "mode: {mode}\nproxies: [{{name: Local, type: direct}}]\nrules: ['MATCH,DIRECT']\n"
+        ),
+        suggested_interval_minutes: None,
+    };
+    let active = store
+        .import(
+            "https://example.test/current",
+            download("direct"),
+            Default::default(),
+        )
+        .unwrap();
+    let inactive = store
+        .import(
+            "https://example.test/inactive",
+            download("direct"),
+            Default::default(),
+        )
+        .unwrap();
+    let active_path = store.record_path(active);
+    desktop
+        .start_subscription(
+            SubscriptionStore::new(dir.path().join("subscriptions")),
+            active,
+        )
+        .unwrap();
+    let started = wait_for(&desktop, |s| {
+        matches!(s.engine, EngineStatus::Running { .. })
+    });
+    let EngineStatus::Running { mixed_port } = started.engine else {
+        unreachable!()
+    };
+
+    assert!(
+        desktop
+            .subscription_refresh_target(&store.record_path(inactive))
+            .is_none()
+    );
+    let unchanged = store.read(inactive).unwrap();
+    store
+        .commit_refresh(inactive, &unchanged, download("rule"))
+        .unwrap();
+    assert_eq!(desktop.snapshot().probe_epoch, started.probe_epoch);
+    assert_eq!(desktop.snapshot().profile.as_ref(), Some(&active_path));
+    assert!(
+        !requests(dir.path())
+            .iter()
+            .any(|line| line.starts_with("PUT /configs "))
+    );
+
+    fs::write(dir.path().join("accept-subscription-reload"), "").unwrap();
+    let target = desktop.subscription_refresh_target(&active_path).unwrap();
+    let prior = store.read(active).unwrap();
+    let saved = store
+        .commit_refresh(active, &prior, download("global"))
+        .unwrap();
+    assert!(store.read(active).unwrap().yaml().contains("mode: global"));
+    assert_eq!(
+        outcome(desktop.apply_refreshed_subscription(target, saved).unwrap()),
+        SubscriptionRefreshOutcome::Applied
+    );
+    let applied = desktop.snapshot();
+    assert!(
+        matches!(applied.engine, EngineStatus::Running { mixed_port: port } if port == mixed_port)
+    );
+    assert_eq!(applied.probe_epoch, started.probe_epoch + 1);
+    assert_eq!(applied.mode, Some(RoutingMode::Global));
+    assert_eq!(applied.profile.as_ref(), Some(&active_path));
+
+    fs::write(dir.path().join("reject-subscription-reload"), "").unwrap();
+    let target = desktop.subscription_refresh_target(&active_path).unwrap();
+    let prior = store.read(active).unwrap();
+    let saved = store
+        .commit_refresh(active, &prior, download("rule"))
+        .unwrap();
+    assert_eq!(
+        outcome(desktop.apply_refreshed_subscription(target, saved).unwrap()),
+        SubscriptionRefreshOutcome::NotApplied
+    );
+    let rejected = desktop.snapshot();
+    assert_eq!(rejected.mode, Some(RoutingMode::Global));
+    assert_eq!(rejected.probe_epoch, applied.probe_epoch);
+    assert_eq!(rejected.profile.as_ref(), Some(&active_path));
+    assert!(!rejected.apply_pending());
+    assert!(store.read(active).unwrap().yaml().contains("mode: rule"));
+    assert_eq!(
+        requests(dir.path())
+            .iter()
+            .filter(|line| line.starts_with("PUT /configs "))
+            .count(),
+        2
+    );
+    desktop.stop();
+    wait_for(&desktop, |s| s.stop_result == Some(true));
+}
+
+#[test]
 fn a_sample_already_read_before_apply_cannot_repopulate_the_new_profile() {
     let dir = tempfile::tempdir().unwrap();
     let (desktop, profile) = setup_fixture(dir.path());
@@ -504,12 +624,37 @@ fn serve(mut stream: TcpStream, secret: &str, dir: &Path) {
             "HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
         );
         return;
-    } else if path == "/configs" {
-        let mode = if dir.join("probe-rule-mode").exists() {
-            "rule"
+    } else if request.starts_with("PUT ")
+        && path == "/configs"
+        && dir.join("accept-subscription-reload").exists()
+    {
+        assert!((1..=16 * 1024).contains(&content_length));
+        let mut body = vec![0; content_length];
+        reader.read_exact(&mut body).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let yaml = fs::read_to_string(json["path"].as_str().unwrap()).unwrap();
+        let config: serde_json::Value = serde_saphyr::from_str(&yaml).unwrap();
+        if dir.join("reject-subscription-reload").exists() {
+            assert_eq!(config["mode"], "rule");
+            ("400 Bad Request", serde_json::json!({}))
         } else {
-            "direct"
-        };
+            assert_eq!(config["mode"], "global");
+            fs::write(dir.join("applied-mode"), "global").unwrap();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 204 No Content\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            );
+            return;
+        }
+    } else if path == "/configs" {
+        let mode = fs::read_to_string(dir.join("applied-mode")).unwrap_or_else(|_| {
+            if dir.join("probe-rule-mode").exists() {
+                "rule"
+            } else {
+                "direct"
+            }
+            .into()
+        });
         ("200 OK", serde_json::json!({"mode":mode}))
     } else if path == "/proxies" {
         let mut routes = serde_json::Map::new();
