@@ -4374,9 +4374,7 @@ impl Paw {
             let mut count = 0;
             let mut group_anchors = Vec::new();
             let columns = route_columns(window.viewport_size().width);
-            use meow_paw::app::{
-                ProxyProbeSource, ProxyProbeStatus, ProxyProbeTarget, parse_probe_url,
-            };
+            use meow_paw::app::{ProxyProbeStatus, ProxyProbeTarget, parse_probe_url};
             let default_probe_url = self.probe_url.read(cx).value();
             let ownership_available =
                 !self.snapshot.inventory_stale && inventory.provider_error.is_none();
