@@ -58,3 +58,16 @@ jobs:
 
       - name: Run desktop and library tests
         run: cargo +stable test --locked --features desktop --all-targets
+
+      - name: Verify Paw node feedback and distinct controls
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get install --no-install-recommends -y fonts-noto-cjk
+          log="$RUNNER_TEMP/paw-proxy-feedback.log"
+          cargo +stable test --locked --features visual-test --bin meow-paw \
+            proxy_cards_keep_equal_tracks_and_expose_selected_protocol -- --test-threads=1 | tee "$log"
+          grep -E '^test .*proxy_cards_keep_equal_tracks_and_expose_selected_protocol \.\.\. ok$' "$log"
+          cargo +stable test --locked --features desktop --lib \
+            probe_display_status_respects_cross_source_recency_and_exact_target | tee "$log"
+          grep -E '^test .*probe_display_status_respects_cross_source_recency_and_exact_target \.\.\. ok$' "$log"
