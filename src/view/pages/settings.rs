@@ -881,11 +881,161 @@ impl Paw {
         // 4. ADVANCED CARD
         let (tray_status, tray_detail, tray_ready) =
             crate::tray::settings_messages(cx.try_global::<crate::tray::SettingsSignals>());
+        let autostart_enabled = self.preferences.autostart();
+        let silent_start_enabled = self.preferences.silent_start();
+        let lightweight_enabled = self.preferences.lightweight_mode();
+        let has_config_dir = self.preferences.config_dir().is_some();
         let advanced = settings_card(
             palette,
             self.locale.message(Message::SettingsAdvanced),
             "icons/house.svg",
         )
+        .child(highlight_wrap(
+            SettingTarget::BackupAndRestore,
+            form_row(
+                palette,
+                self.locale.message(Message::BackupAndRestore),
+                self.locale.message(Message::BackupAndRestoreDescription),
+                subscription_button(
+                    "settings-open-backup",
+                    self.locale.message(Message::BackupOpenDialog),
+                    false,
+                    cx,
+                )
+                .disabled(!has_config_dir)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_backup_dialog(window, cx);
+                })),
+            ),
+        ))
+        .child(highlight_wrap(
+            SettingTarget::Autostart,
+            form_row(
+                palette,
+                self.locale.message(Message::LifecycleAutostart),
+                self.locale.message(Message::LifecycleAutostartDescription),
+                gpui_kit::component::switch::Switch::new("settings-autostart")
+                    .accessibility_label(self.locale.message(Message::LifecycleAutostart))
+                    .checked(autostart_enabled)
+                    .on_change(cx.listener(|this, next: &bool, _, cx| {
+                        let silent = this.preferences.silent_start();
+                        if meow_paw::lifecycle::set_autostart(*next, silent).is_ok() {
+                            let _ = this.preferences.set_autostart(*next);
+                        }
+                        cx.notify();
+                    })),
+            ),
+        ))
+        .child(highlight_wrap(
+            SettingTarget::SilentStart,
+            form_row(
+                palette,
+                self.locale.message(Message::LifecycleSilentStart),
+                self.locale
+                    .message(Message::LifecycleSilentStartDescription),
+                gpui_kit::component::switch::Switch::new("settings-silent-start")
+                    .accessibility_label(self.locale.message(Message::LifecycleSilentStart))
+                    .checked(silent_start_enabled)
+                    .on_change(cx.listener(|this, next: &bool, _, cx| {
+                        let _ = this.preferences.set_silent_start(*next);
+                        if this.preferences.autostart() {
+                            let _ = meow_paw::lifecycle::set_autostart(true, *next);
+                        }
+                        cx.notify();
+                    })),
+            ),
+        ))
+        .child(highlight_wrap(
+            SettingTarget::LightweightMode,
+            form_row(
+                palette,
+                self.locale.message(Message::LifecycleLightweightMode),
+                self.locale
+                    .message(Message::LifecycleLightweightModeDescription),
+                gpui_kit::component::switch::Switch::new("settings-lightweight-mode")
+                    .accessibility_label(self.locale.message(Message::LifecycleLightweightMode))
+                    .checked(lightweight_enabled)
+                    .on_change(cx.listener(|this, next: &bool, _, cx| {
+                        let _ = this.preferences.set_lightweight_mode(*next);
+                        cx.notify();
+                    })),
+            ),
+        ))
+        .child(highlight_wrap(
+            SettingTarget::LogFiles,
+            form_row(
+                palette,
+                self.locale.message(Message::LifecycleLogFiles),
+                self.locale.message(Message::LifecycleLogFilesDescription),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        subscription_button(
+                            "settings-export-logs",
+                            self.locale.message(Message::LifecycleExportLogs),
+                            false,
+                            cx,
+                        )
+                        .disabled(!has_config_dir)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let result = match this.preferences.config_dir() {
+                                Some(dir) => {
+                                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                                    let lines: Vec<String> = this
+                                        .snapshot
+                                        .logs
+                                        .as_ref()
+                                        .map(|h| {
+                                            h.recent()
+                                                .into_iter()
+                                                .map(|e| {
+                                                    format!(
+                                                        "[{}] [{}] {}",
+                                                        e.time, e.level, e.message
+                                                    )
+                                                })
+                                                .collect()
+                                        })
+                                        .unwrap_or_default();
+                                    #[cfg(not(any(
+                                        target_os = "linux",
+                                        target_os = "macos",
+                                        windows
+                                    )))]
+                                    let lines: Vec<String> = Vec::new();
+                                    match meow_paw::backup::export_log_lines(&dir, &lines) {
+                                        Ok(_) => Ok(Message::LifecycleLogsExported),
+                                        Err(_) => Err(Message::BackupFailed),
+                                    }
+                                }
+                                None => Err(Message::ConfigDirUnavailable),
+                            };
+                            notice::report("export-logs", this.locale, result, window, cx);
+                        })),
+                    )
+                    .child(
+                        subscription_button(
+                            "settings-clear-logs",
+                            self.locale.message(Message::LifecycleClearLogs),
+                            false,
+                            cx,
+                        )
+                        .disabled(!has_config_dir)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let result = match this.preferences.config_dir() {
+                                Some(dir) => match meow_paw::backup::clear_log_files(&dir) {
+                                    Ok(_) => Ok(Message::LifecycleLogsCleared),
+                                    Err(_) => Err(Message::BackupFailed),
+                                },
+                                None => Err(Message::ConfigDirUnavailable),
+                            };
+                            notice::report("clear-logs", this.locale, result, window, cx);
+                        })),
+                    ),
+            ),
+        ))
         .child(highlight_wrap(
             SettingTarget::TrayBehavior,
             form_row(

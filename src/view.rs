@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod appearance;
+mod backup_dialog;
 mod dialog;
 mod theme;
 mod typography;
@@ -1517,55 +1518,60 @@ pub fn open(
             paw.start();
         }
         cx.spawn(async move |weak, cx| {
+            let mut interval_ms = 300_u64;
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(300))
+                    .timer(Duration::from_millis(interval_ms))
                     .await;
-                if weak
-                    .update(cx, |paw: &mut Paw, cx| {
-                        #[cfg(any(target_os = "linux", windows))]
-                        paw.flush_group_filters(false);
-                        let mut changed = paw.refresh();
-                        let (media_changed, media_finished) = paw.media_unlock.poll();
-                        if media_finished {
-                            let _ = paw
-                                .preferences
-                                .set_unlock_media_results(paw.media_unlock.results.clone());
-                        }
-                        if media_changed || paw.home_site_test.poll() || paw.home_ip.poll() {
-                            changed = true;
-                        }
-                        if changed {
+                let next_interval = weak.update(cx, |paw: &mut Paw, cx| {
+                    #[cfg(any(target_os = "linux", windows))]
+                    paw.flush_group_filters(false);
+                    let mut changed = paw.refresh();
+                    let (media_changed, media_finished) = paw.media_unlock.poll();
+                    if media_finished {
+                        let _ = paw
+                            .preferences
+                            .set_unlock_media_results(paw.media_unlock.results.clone());
+                    }
+                    if media_changed || paw.home_site_test.poll() || paw.home_ip.poll() {
+                        changed = true;
+                    }
+                    if changed {
+                        cx.notify();
+                    }
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                    if let Some(tray) = cx.try_global::<crate::tray::SettingsSignals>() {
+                        let confirmed_mode = if matches!(
+                            paw.snapshot.engine,
+                            meow_paw::app::EngineStatus::Running { .. }
+                        ) {
+                            paw.snapshot.mode
+                        } else {
+                            None
+                        };
+                        tray.0.set_active_mode(confirmed_mode);
+                    }
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                    if paw.quit_after_stop
+                        && let Some(stopped) = paw.snapshot.stop_result
+                    {
+                        paw.quit_after_stop = false;
+                        if stopped {
+                            cx.quit();
+                        } else {
+                            paw.navigate_to(Page::Settings);
                             cx.notify();
                         }
-                        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                        if let Some(tray) = cx.try_global::<crate::tray::SettingsSignals>() {
-                            let confirmed_mode = if matches!(
-                                paw.snapshot.engine,
-                                meow_paw::app::EngineStatus::Running { .. }
-                            ) {
-                                paw.snapshot.mode
-                            } else {
-                                None
-                            };
-                            tray.0.set_active_mode(confirmed_mode);
-                        }
-                        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                        if paw.quit_after_stop
-                            && let Some(stopped) = paw.snapshot.stop_result
-                        {
-                            paw.quit_after_stop = false;
-                            if stopped {
-                                cx.quit();
-                            } else {
-                                paw.navigate_to(Page::Settings);
-                                cx.notify();
-                            }
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
+                    }
+                    if paw.preferences.lightweight_mode() {
+                        900
+                    } else {
+                        300
+                    }
+                });
+                match next_interval {
+                    Ok(ms) => interval_ms = ms,
+                    Err(_) => break,
                 }
             }
         })

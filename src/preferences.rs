@@ -112,6 +112,17 @@ struct Selections {
         skip_serializing_if = "meow_paw::profile::enhance::EnhanceConfig::is_empty"
     )]
     enhance: meow_paw::profile::enhance::EnhanceConfig,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    autostart: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    silent_start: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    lightweight_mode: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "meow_paw::backup::WebDavConfig::is_empty"
+    )]
+    webdav: meow_paw::backup::WebDavConfig,
 }
 
 #[derive(Default)]
@@ -467,6 +478,50 @@ impl Preferences {
     ) -> io::Result<()> {
         self.persist(|next| {
             next.enhance = config;
+            Ok(())
+        })
+    }
+
+    pub fn autostart(&self) -> bool {
+        self.selected.autostart
+    }
+
+    pub fn set_autostart(&mut self, enabled: bool) -> io::Result<()> {
+        self.persist(|next| {
+            next.autostart = enabled;
+            Ok(())
+        })
+    }
+
+    pub fn silent_start(&self) -> bool {
+        self.selected.silent_start
+    }
+
+    pub fn set_silent_start(&mut self, enabled: bool) -> io::Result<()> {
+        self.persist(|next| {
+            next.silent_start = enabled;
+            Ok(())
+        })
+    }
+
+    pub fn lightweight_mode(&self) -> bool {
+        self.selected.lightweight_mode
+    }
+
+    pub fn set_lightweight_mode(&mut self, enabled: bool) -> io::Result<()> {
+        self.persist(|next| {
+            next.lightweight_mode = enabled;
+            Ok(())
+        })
+    }
+
+    pub fn webdav(&self) -> &meow_paw::backup::WebDavConfig {
+        &self.selected.webdav
+    }
+
+    pub fn set_webdav(&mut self, config: meow_paw::backup::WebDavConfig) -> io::Result<()> {
+        self.persist(|next| {
+            next.webdav = config;
             Ok(())
         })
     }

@@ -32,6 +32,7 @@ fn main() {
     let mut start = None;
     let mut remember = true;
     let mut use_tray = true;
+    let mut silent_cli = false;
     let mut dark_preview = false;
     let mut locale_override = None;
     let mut mixed_port = None;
@@ -73,6 +74,7 @@ fn main() {
             Some("--no-start") => start = Some(false),
             Some("--dark-preview") => dark_preview = true,
             Some("--no-tray") => use_tray = false,
+            Some("--silent") => silent_cli = true,
             Some("--no-preferences") => remember = false,
             #[cfg(feature = "visual-test")]
             Some("--screenshot") => screenshot = args.next().map(PathBuf::from),
@@ -117,6 +119,7 @@ fn main() {
         page = saved_page;
     }
     prefs.set_mixed_port_override(mixed_port);
+    let silent_launch = (silent_cli || prefs.silent_start()) && use_tray && !capturing;
     let locale = select_locale(
         &prefs,
         locale_override.as_deref(),
@@ -168,7 +171,9 @@ fn main() {
             paw
         })
         .expect("could not open Meow Paw");
-        cx.activate(true);
+        if !silent_launch {
+            cx.activate(true);
+        }
         if let Some(tray) = tray {
             retain_when_tray_is_ready(_handle, paw, tray, cx);
         }

@@ -188,6 +188,35 @@ pub enum Message {
     EnhanceProxyChainAvailable,
     EnhanceScriptEditor,
     EnhanceScriptHint,
+    BackupAndRestore,
+    BackupAndRestoreDescription,
+    BackupOpenDialog,
+    BackupCreateLocal,
+    BackupCreated,
+    BackupFailed,
+    BackupRestore,
+    BackupRestored,
+    BackupHistoryTitle,
+    BackupHistoryEmpty,
+    BackupWebDavTitle,
+    BackupWebDavUrlPlaceholder,
+    BackupWebDavUserPlaceholder,
+    BackupWebDavPassPlaceholder,
+    BackupWebDavTest,
+    BackupWebDavUpload,
+    BackupWebDavSuccess,
+    LifecycleAutostart,
+    LifecycleAutostartDescription,
+    LifecycleSilentStart,
+    LifecycleSilentStartDescription,
+    LifecycleLightweightMode,
+    LifecycleLightweightModeDescription,
+    LifecycleLogFiles,
+    LifecycleLogFilesDescription,
+    LifecycleExportLogs,
+    LifecycleClearLogs,
+    LifecycleLogsExported,
+    LifecycleLogsCleared,
     Home,
     Proxies,
     Profiles,
@@ -988,6 +1017,45 @@ fn english(key: Message) -> &'static str {
         Message::EnhanceScriptHint => {
             "Sandboxed directives (no file/net access): set <path> = <json>, delete <path>, prepend_rule <r>, append_rule <r>, remove_rule <s>, rename_proxy <a> => <b>, drop_proxy <s>, set_dialer <n> = <v>."
         }
+        Message::BackupAndRestore => "Backup & restore",
+        Message::BackupAndRestoreDescription => {
+            "Create portable local snapshots or sync over HTTPS WebDAV."
+        }
+        Message::BackupOpenDialog => "Manage backups",
+        Message::BackupCreateLocal => "Backup now",
+        Message::BackupCreated => "Local backup created.",
+        Message::BackupFailed => "Backup operation failed.",
+        Message::BackupRestore => "Restore",
+        Message::BackupRestored => "Backup restored. Restart Paw to reload all preferences.",
+        Message::BackupHistoryTitle => "Local backup history",
+        Message::BackupHistoryEmpty => "No local backups saved yet.",
+        Message::BackupWebDavTitle => "WebDAV sync (HTTPS only)",
+        Message::BackupWebDavUrlPlaceholder => "https://dav.example.com/paw/",
+        Message::BackupWebDavUserPlaceholder => "Username",
+        Message::BackupWebDavPassPlaceholder => "Password (used for this action, never logged)",
+        Message::BackupWebDavTest => "Test connection",
+        Message::BackupWebDavUpload => "Upload backup",
+        Message::BackupWebDavSuccess => "WebDAV operation succeeded.",
+        Message::LifecycleAutostart => "Launch at login",
+        Message::LifecycleAutostartDescription => {
+            "Register Meow Paw to start automatically when you sign in."
+        }
+        Message::LifecycleSilentStart => "Silent start",
+        Message::LifecycleSilentStartDescription => {
+            "Launch in the background without stealing window focus when the tray is active."
+        }
+        Message::LifecycleLightweightMode => "Lightweight mode",
+        Message::LifecycleLightweightModeDescription => {
+            "Reduce background UI polling when idle to conserve memory."
+        }
+        Message::LifecycleLogFiles => "Log files",
+        Message::LifecycleLogFilesDescription => {
+            "Export current session logs to disk or clear old log files."
+        }
+        Message::LifecycleExportLogs => "Export logs",
+        Message::LifecycleClearLogs => "Clear logs",
+        Message::LifecycleLogsExported => "Logs exported to config folder.",
+        Message::LifecycleLogsCleared => "Saved log files cleared.",
         Message::Home => "Home",
         Message::Proxies => "Proxies",
         Message::Profiles => "Profiles",
@@ -1693,6 +1761,35 @@ fn chinese(key: Message) -> &'static str {
         Message::EnhanceScriptHint => {
             "沙箱变换指令（无文件/网络权限）：set <路径> = <json>、delete <路径>、prepend_rule <规则>、append_rule <规则>、remove_rule <关键词>、rename_proxy <旧> => <新>、drop_proxy <关键词>、set_dialer <节点> = <前置>。"
         }
+        Message::BackupAndRestore => "备份与恢复",
+        Message::BackupAndRestoreDescription => "创建本地配置快照，或通过 HTTPS WebDAV 同步备份。",
+        Message::BackupOpenDialog => "管理备份",
+        Message::BackupCreateLocal => "立即备份",
+        Message::BackupCreated => "已创建本地备份。",
+        Message::BackupFailed => "备份操作失败。",
+        Message::BackupRestore => "恢复",
+        Message::BackupRestored => "备份已恢复，重启 Paw 后完全生效。",
+        Message::BackupHistoryTitle => "本地备份历史",
+        Message::BackupHistoryEmpty => "暂无本地备份记录。",
+        Message::BackupWebDavTitle => "WebDAV 同步（仅限 HTTPS）",
+        Message::BackupWebDavUrlPlaceholder => "https://dav.example.com/paw/",
+        Message::BackupWebDavUserPlaceholder => "用户名",
+        Message::BackupWebDavPassPlaceholder => "密码（仅本次操作使用，不写入日志）",
+        Message::BackupWebDavTest => "测试连接",
+        Message::BackupWebDavUpload => "上传备份",
+        Message::BackupWebDavSuccess => "WebDAV 操作成功。",
+        Message::LifecycleAutostart => "开机自启",
+        Message::LifecycleAutostartDescription => "登录系统时自动启动 Meow Paw。",
+        Message::LifecycleSilentStart => "静默启动",
+        Message::LifecycleSilentStartDescription => "系统托盘可用时静默后台启动，不抢占窗口焦点。",
+        Message::LifecycleLightweightMode => "轻量模式",
+        Message::LifecycleLightweightModeDescription => "空闲时降低界面轮询频率以节省内存。",
+        Message::LifecycleLogFiles => "日志文件管理",
+        Message::LifecycleLogFilesDescription => "导出当前会话日志到配置目录或清理历史日志文件。",
+        Message::LifecycleExportLogs => "导出日志",
+        Message::LifecycleClearLogs => "清理日志",
+        Message::LifecycleLogsExported => "日志已导出至配置目录。",
+        Message::LifecycleLogsCleared => "已清理保存的日志文件。",
         Message::Home => "首页",
         Message::Proxies => "代理",
         Message::Profiles => "配置",
