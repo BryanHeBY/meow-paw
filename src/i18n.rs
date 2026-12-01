@@ -1671,7 +1671,11 @@ mod tests {
         let cases = [
             (Message::Unlock, "Route diagnostics", "线路检测"),
             (Message::SearchSettings, "Search settings", "搜索设置"),
-            (Message::NoMatchingSettings, "No matching settings", "没有匹配的设置"),
+            (
+                Message::NoMatchingSettings,
+                "No matching settings",
+                "没有匹配的设置",
+            ),
             (Message::Unmanaged, "Unmanaged", "未管理"),
             (Message::Unavailable, "Unavailable", "不可用"),
             (Message::Loopback, "Local only", "仅本机"),

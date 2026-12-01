@@ -924,8 +924,11 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
     let profile_filter = cx.new(|cx| InputState::new(window, cx).default_value(query));
     let query = paw.read(cx).settings_query.read(cx).value();
     let label = paw.read(cx).locale.message(Message::SearchSettings);
-    let settings_query =
-        cx.new(|cx| InputState::new(window, cx).placeholder(label).default_value(query));
+    let settings_query = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(label)
+            .default_value(query)
+    });
     let query = paw.read(cx).rule_filter.read(cx).value();
     let rule_label = paw.read(cx).locale.message(Message::RulePayloadFilter);
     let rule_filter = cx.new(|cx| {
@@ -1016,9 +1019,8 @@ pub fn open(
     install_provider_panel_keys(cx);
     let search = cx.new(|cx| InputState::new(window, cx));
     let profile_filter = cx.new(|cx| InputState::new(window, cx));
-    let settings_query = cx.new(|cx| {
-        InputState::new(window, cx).placeholder(locale.message(Message::SearchSettings))
-    });
+    let settings_query = cx
+        .new(|cx| InputState::new(window, cx).placeholder(locale.message(Message::SearchSettings)));
     let rule_filter = cx.new(|cx| {
         InputState::new(window, cx).placeholder(locale.message(Message::RulePayloadFilter))
     });
@@ -6337,9 +6339,15 @@ impl Paw {
         let visible = settings_search::Visibility::from_query(self.locale, &query);
         let has_shortcut = port_shortcut.is_some();
         let (first, second) = if has_shortcut {
-            (visible.engine.then_some(engine), visible.system.then_some(system))
+            (
+                visible.engine.then_some(engine),
+                visible.system.then_some(system),
+            )
         } else {
-            (visible.system.then_some(system), visible.engine.then_some(engine))
+            (
+                visible.system.then_some(system),
+                visible.engine.then_some(engine),
+            )
         };
         let left = has_shortcut || first.is_some() || second.is_some();
         let right = visible.language || visible.app;
