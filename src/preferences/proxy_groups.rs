@@ -23,6 +23,10 @@ pub(crate) struct GroupView {
     pub expanded: bool,
     pub order: ProxyOrder,
     pub filter: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_details: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub test_url: String,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -97,6 +101,10 @@ impl GroupPreferences {
             .filter
             .floor_char_boundary(TEXT_LIMIT.min(state.filter.len()));
         state.filter.truncate(end);
+        let url_end = state
+            .test_url
+            .floor_char_boundary(TEXT_LIMIT.min(state.test_url.len()));
+        state.test_url.truncate(url_end);
         self.0
             .retain(|row| row.profile != profile || row.group != group);
         if state != GroupView::default() {
@@ -112,6 +120,22 @@ impl GroupPreferences {
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
 impl super::Preferences {
+    #[cfg(any(target_os = "linux", windows, test))]
+    pub(crate) fn proxy_columns(&self) -> Option<u8> {
+        self.selected
+            .proxy_columns
+            .filter(|columns| (1..=5).contains(columns))
+    }
+
+    #[cfg(any(target_os = "linux", windows, test))]
+    pub(crate) fn set_proxy_columns(&mut self, columns: Option<u8>) -> std::io::Result<()> {
+        let clamped = columns.filter(|c| (1..=5).contains(c));
+        self.persist(|next| {
+            next.proxy_columns = clamped;
+            Ok(())
+        })
+    }
+
     pub(crate) fn proxy_group_views(&self, profile: &Path) -> BTreeMap<String, GroupView> {
         self.selected.proxy_groups.for_profile(profile)
     }
@@ -131,6 +155,24 @@ impl super::Preferences {
                     && row.view.filter.len() <= TEXT_LIMIT
             })
             .map(|row| row.view.filter.as_str())
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    pub(crate) fn proxy_group_test_url(&self, profile: &Path, group: &str) -> Option<&str> {
+        self.selected
+            .proxy_groups
+            .0
+            .iter()
+            .rev()
+            .take(GROUP_LIMIT)
+            .find(|row| {
+                row.profile == profile
+                    && row.group == group
+                    && row.group.len() <= TEXT_LIMIT
+                    && row.view.test_url.len() <= TEXT_LIMIT
+            })
+            .map(|row| row.view.test_url.as_str())
+            .filter(|url| !url.is_empty())
     }
 
     pub(crate) fn update_proxy_group_view(
@@ -197,9 +239,29 @@ mod tests {
                 expanded: true,
                 order: ProxyOrder::Name,
                 filter: String::new(),
+                ..GroupView::default()
             }
         );
         assert_eq!(reopened.proxy_group_views(&second)["Shared"].filter, "日本");
+        reopened
+            .update_proxy_group_view(&second, "Shared", |v| {
+                v.hide_details = true;
+                v.test_url = "https://example.invalid/204".into();
+            })
+            .unwrap();
+        reopened.set_proxy_columns(Some(4)).unwrap();
+        let reopened_again = Preferences::open(file.clone()).unwrap();
+        assert_eq!(reopened_again.proxy_columns(), Some(4));
+        assert!(reopened_again.proxy_group_views(&second)["Shared"].hide_details);
+        assert_eq!(
+            reopened_again.proxy_group_views(&second)["Shared"].test_url,
+            "https://example.invalid/204"
+        );
+        reopened.set_proxy_columns(None).unwrap();
+        assert_eq!(
+            Preferences::open(file.clone()).unwrap().proxy_columns(),
+            None
+        );
         reopened.forget_profile(&first).unwrap();
         assert!(
             Preferences::open(file)

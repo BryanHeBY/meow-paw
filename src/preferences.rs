@@ -83,6 +83,8 @@ struct Selections {
     home_traffic_range: HomeTrafficRange,
     #[serde(skip_serializing_if = "HomeRouteSort::is_default")]
     home_route_sort: HomeRouteSort,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proxy_columns: Option<u8>,
     #[serde(skip_serializing_if = "proxy_groups::GroupPreferences::is_empty")]
     proxy_groups: proxy_groups::GroupPreferences,
 }

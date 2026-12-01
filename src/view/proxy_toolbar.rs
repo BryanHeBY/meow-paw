@@ -174,6 +174,44 @@ impl Paw {
             }
             paw.open_proxy_providers(window, cx);
         }));
+
+        let columns_label = self.locale.message(Message::ProxyColumns);
+        let auto_label = self.locale.message(Message::ProxyColumnsAuto);
+        let current_columns = self.preferences.proxy_columns();
+        let column_caption = match current_columns {
+            Some(n) => format!("{n}"),
+            None => auto_label.to_owned(),
+        };
+        let view = cx.weak_entity();
+        let columns_button = {
+            use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+            Button::new("proxy-columns-menu")
+                .small()
+                .accessibility_label(format!("{columns_label}: {column_caption}"))
+                .label(column_caption)
+                .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                    let options: [Option<u8>; 6] =
+                        [None, Some(1), Some(2), Some(3), Some(4), Some(5)];
+                    options.into_iter().fold(menu, |menu, option| {
+                        let view = view.clone();
+                        let label = match option {
+                            None => auto_label.to_owned(),
+                            Some(n) => format!("{n} {columns_label}"),
+                        };
+                        menu.item(
+                            PopupMenuItem::new(label)
+                                .checked(current_columns == option)
+                                .on_click(move |_, _, cx| {
+                                    let _ = view.update(cx, |paw, cx| {
+                                        let _ = paw.preferences.set_proxy_columns(option);
+                                        cx.notify();
+                                    });
+                                }),
+                        )
+                    })
+                })
+        };
+
         div()
             .flex()
             .items_center()
@@ -186,6 +224,7 @@ impl Paw {
                 provider_hint,
                 providers,
             ))
+            .child(div().flex_shrink_0().child(columns_button))
     }
 
     fn proxy_probe_caption(&self, cx: &App) -> &'static str {

@@ -806,7 +806,13 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", windows))]
     pending_group_filters: group_view_preferences::PendingFilters,
     #[cfg(any(target_os = "linux", windows))]
+    pending_group_test_urls: group_view_preferences::PendingTestUrls,
+    #[cfg(any(target_os = "linux", windows))]
     proxy_group_scroll: ScrollHandle,
+    #[cfg(any(target_os = "linux", windows))]
+    proxy_scroll_offsets: HashMap<meow_paw::engine::controller::RoutingMode, Point<Pixels>>,
+    #[cfg(any(target_os = "linux", windows))]
+    last_proxy_mode: Option<meow_paw::engine::controller::RoutingMode>,
     #[cfg(any(target_os = "linux", windows))]
     proxy_providers_focus: FocusHandle,
     #[cfg(any(target_os = "linux", windows))]
@@ -1030,6 +1036,7 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
         }
         #[cfg(any(target_os = "linux", windows))]
         {
+            let locale = state.locale;
             for (name, tools) in &mut state.group_route_tools {
                 for (field, slot) in [
                     (GroupRouteField::Url, &mut tools.url),
@@ -1037,7 +1044,7 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
                 ] {
                     if let Some(old) = slot {
                         let value = old.input.read(cx).value();
-                        *slot = Some(GroupRouteInput::new(name, field, value, window, cx));
+                        *slot = Some(GroupRouteInput::new(name, field, value, locale, window, cx));
                     }
                 }
             }
@@ -1156,7 +1163,13 @@ pub fn open(
             #[cfg(any(target_os = "linux", windows))]
             pending_group_filters: Default::default(),
             #[cfg(any(target_os = "linux", windows))]
+            pending_group_test_urls: Default::default(),
+            #[cfg(any(target_os = "linux", windows))]
             proxy_group_scroll: ScrollHandle::new(),
+            #[cfg(any(target_os = "linux", windows))]
+            proxy_scroll_offsets: Default::default(),
+            #[cfg(any(target_os = "linux", windows))]
+            last_proxy_mode: None,
             #[cfg(any(target_os = "linux", windows))]
             proxy_providers_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", windows))]
@@ -5553,25 +5566,36 @@ impl GroupRouteInput {
         name: &str,
         field: GroupRouteField,
         value: SharedString,
+        locale: Locale,
         window: &mut Window,
         cx: &mut Context<Paw>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
+        let placeholder = (field == GroupRouteField::Filter)
+            .then(|| locale.message(Message::ProxyFilterPlaceholder));
+        let input = cx.new(|cx| {
+            let mut state = InputState::new(window, cx).default_value(value);
+            if let Some(placeholder) = placeholder {
+                state = state.placeholder(placeholder);
+            }
+            state
+        });
         let group = name.to_owned();
         let changes = cx.subscribe(&input, move |paw, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 if field == GroupRouteField::Filter {
                     paw.queue_group_filter(&group, input.read(cx).value());
                 }
-                if field == GroupRouteField::Url
-                    && paw
+                if field == GroupRouteField::Url {
+                    paw.queue_group_test_url(&group, input.read(cx).value());
+                    if paw
                         .snapshot
                         .group_probe
                         .as_ref()
                         .is_some_and(|run| run.group == group)
-                    && let Some(desktop) = &paw.desktop
-                {
-                    desktop.invalidate_group_probe();
+                        && let Some(desktop) = &paw.desktop
+                    {
+                        desktop.invalidate_group_probe();
+                    }
                 }
                 cx.notify();
             }
@@ -5784,6 +5808,10 @@ type RouteDelayMap<'a> = std::collections::HashMap<&'a str, Option<u32>>;
 struct RouteDetails<'a> {
     kind: &'a str,
     udp: bool,
+    tfo: bool,
+    xudp: bool,
+    mptcp: bool,
+    smux: bool,
     current: Option<&'a str>,
 }
 
@@ -5815,6 +5843,10 @@ fn unambiguous_route_details(
             .or_insert(valid.then_some(RouteDetails {
                 kind,
                 udp: proxy.udp == Some(true),
+                tfo: proxy.tfo,
+                xudp: proxy.xudp,
+                mptcp: proxy.mptcp,
+                smux: proxy.smux,
                 current: proxy.now.as_deref().filter(|name| !name.trim().is_empty()),
             }));
     }
@@ -5926,6 +5958,60 @@ fn sort_route_members(
 #[cfg(any(target_os = "linux", windows))]
 fn route_matches(name: &str, normalized_query: &str) -> bool {
     normalized_query.is_empty() || name.to_lowercase().contains(normalized_query)
+}
+
+#[cfg(any(target_os = "linux", windows))]
+fn route_matches_rich(
+    name: &str,
+    normalized_query: &str,
+    delay_ms: Option<u32>,
+    probe_failed: bool,
+    details: Option<RouteDetails<'_>>,
+) -> bool {
+    if normalized_query.is_empty() {
+        return true;
+    }
+    let lower = name.to_lowercase();
+    normalized_query.split_whitespace().all(|token| {
+        if let Some(rest) = token.strip_prefix("delay<=")
+            && let Ok(limit) = rest.parse::<u32>()
+        {
+            return delay_ms.is_some_and(|ms| ms <= limit);
+        }
+        if let Some(rest) = token.strip_prefix("delay<")
+            && let Ok(limit) = rest.parse::<u32>()
+        {
+            return delay_ms.is_some_and(|ms| ms < limit);
+        }
+        if let Some(rest) = token.strip_prefix("delay>=")
+            && let Ok(limit) = rest.parse::<u32>()
+        {
+            return delay_ms.is_some_and(|ms| ms >= limit);
+        }
+        if let Some(rest) = token.strip_prefix("delay>")
+            && let Ok(limit) = rest.parse::<u32>()
+        {
+            return delay_ms.is_some_and(|ms| ms > limit);
+        }
+        if let Some(rest) = token.strip_prefix("delay=") {
+            return match rest {
+                "timeout" | "error" => probe_failed,
+                "untested" => delay_ms.is_none() && !probe_failed,
+                _ => rest
+                    .parse::<u32>()
+                    .ok()
+                    .is_some_and(|exact| delay_ms == Some(exact)),
+            };
+        }
+        if let Some(proto) = token
+            .strip_prefix("type=")
+            .or_else(|| token.strip_prefix("proto="))
+            .filter(|p| !p.is_empty())
+        {
+            return details.is_some_and(|d| d.kind.to_lowercase().contains(proto));
+        }
+        lower.contains(token)
+    })
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -7316,6 +7402,63 @@ mod tests {
         assert!(route_matches("ÉTÉ", "été"));
         assert!(route_matches("名称", ""));
         assert!(!route_matches("上海", "南京"));
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", windows))]
+    fn route_rich_filter_supports_delay_protocol_and_name_predicates() {
+        use super::{RouteDetails, route_matches_rich};
+        let vmess = Some(RouteDetails {
+            kind: "VMess",
+            udp: true,
+            tfo: false,
+            xudp: false,
+            mptcp: false,
+            smux: false,
+            current: None,
+        });
+        assert!(route_matches_rich(
+            "香港 01",
+            "delay<200 type=vmess 香港",
+            Some(120),
+            false,
+            vmess
+        ));
+        assert!(!route_matches_rich(
+            "香港 01",
+            "delay<100",
+            Some(120),
+            false,
+            vmess
+        ));
+        assert!(route_matches_rich(
+            "香港 01",
+            "delay=timeout",
+            None,
+            true,
+            vmess
+        ));
+        assert!(!route_matches_rich(
+            "香港 01",
+            "delay=timeout",
+            None,
+            false,
+            vmess
+        ));
+        assert!(route_matches_rich(
+            "香港 01",
+            "delay=untested proto=vmess",
+            None,
+            false,
+            vmess
+        ));
+        assert!(!route_matches_rich(
+            "香港 01",
+            "type=trojan",
+            Some(50),
+            false,
+            vmess
+        ));
     }
 
     #[test]

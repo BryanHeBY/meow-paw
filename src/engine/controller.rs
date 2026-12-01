@@ -14,6 +14,18 @@ pub struct Proxy {
     pub alive: Option<bool>,
     pub udp: Option<bool>,
     #[serde(default)]
+    pub tfo: bool,
+    #[serde(default)]
+    pub xudp: bool,
+    #[serde(default)]
+    pub mptcp: bool,
+    #[serde(default)]
+    pub smux: bool,
+    #[serde(default)]
+    pub fixed: Option<String>,
+    #[serde(default, rename = "testUrl")]
+    pub test_url: Option<String>,
+    #[serde(default)]
     pub history: Vec<DelaySample>,
 }
 
@@ -189,7 +201,7 @@ fn optional_network<'de, D: serde::Deserializer<'de>>(
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RoutingMode {
     Rule,
@@ -406,6 +418,19 @@ impl Controller {
         let reply = request
             .send_json(serde_json::json!({"name": member}))
             .map_err(http_error)?;
+        if reply.status().as_u16() != 204 {
+            return Err(ControllerError::Status(reply.status().as_u16()));
+        }
+        Ok(())
+    }
+
+    pub fn unfix_proxy(&self, group: &str) -> Result<(), ControllerError> {
+        let url = self.endpoint(&["proxies", group, "fixed"]);
+        let mut request = self.agent.delete(url.as_str());
+        if !self.secret.is_empty() {
+            request = request.header("Authorization", format!("Bearer {}", self.secret));
+        }
+        let reply = request.call().map_err(http_error)?;
         if reply.status().as_u16() != 204 {
             return Err(ControllerError::Status(reply.status().as_u16()));
         }
@@ -1126,6 +1151,33 @@ mod tests {
             }
         );
         assert_eq!(c.version().unwrap().version, "");
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn parses_proxy_capabilities_and_calls_unfix_endpoint() {
+        let (c, worker) = fixture(vec![
+            (
+                "GET /proxies HTTP/",
+                r#"{"proxies":{"NodeA":{"type":"Vless","udp":true,"tfo":true,"xudp":true,"mptcp":true,"smux":true},"Auto":{"type":"URLTest","all":["NodeA"],"now":"NodeA","fixed":"NodeA","testUrl":"https://example.invalid/204"}}}"#,
+            ),
+            ("GET /providers/proxies HTTP/", r#"{"providers":{}}"#),
+            ("DELETE /proxies/Auto/fixed HTTP/", "!"),
+            ("DELETE /proxies/Auto/fixed HTTP/", "missing"),
+        ]);
+        let inv = c.inventory().unwrap();
+        let node = &inv.nodes[0].proxy;
+        assert!(node.tfo && node.xudp && node.mptcp && node.smux);
+        assert_eq!(inv.groups["Auto"].fixed.as_deref(), Some("NodeA"));
+        assert_eq!(
+            inv.groups["Auto"].test_url.as_deref(),
+            Some("https://example.invalid/204")
+        );
+        c.unfix_proxy("Auto").unwrap();
+        assert!(matches!(
+            c.unfix_proxy("Auto"),
+            Err(ControllerError::Status(404))
+        ));
         worker.join().unwrap();
     }
 }

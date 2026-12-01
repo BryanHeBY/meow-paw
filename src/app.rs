@@ -957,6 +957,12 @@ enum Command {
         group: String,
         member: String,
     },
+    UnfixProxy {
+        epoch: u64,
+        selector_revision: u64,
+        mode: RoutingMode,
+        group: String,
+    },
     SetMode(RoutingMode),
     SetOwnedMode {
         epoch: u64,
@@ -1102,6 +1108,21 @@ impl Desktop {
             mode,
             group,
             member,
+        })
+    }
+
+    pub fn unfix_proxy(
+        &self,
+        epoch: u64,
+        selector_revision: u64,
+        mode: RoutingMode,
+        group: String,
+    ) -> io::Result<()> {
+        self.send(Command::UnfixProxy {
+            epoch,
+            selector_revision,
+            mode,
+            group,
         })
     }
 
@@ -1844,6 +1865,40 @@ fn run(
                             cancelled(),
                         ) {
                             confirm_selected_route(&mut s, &group, &member, selected);
+                            s.revision = s.revision.wrapping_add(1);
+                        }
+                    }
+                    telemetry.invalidate();
+                }
+            }
+            Ok(Command::UnfixProxy {
+                epoch,
+                selector_revision,
+                mode,
+                group,
+            }) => {
+                if let Some(active) = &session {
+                    let submitted = dispatch_route_selection(
+                        snapshot,
+                        generation,
+                        epoch,
+                        selector_revision,
+                        mode,
+                        cancelled,
+                        || active.controller.unfix_proxy(&group),
+                    );
+                    if submitted {
+                        let refreshed = active.controller.inventory().ok().map(Arc::new);
+                        let mut s = snapshot.lock().expect("snapshot poisoned");
+                        if route_selection_current(
+                            &s,
+                            generation,
+                            epoch,
+                            selector_revision,
+                            mode,
+                            cancelled(),
+                        ) {
+                            retain_inventory(&mut s, refreshed);
                             s.revision = s.revision.wrapping_add(1);
                         }
                     }
