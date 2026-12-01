@@ -142,7 +142,14 @@ impl SavedSubscription {
     }
 
     pub fn fetch_latest(&self) -> Result<Download, crate::subscription::DownloadError> {
-        crate::subscription::fetch(&self.url)
+        self.fetch_latest_via_proxy(None)
+    }
+
+    pub fn fetch_latest_via_proxy(
+        &self,
+        proxy_port: Option<u16>,
+    ) -> Result<Download, crate::subscription::DownloadError> {
+        crate::subscription::fetch_via_proxy(&self.url, proxy_port)
     }
 }
 
@@ -338,7 +345,15 @@ impl SubscriptionStore {
         &mut self,
         id: SubscriptionId,
     ) -> Result<RefreshedSubscription, RefreshError> {
-        self.refresh_saved_with(id, SavedSubscription::fetch_latest)
+        self.refresh_saved_via_proxy(id, None)
+    }
+
+    pub fn refresh_saved_via_proxy(
+        &mut self,
+        id: SubscriptionId,
+        proxy_port: Option<u16>,
+    ) -> Result<RefreshedSubscription, RefreshError> {
+        self.refresh_saved_with(id, |saved| saved.fetch_latest_via_proxy(proxy_port))
     }
 
     fn refresh_saved_with(

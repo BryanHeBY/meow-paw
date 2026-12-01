@@ -85,6 +85,10 @@ struct Selections {
     home_route_sort: HomeRouteSort,
     #[serde(skip_serializing_if = "Option::is_none")]
     proxy_columns: Option<u8>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    profile_order: Vec<PathBuf>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    subscription_use_proxy: bool,
     #[serde(skip_serializing_if = "proxy_groups::GroupPreferences::is_empty")]
     proxy_groups: proxy_groups::GroupPreferences,
 }
@@ -135,6 +139,7 @@ impl Preferences {
                     .iter()
                     .chain(&value.profile)
                     .chain(&value.profiles)
+                    .chain(&value.profile_order)
                     .any(|p| !p.is_absolute())
                 {
                     return Err(io::Error::new(
@@ -294,6 +299,75 @@ impl Preferences {
         })
     }
 
+    pub fn subscription_use_proxy(&self) -> bool {
+        self.selected.subscription_use_proxy
+    }
+
+    pub fn set_subscription_use_proxy(&mut self, enabled: bool) -> io::Result<()> {
+        self.persist(|next| {
+            next.subscription_use_proxy = enabled;
+            Ok(())
+        })
+    }
+
+    pub fn ordered_profiles(&self, selected: Option<&PathBuf>, extras: &[PathBuf]) -> Vec<PathBuf> {
+        let mut known = self.selected.profiles.clone();
+        if let Some(path) = selected
+            && !known.contains(path)
+        {
+            known.insert(0, path.clone());
+        }
+        for path in extras {
+            if !known.contains(path) {
+                known.push(path.clone());
+            }
+        }
+        if self.selected.profile_order.is_empty() {
+            return known;
+        }
+        let mut ordered = Vec::with_capacity(known.len());
+        for path in &self.selected.profile_order {
+            if known.contains(path) && !ordered.contains(path) {
+                ordered.push(path.clone());
+            }
+        }
+        for path in known {
+            if !ordered.contains(&path) {
+                ordered.push(path);
+            }
+        }
+        ordered
+    }
+
+    pub fn move_profile(
+        &mut self,
+        visible_order: &[PathBuf],
+        source: &Path,
+        target: &Path,
+    ) -> io::Result<()> {
+        if source == target {
+            return Ok(());
+        }
+        let mut order: Vec<PathBuf> = visible_order
+            .iter()
+            .filter(|p| p.is_absolute())
+            .cloned()
+            .collect();
+        let Some(from) = order.iter().position(|p| p == source) else {
+            return Ok(());
+        };
+        let Some(to) = order.iter().position(|p| p == target) else {
+            return Ok(());
+        };
+        let item = order.remove(from);
+        order.insert(to, item);
+        order.truncate(PROFILE_LIMIT * 2);
+        self.persist(|next| {
+            next.profile_order = order;
+            Ok(())
+        })
+    }
+
     pub fn remember(&mut self, engine: bool, path: &Path) -> io::Result<()> {
         self.remember_checked(engine, path, || Ok(()))
     }
@@ -362,6 +436,7 @@ impl Preferences {
     pub fn forget_profile(&mut self, path: &Path) -> io::Result<()> {
         self.persist(|next| {
             next.profiles.retain(|candidate| candidate != path);
+            next.profile_order.retain(|candidate| candidate != path);
             next.proxy_groups.remove_profile(path);
             if next.profile.as_deref() == Some(path) {
                 next.profile = None;
@@ -380,6 +455,7 @@ impl Preferences {
                 ));
             }
             next.profiles.retain(|candidate| candidate != path);
+            next.profile_order.retain(|candidate| candidate != path);
             next.proxy_groups.remove_profile(path);
             Ok(())
         })
@@ -1080,6 +1156,30 @@ mod tests {
         assert_eq!(
             Preferences::open(file).unwrap().resolve(None, None).1,
             Some(path)
+        );
+    }
+
+    #[test]
+    fn profile_order_and_proxy_update_preference_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("preferences.json");
+        let a = dir.path().join("a.yaml");
+        let b = dir.path().join("b.yaml");
+        let c = dir.path().join("c.yaml");
+        let mut prefs = Preferences::open(file.clone()).unwrap();
+        prefs.remember(false, &a).unwrap();
+        prefs.remember(false, &b).unwrap();
+        prefs.remember(false, &c).unwrap();
+        let initial = prefs.ordered_profiles(None, &[]);
+        assert_eq!(initial, vec![a.clone(), b.clone(), c.clone()]);
+        prefs.move_profile(&initial, &c, &a).unwrap();
+        prefs.set_subscription_use_proxy(true).unwrap();
+
+        let reopened = Preferences::open(file).unwrap();
+        assert!(reopened.subscription_use_proxy());
+        assert_eq!(
+            reopened.ordered_profiles(None, &[]),
+            vec![c.clone(), a.clone(), b.clone()]
         );
     }
 }

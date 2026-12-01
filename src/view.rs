@@ -698,6 +698,8 @@ pub struct Paw {
     local_yaml_import: local_yaml_import::State,
     file_picker_task: Option<Task<()>>,
     profile_editor: profile_editor::State,
+    profile_select_mode: bool,
+    selected_profiles: std::collections::HashSet<PathBuf>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     show_runtime_settings: Option<u64>,
     language_save_failed: bool,
@@ -855,14 +857,20 @@ fn subscribe_rule_filter(input: &Entity<InputState>, cx: &mut Context<Paw>) -> S
 }
 
 fn subscribe_subscription_url(input: &Entity<InputState>, cx: &mut Context<Paw>) -> Subscription {
-    cx.subscribe(input, |paw: &mut Paw, _, event, cx| {
-        if matches!(event, InputEvent::Change) {
+    cx.subscribe(input, |paw: &mut Paw, _, event, cx| match event {
+        InputEvent::Change => {
             paw.subscription_url_revision = paw.subscription_url_revision.wrapping_add(1);
             if paw.subscription_notice == Some(Message::InvalidSubscriptionUrl) {
                 paw.subscription_notice = None;
             }
             cx.notify();
         }
+        InputEvent::PressEnter {
+            secondary: false, ..
+        } if paw.subscription_entry_open && !paw.subscription_busy => {
+            paw.import_subscription(cx);
+        }
+        _ => {}
     })
 }
 
@@ -1220,6 +1228,8 @@ pub fn open(
             local_yaml_import: local_yaml_import::State::default(),
             file_picker_task: None,
             profile_editor: Default::default(),
+            profile_select_mode: false,
+            selected_profiles: Default::default(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             show_runtime_settings: None,
             language_save_failed: false,
@@ -2701,6 +2711,13 @@ impl Paw {
         .detach();
     }
 
+    fn subscription_proxy_port(&self) -> Option<u16> {
+        self.preferences
+            .subscription_use_proxy()
+            .then(|| self.state().1)
+            .flatten()
+    }
+
     fn import_subscription(&mut self, cx: &mut Context<Self>) {
         if self.subscription_busy {
             return;
@@ -2721,6 +2738,7 @@ impl Paw {
             return;
         }
         let revision = self.subscription_url_revision;
+        let proxy_port = self.subscription_proxy_port();
         self.subscription_busy = true;
         self.subscription_busy_message = Message::DownloadingSubscription;
         self.subscription_notice = None;
@@ -2729,8 +2747,8 @@ impl Paw {
             let mut result = Some(
                 cx.background_executor()
                     .spawn(async move {
-                        let candidate =
-                            subscription::fetch(&url).map_err(subscription_download_feedback)?;
+                        let candidate = subscription::fetch_via_proxy(&url, proxy_port)
+                            .map_err(subscription_download_feedback)?;
                         let mut store = SubscriptionStore::new(dir);
                         let id = store
                             .import(&url, candidate, RefreshPolicy::default())
@@ -2864,6 +2882,7 @@ impl Paw {
         let was_active = self.desktop.as_ref().is_some_and(|desktop| {
             desktop.snapshot().profile.as_deref() == Some(store.record_path(id).as_path())
         });
+        let proxy_port = self.subscription_proxy_port();
         self.subscription_busy = true;
         self.subscription_busy_message = Message::DownloadingSubscription;
         self.subscription_notice = None;
@@ -2871,7 +2890,7 @@ impl Paw {
         cx.spawn(async move |weak, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { subscription_batch::refresh_saved(&mut store, id) })
+                .spawn(async move { subscription_batch::refresh_saved(&mut store, id, proxy_port) })
                 .await;
             let admission = weak.update(cx, |paw, cx| {
                 let notice = match result {

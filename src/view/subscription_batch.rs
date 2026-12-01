@@ -21,14 +21,17 @@ struct Item {
 pub(super) fn refresh_saved(
     store: &mut SubscriptionStore,
     id: SubscriptionId,
+    proxy_port: Option<u16>,
 ) -> Result<RefreshedSubscription, Message> {
-    store.refresh_saved(id).map_err(|error| match error {
-        RefreshError::Read(_) => Message::SubscriptionReadFailed,
-        RefreshError::Download(error) => subscription_download_feedback(error),
-        RefreshError::Save(error) => {
-            subscription_write_feedback(error, Message::SubscriptionRefreshSaveFailed)
-        }
-    })
+    store
+        .refresh_saved_via_proxy(id, proxy_port)
+        .map_err(|error| match error {
+            RefreshError::Read(_) => Message::SubscriptionReadFailed,
+            RefreshError::Download(error) => subscription_download_feedback(error),
+            RefreshError::Save(error) => {
+                subscription_write_feedback(error, Message::SubscriptionRefreshSaveFailed)
+            }
+        })
 }
 
 impl Progress {
@@ -140,9 +143,6 @@ impl Paw {
     }
 
     fn refresh_subscription_batch(&mut self, cx: &mut Context<Self>) {
-        if !self.can_batch_refresh() {
-            return;
-        }
         let Some(dir) = self.preferences.subscription_dir() else {
             return;
         };
@@ -154,9 +154,22 @@ impl Paw {
             .filter_map(|path| store.id_for_record(path))
             .filter(|&id| seen.insert(id))
             .collect();
-        if ids.is_empty() {
+        self.refresh_subscription_ids(ids, cx);
+    }
+
+    pub(super) fn refresh_subscription_ids(
+        &mut self,
+        ids: Vec<SubscriptionId>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_batch_refresh() || ids.is_empty() {
             return;
         }
+        let Some(dir) = self.preferences.subscription_dir() else {
+            return;
+        };
+        let store = SubscriptionStore::new(dir);
+        let proxy_port = self.subscription_proxy_port();
         let items = ids
             .iter()
             .map(|&id| Item {
@@ -206,7 +219,7 @@ impl Paw {
                         let result = if cancelled.load(Ordering::Acquire) {
                             None
                         } else {
-                            Some(refresh_saved(&mut store, id))
+                            Some(refresh_saved(&mut store, id, proxy_port))
                         };
                         (store, result)
                     })

@@ -95,8 +95,18 @@ fn parse_user_info(header: &str) -> Option<SubscriptionUserInfo> {
 }
 
 pub fn fetch(input: &str) -> Result<Download, DownloadError> {
+    fetch_via_proxy(input, None)
+}
+
+pub fn fetch_via_proxy(input: &str, proxy_port: Option<u16>) -> Result<Download, DownloadError> {
     let url = parse_url(input)?;
-    let agent = fetch_client_builder().build().into();
+    let mut builder = fetch_client_builder();
+    if let Some(port) = proxy_port {
+        let proxy = ureq::Proxy::new(&format!("http://127.0.0.1:{port}"))
+            .map_err(|_| DownloadError::Request)?;
+        builder = builder.proxy(Some(proxy));
+    }
+    let agent = builder.build().into();
     fetch_with(&agent, &url)
 }
 
@@ -282,5 +292,9 @@ mod tests {
             assert!(matches!(parse_url(url), Err(DownloadError::InvalidUrl)));
         }
         assert!(parse_url(" https://example.com/?token=password ").is_ok());
+        assert!(matches!(
+            fetch_via_proxy("http://example.com/sub", Some(7890)),
+            Err(DownloadError::InvalidUrl)
+        ));
     }
 }

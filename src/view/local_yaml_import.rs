@@ -149,7 +149,7 @@ impl Paw {
         .detach();
     }
 
-    fn import_yaml_copies(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn import_yaml_copies(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         if paths.is_empty() || self.local_yaml_import.busy() || self.quit_pending() {
             return;
         }
