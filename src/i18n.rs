@@ -249,6 +249,19 @@ pub enum Message {
     ImportYamlDetail,
     SubscriptionDetail,
     LocalProfileSource,
+    EditLocalProfile,
+    EditLocalProfileWarning,
+    EditLocalProfileOpenFailed,
+    EditLocalProfileLoading,
+    EditLocalProfileValidate,
+    EditLocalProfileValid,
+    EditLocalProfileInvalid,
+    EditLocalProfileConflict,
+    EditLocalProfileSave,
+    EditLocalProfileSaving,
+    EditLocalProfileSaved,
+    EditLocalProfileSaveFailed,
+    EditLocalProfileClose,
     RuntimeSettings,
     ShowRuntimeSettings,
     HideRuntimeSettings,
@@ -901,6 +914,27 @@ fn english(key: Message) -> &'static str {
         Message::SubscriptionProviderInterval => "Provider suggests",
         Message::SubscriptionDetail => "HTTPS subscription",
         Message::LocalProfileSource => "Local YAML file",
+        Message::EditLocalProfile => "Edit imported YAML",
+        Message::EditLocalProfileWarning => {
+            "Only this imported copy is edited. The original file and running settings are unchanged. The editor may show private values."
+        }
+        Message::EditLocalProfileOpenFailed => "Could not open this imported YAML copy.",
+        Message::EditLocalProfileLoading => "Opening imported YAML…",
+        Message::EditLocalProfileValidate => "Validate YAML",
+        Message::EditLocalProfileValid => "YAML passed Paw validation. Nothing has been saved.",
+        Message::EditLocalProfileInvalid => {
+            "This YAML is invalid or uses settings Paw cannot manage."
+        }
+        Message::EditLocalProfileConflict => {
+            "The file changed after you opened it. Close and reopen it before overwriting anything."
+        }
+        Message::EditLocalProfileSave => "Save copy",
+        Message::EditLocalProfileSaving => "Checking imported YAML…",
+        Message::EditLocalProfileSaved => {
+            "Imported YAML saved. Reload the profile to use the changes."
+        }
+        Message::EditLocalProfileSaveFailed => "The imported YAML could not be saved.",
+        Message::EditLocalProfileClose => "Close editor",
         Message::RuntimeSettings => "Runtime settings",
         Message::ShowRuntimeSettings => "View runtime settings",
         Message::HideRuntimeSettings => "Hide runtime settings",
@@ -1341,6 +1375,23 @@ fn chinese(key: Message) -> &'static str {
         Message::SubscriptionProviderInterval => "提供者建议",
         Message::SubscriptionDetail => "HTTPS 订阅",
         Message::LocalProfileSource => "本地 YAML 文件",
+        Message::EditLocalProfile => "编辑导入的 YAML",
+        Message::EditLocalProfileWarning => {
+            "仅编辑此导入副本，不修改原文件或运行中的配置。编辑器可能显示此副本中的私密内容。"
+        }
+        Message::EditLocalProfileOpenFailed => "无法打开此导入的 YAML 副本。",
+        Message::EditLocalProfileLoading => "正在打开导入的 YAML…",
+        Message::EditLocalProfileValidate => "验证 YAML",
+        Message::EditLocalProfileValid => "已通过 Paw 的 YAML 检查，尚未保存。",
+        Message::EditLocalProfileInvalid => "YAML 无效，或使用了 Paw 无法管理的设置。",
+        Message::EditLocalProfileConflict => {
+            "打开后文件已被更改。请关闭并重新打开，不会覆盖他人的修改。"
+        }
+        Message::EditLocalProfileSave => "保存副本",
+        Message::EditLocalProfileSaving => "正在检查导入的 YAML…",
+        Message::EditLocalProfileSaved => "已保存导入的 YAML。重新加载配置后才会生效。",
+        Message::EditLocalProfileSaveFailed => "无法保存导入的 YAML。",
+        Message::EditLocalProfileClose => "关闭编辑器",
         Message::RuntimeSettings => "运行设置",
         Message::ShowRuntimeSettings => "查看运行设置",
         Message::HideRuntimeSettings => "收起运行设置",

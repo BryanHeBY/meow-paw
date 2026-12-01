@@ -9,7 +9,7 @@ publish = false
 default = []
 desktop = ["dep:gpui-kit", "dep:unicode-segmentation", "dep:zbus", "dep:tray-icon"]
 visual-test = ["desktop", "gpui-kit/test-support"]
-macos-proxy-preview = ["dep:libc"]
+macos-proxy-preview = []
 
 [[bin]]
 name = "meow-paw"
@@ -35,7 +35,7 @@ libc = "0.2"
 zbus = { version = "5.19", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = { version = "0.2", optional = true }
+libc = "0.2"
 tray-icon = { version = "=0.25.1", default-features = false, optional = true }
 
 [target.'cfg(windows)'.dependencies]

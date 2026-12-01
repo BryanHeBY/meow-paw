@@ -30,6 +30,7 @@ mod home_routes;
 #[cfg(any(target_os = "linux", windows))]
 use crate::preferences::ProxyOrder;
 mod local_yaml_import;
+mod profile_editor;
 mod profiles_layout;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod profiles_runtime;
@@ -695,6 +696,7 @@ pub struct Paw {
     file_picker: file_picker::Picker,
     local_yaml_import: local_yaml_import::State,
     file_picker_task: Option<Task<()>>,
+    profile_editor: profile_editor::State,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     show_runtime_settings: Option<u64>,
     language_save_failed: bool,
@@ -1188,6 +1190,7 @@ pub fn open(
             file_picker: file_picker::Picker::default(),
             local_yaml_import: local_yaml_import::State::default(),
             file_picker_task: None,
+            profile_editor: Default::default(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             show_runtime_settings: None,
             language_save_failed: false,
@@ -3183,6 +3186,7 @@ impl Paw {
             .gap_3()
             .child(toolbar)
             .children(self.file_picker_status(file_picker::Kind::Profile))
+            .children(self.local_profile_editor_panel(cx))
             .children(self.subscription_batch_summary(cx));
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
@@ -3708,6 +3712,9 @@ impl Paw {
                                     )
                                 },
                             )
+                            .when(subscription.is_none(), |el| {
+                                el.children(self.edit_local_profile_action(profile, &name, cx))
+                            })
                             .when_some(subscription, |el, id| {
                                 el.children(self.subscription_schedule_action(id, profile, &name, cx))
                             })

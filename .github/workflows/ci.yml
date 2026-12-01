@@ -70,7 +70,8 @@ jobs:
             profiles_distinguishes_no_profiles_from_filtered_out_profiles \
             runtime_settings_require_opt_in_and_close_when_session_changes \
             subscription_batch_reports_each_result_and_can_stop_pending_items \
-            scheduler_chooses_one_earliest_known_managed_record
+            scheduler_chooses_one_earliest_known_managed_record \
+            local_import_editor_has_explicit_save_and_cancel_does_not_write
 
       - name: Check native AppKit menu bar readiness
         if: runner.os == 'macOS'
