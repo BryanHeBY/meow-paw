@@ -5934,9 +5934,16 @@ impl Paw {
                                             .gap_1()
                                             .text_sm()
                                             .text_color(rgb(color))
-                                            .when(matches!(status, Status::Passed { .. }), |value| {
-                                                value.child(line_icon("icons/circle-check.svg", color, 13.))
-                                            })
+                                            .when(
+                                                matches!(status, Status::Passed { .. }),
+                                                |value| {
+                                                    value.child(line_icon(
+                                                        "icons/circle-check.svg",
+                                                        color,
+                                                        13.,
+                                                    ))
+                                                },
+                                            )
                                             .child(result_text(status)),
                                     )
                             },
