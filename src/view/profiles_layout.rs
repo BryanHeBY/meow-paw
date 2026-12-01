@@ -26,6 +26,18 @@ pub(super) fn profile_card(marker: u32) -> Div {
         .gap_1()
 }
 
+pub(super) fn metadata_row(icon: &'static str, label: impl Into<SharedString>) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_xs()
+        .text_color(rgb(FAINT))
+        .child(line_icon(icon, FAINT, 13.))
+        .child(div().min_w_0().truncate().child(label.into()))
+}
+
 pub(super) struct Layout {
     columns: usize,
 }

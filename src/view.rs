@@ -3180,7 +3180,13 @@ impl Paw {
                     .id(action_id("profile-card"))
                     .test_support()
                     .child(
-                        div().flex().items_center().gap_2().min_w_0().child(
+                        div().flex().items_center().gap_2().min_w_0()
+                        .child(line_icon(
+                            if subscription.is_some() { "icons/cloud-download.svg" } else { "icons/file-text.svg" },
+                            if confirmed_active { BLUE } else { FAINT },
+                            18.,
+                        ))
+                        .child(
                             div()
                                 .min_w_0()
                                 .flex_1()
@@ -3204,7 +3210,8 @@ impl Paw {
                             .child(self.locale.message(Message::SubscriptionDetail)),
                     ))
                     .when(subscription.is_some(), |card| {
-                        card.child(div().text_xs().text_color(rgb(FAINT)).child(
+                        card.child(profiles_layout::metadata_row(
+                            if unreadable { "icons/search-x.svg" } else { "icons/clock.svg" },
                             self.locale.message(if unreadable {
                                 Message::SubscriptionReadFailed
                             } else {
@@ -3212,7 +3219,7 @@ impl Paw {
                             }),
                         ))
                         .when_some(interval, |card, interval| {
-                            card.child(div().text_xs().text_color(rgb(FAINT)).child(interval))
+                            card.child(profiles_layout::metadata_row("icons/clock.svg", interval))
                         })
                     })
                     .when(self.subscription_rename.as_ref() == Some(profile), |card| {

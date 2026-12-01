@@ -20,6 +20,8 @@ gpui_kit::assets::icon_assets!(
         Square,
         ListFilter,
         Clock,
+        CloudDownload,
+        FileText,
         ArrowDownAZ,
         RadioTower,
         WifiOff,
