@@ -275,6 +275,7 @@ fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mu
             Download {
                 yaml: "proxies: [{name: Fixture, type: direct}]\n".into(),
                 suggested_interval_minutes: Some(120),
+                user_info: None,
             },
             RefreshPolicy::default(),
         )

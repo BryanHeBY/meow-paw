@@ -398,6 +398,20 @@ impl Locale {
         }
     }
 
+    pub fn subscription_usage(self, used: &str, total: &str) -> String {
+        match self {
+            Self::En => format!("Reported usage: {used} / {total}"),
+            Self::ZhCn => format!("订阅用量：{used} / {total}"),
+        }
+    }
+
+    pub fn subscription_expiry(self, date_utc: &str) -> String {
+        match self {
+            Self::En => format!("Expires: {date_utc} (UTC)"),
+            Self::ZhCn => format!("到期日期：{date_utc}（UTC）"),
+        }
+    }
+
     /// An explicit selection takes precedence even when it is unsupported.
     pub fn select(explicit: Option<&str>, system: Option<&str>) -> Self {
         explicit.or(system).map(Self::parse).unwrap_or(Self::En)

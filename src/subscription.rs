@@ -33,6 +33,65 @@ impl std::error::Error for DownloadError {}
 pub struct Download {
     pub yaml: String,
     pub suggested_interval_minutes: Option<u32>,
+    pub user_info: Option<SubscriptionUserInfo>,
+}
+
+/// Numeric provider metadata only. Never keep the original header text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SubscriptionUserInfo {
+    pub traffic: Option<TrafficUsage>,
+    pub expires_unix: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TrafficUsage {
+    pub used_bytes: u64,
+    pub total_bytes: u64,
+}
+
+fn parse_user_info(header: &str) -> Option<SubscriptionUserInfo> {
+    if header.len() > 2048 {
+        return None;
+    }
+    // Distinguish absent from malformed or duplicate values. Ambiguous fields
+    // must not override valid values or manufacture a quota/expiry.
+    let (mut upload, mut download, mut total, mut expire) = (None, None, None, None);
+    for field in header.split(';') {
+        let Some((name, value)) = field.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        let slot = match name.trim() {
+            "upload" => &mut upload,
+            "download" => &mut download,
+            "total" => &mut total,
+            "expire" => &mut expire,
+            _ => continue,
+        };
+        *slot = Some(
+            if slot.is_none() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+                value.parse::<u64>().ok()
+            } else {
+                None
+            },
+        );
+    }
+    let traffic = (|| {
+        let total_bytes = total.flatten().filter(|&bytes| bytes > 0)?;
+        let used_bytes = upload.flatten()?.checked_add(download.flatten()?)?;
+        Some(TrafficUsage {
+            used_bytes,
+            total_bytes,
+        })
+    })();
+    let expires_unix = expire
+        .flatten()
+        .and_then(|value| i64::try_from(value).ok())
+        .filter(|value| *value > 0 && time::OffsetDateTime::from_unix_timestamp(*value).is_ok());
+    (traffic.is_some() || expires_unix.is_some()).then_some(SubscriptionUserInfo {
+        traffic,
+        expires_unix,
+    })
 }
 
 pub fn fetch(input: &str) -> Result<Download, DownloadError> {
@@ -84,6 +143,12 @@ fn fetch_with(agent: &ureq::Agent, url: &Url) -> Result<Download, DownloadError>
         .and_then(|value| value.trim().parse::<u32>().ok())
         .filter(|hours| *hours > 0)
         .and_then(|hours| hours.checked_mul(60));
+    let mut user_info_headers = response.headers().get_all("subscription-userinfo").iter();
+    let user_info = user_info_headers
+        .next()
+        .filter(|_| user_info_headers.next().is_none())
+        .and_then(|value| value.to_str().ok())
+        .and_then(parse_user_info);
     let mut bytes = Vec::new();
     response
         .into_body()
@@ -102,6 +167,7 @@ fn fetch_with(agent: &ureq::Agent, url: &Url) -> Result<Download, DownloadError>
     Ok(Download {
         yaml,
         suggested_interval_minutes,
+        user_info,
     })
 }
 
@@ -152,6 +218,41 @@ mod tests {
         assert_eq!(result.suggested_interval_minutes, Some(120));
         let overflow = fixture("200 OK", "profile-update-interval: 4294967295\r\n", yaml).unwrap();
         assert_eq!(overflow.suggested_interval_minutes, None);
+    }
+
+    #[test]
+    fn only_valid_provider_reported_usage_and_expiry_are_captured() {
+        let yaml = "proxies: [{name: Fixture, type: direct}]";
+        let headers = "Subscription-Userinfo: upload=100; download=234; total=400; expire=1800000000; server=ignored\r\n";
+        let info = fixture("200 OK", headers, yaml).unwrap().user_info.unwrap();
+        assert_eq!(
+            info.traffic,
+            Some(TrafficUsage {
+                used_bytes: 334,
+                total_bytes: 400
+            })
+        );
+        assert_eq!(info.expires_unix, Some(1_800_000_000));
+        for (header, expiry) in [
+            ("upload=0; total=100", None),
+            ("upload=0; download=0; total=0; expire=0", None),
+            (
+                "upload=1; download=18446744073709551615; total=10; expire=1800000000",
+                Some(1_800_000_000),
+            ),
+            (
+                "upload=1; upload=2; download=0; total=10; expire=1800000000",
+                Some(1_800_000_000),
+            ),
+            ("expire=1800000000; expire=1900000000", None),
+            ("expire=9223372036854775807", None),
+        ] {
+            let info = parse_user_info(header);
+            assert_eq!(info.and_then(|info| info.traffic), None, "{header}");
+            assert_eq!(info.and_then(|info| info.expires_unix), expiry, "{header}");
+        }
+        assert!(fixture("200 OK", "Subscription-Userinfo: expire=1800000000\r\nSubscription-Userinfo: expire=1900000000\r\n", yaml)
+            .unwrap().user_info.is_none());
     }
 
     #[test]

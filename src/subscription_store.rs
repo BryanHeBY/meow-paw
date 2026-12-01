@@ -2,7 +2,7 @@
 
 use crate::{
     profile::{MAX_PROFILE_BYTES, Profile},
-    subscription::{Download, parse_url},
+    subscription::{Download, SubscriptionUserInfo, parse_url},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -49,7 +49,7 @@ impl std::str::FromStr for SubscriptionId {
     }
 }
 
-#[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RefreshPolicy {
     pub automatic: bool,
     pub interval_override_minutes: Option<u32>,
@@ -66,6 +66,17 @@ pub enum DisplayInterval {
 pub struct SubscriptionMetadata {
     pub name: Option<String>,
     pub interval: Option<DisplayInterval>,
+    pub user_info: Option<SubscriptionUserInfo>,
+}
+
+// Older readers reject unknown record keys but ignore unknown keys inside
+// policy. Keep metadata optional here so rollback can still load the profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+struct StoredPolicy {
+    #[serde(flatten)]
+    local: RefreshPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider_user_info: Option<SubscriptionUserInfo>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -80,7 +91,7 @@ pub struct SavedSubscription {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     yaml: String,
-    policy: RefreshPolicy,
+    policy: StoredPolicy,
     provider_interval_minutes: Option<u32>,
 }
 
@@ -90,11 +101,12 @@ impl SavedSubscription {
     }
 
     pub fn policy(&self) -> RefreshPolicy {
-        self.policy
+        self.policy.local
     }
 
     pub fn interval_minutes(&self) -> Option<u32> {
         self.policy
+            .local
             .interval_override_minutes
             .or(self.provider_interval_minutes)
     }
@@ -102,8 +114,10 @@ impl SavedSubscription {
     pub fn metadata(&self) -> SubscriptionMetadata {
         SubscriptionMetadata {
             name: self.name.as_deref().and_then(sanitize_name),
+            user_info: self.policy.provider_user_info,
             interval: self
                 .policy
+                .local
                 .interval_override_minutes
                 .map(DisplayInterval::Local)
                 .or_else(|| {
@@ -199,7 +213,10 @@ impl SubscriptionStore {
             incarnation: None,
             name: None,
             yaml: download.yaml,
-            policy,
+            policy: StoredPolicy {
+                local: policy,
+                provider_user_info: download.user_info,
+            },
             provider_interval_minutes: download.suggested_interval_minutes,
         };
         let _guard = self.write_guard()?;
@@ -224,7 +241,7 @@ impl SubscriptionStore {
         if record.url.len() > MAX_URL_BYTES
             || record.yaml.len() > MAX_PROFILE_BYTES
             || parse_url(&record.url).is_err()
-            || record.policy.interval_override_minutes == Some(0)
+            || record.policy.local.interval_override_minutes == Some(0)
             || record.provider_interval_minutes == Some(0)
         {
             return Err(invalid("Invalid subscription record"));
@@ -306,6 +323,7 @@ impl SubscriptionStore {
             ));
         }
         record.yaml = download.yaml;
+        record.policy.provider_user_info = download.user_info;
         record.provider_interval_minutes = download.suggested_interval_minutes;
         self.write(id, &record, commit)?;
         Ok(record)
@@ -618,6 +636,7 @@ mod tests {
         Download {
             yaml: yaml.to_owned(),
             suggested_interval_minutes: Some(minutes),
+            user_info: None,
         }
     }
 
@@ -667,6 +686,34 @@ mod tests {
     }
 
     #[test]
+    fn provider_usage_persists_and_missing_refresh_data_clears_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = SubscriptionStore::new(dir.path().into());
+        let mut initial = download(OLD, 60);
+        let info = SubscriptionUserInfo {
+            traffic: None,
+            expires_unix: Some(1_800_000_000),
+        };
+        initial.user_info = Some(info);
+        let id = store
+            .import(
+                "https://example.test/fixture",
+                initial,
+                RefreshPolicy::default(),
+            )
+            .unwrap();
+        let path = store.record_path(id);
+        assert_eq!(store.read(id).unwrap().metadata().user_info, Some(info));
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let old_policy: RefreshPolicy = serde_json::from_value(json["policy"].clone()).unwrap();
+        assert_eq!(old_policy, RefreshPolicy::default());
+        store.rename(id, "Renamed").unwrap();
+        assert_eq!(store.metadata(id).unwrap().user_info, Some(info));
+        store.refresh(id, download(NEW, 120)).unwrap();
+        assert_eq!(store.metadata(id).unwrap().user_info, None);
+    }
+
+    #[test]
     fn previous_reader_accepts_new_writes_and_round_trips() {
         // Exact SavedSubscription serialization schema at checked-out 503e1a7.
         #[derive(Serialize, Deserialize)]
@@ -681,17 +728,22 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let mut store = SubscriptionStore::new(dir.path().into());
+        let mut initial = download(OLD, 60);
+        initial.user_info = Some(SubscriptionUserInfo {
+            traffic: None,
+            expires_unix: Some(1_800_000_000),
+        });
         let id = store
-            .import(
-                "https://example.test/sub",
-                download(OLD, 60),
-                Default::default(),
-            )
+            .import("https://example.test/sub", initial, Default::default())
             .unwrap();
         let path = store.record_path(id);
         let old: PreviousRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
-        assert_eq!(store.read(id).unwrap().yaml(), OLD);
+        let restored = store.read(id).unwrap();
+        assert_eq!(restored.yaml(), OLD);
+        // A previous version can still use the config; its rewrite simply drops
+        // the fields it does not know. Do not substitute stale usage after that.
+        assert!(restored.metadata().user_info.is_none());
         store.rename(id, "New name").unwrap();
         let mut old_again: PreviousRecord =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
@@ -1036,7 +1088,7 @@ mod tests {
                 0 => latest.url = "https://example.test/changed".into(),
                 1 => latest.yaml = NEW.into(),
                 2 => latest.provider_interval_minutes = Some(120),
-                _ => latest.policy.automatic = true,
+                _ => latest.policy.local.automatic = true,
             }
             store.write(id, &latest, replace_record).unwrap();
             let before = fs::read(store.record_path(id)).unwrap();
@@ -1237,6 +1289,7 @@ mod tests {
         let missing = Download {
             yaml: OLD.into(),
             suggested_interval_minutes: None,
+            user_info: None,
         };
         let id = store
             .import(
@@ -1265,6 +1318,7 @@ mod tests {
                 Download {
                     yaml: NEW.into(),
                     suggested_interval_minutes: None,
+                    user_info: None,
                 },
             )
             .unwrap();

@@ -254,6 +254,7 @@ mod tests {
                 "mode: direct\nproxies: [{{name: {name}, type: direct}}]\nrules: ['MATCH,DIRECT']\n"
             ),
             suggested_interval_minutes: None,
+            user_info: None,
         }
     }
 

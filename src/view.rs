@@ -321,6 +321,22 @@ fn subscription_display_name(
         })
 }
 
+// Provider expiration timestamps are absolute; keep the displayed date in UTC.
+fn provider_date(timestamp: i64) -> Option<String> {
+    if timestamp <= 0 {
+        return None;
+    }
+    let date = time::OffsetDateTime::from_unix_timestamp(timestamp)
+        .ok()?
+        .date();
+    Some(format!(
+        "{:04}-{:02}-{:02}",
+        date.year(),
+        date.month() as u8,
+        date.day()
+    ))
+}
+
 // Only the card title is searchable; callers supply no paths or metadata fields.
 fn profile_name_matches(name: &str, query: &str) -> bool {
     name.to_lowercase().contains(&query.trim().to_lowercase())
@@ -3213,11 +3229,9 @@ impl Paw {
                 let has_live_action = live && apply_action.is_some();
                 let path_expanded = subscription.is_none()
                     && self.revealed_local_profile_path.as_deref() == Some(profile.as_path());
-                let interval = self
-                    .subscription_metadata
-                    .get(profile)
-                    .and_then(Option::as_ref)
-                    .and_then(|metadata| {
+                let metadata = self.subscription_metadata.get(profile).and_then(Option::as_ref);
+                let user_info = metadata.and_then(|metadata| metadata.user_info);
+                let interval = metadata.and_then(|metadata| {
                         metadata.interval.map(|interval| {
                             let (label, minutes) = match interval {
                                 DisplayInterval::Local(minutes) => {
@@ -3301,6 +3315,21 @@ impl Paw {
                         ))
                         .when_some(interval, |card, interval| {
                             card.child(profiles_layout::metadata_row("icons/clock.svg", interval))
+                        })
+                        .when_some(user_info.and_then(|info| info.traffic).filter(|usage| usage.total_bytes > 0), |card, usage| {
+                            card.child(profiles_layout::metadata_row(
+                                "icons/cloud-download.svg",
+                                self.locale.subscription_usage(
+                                    &bytes(usage.used_bytes),
+                                    &bytes(usage.total_bytes)
+                                ),
+                            ))
+                        })
+                        .when_some(user_info.and_then(|info| info.expires_unix).and_then(provider_date), |card, date| {
+                            card.child(profiles_layout::metadata_row(
+                                "icons/clock.svg",
+                                self.locale.subscription_expiry(&date),
+                            ))
                         })
                     })
                     .when(self.subscription_rename.as_ref() == Some(profile), |card| {
@@ -8237,7 +8266,6 @@ fn provider_quota_fraction(upload: u64, download: u64, total: u64) -> Option<f32
     (total > 0).then(|| upload.saturating_add(download).min(total) as f32 / total as f32)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn bytes(value: u64) -> String {
     if value < 1024 {
         return format!("{value} B");
@@ -8389,6 +8417,17 @@ mod tests {
     }
 
     #[test]
+    fn subscription_expiry_only_renders_known_utc_dates() {
+        assert_eq!(
+            super::provider_date(1_800_000_000).as_deref(),
+            Some("2027-01-15")
+        );
+        for value in [0, -1, i64::MAX] {
+            assert!(super::provider_date(value).is_none());
+        }
+    }
+
+    #[test]
     fn profile_card_border_distinguishes_pending_running_and_staged() {
         use super::{BLUE, GREEN, LINE, STREAM_UP, profile_card_border};
 
@@ -8411,6 +8450,7 @@ mod tests {
         let metadata = SubscriptionMetadata {
             name: Some("办公 Work".into()),
             interval: None,
+            user_info: None,
         };
         let names = [
             local_profile_display_name(Path::new("/private/secret/Home.yaml")),
@@ -8519,10 +8559,12 @@ mod tests {
         let old = Some(SubscriptionMetadata {
             name: None,
             interval: Some(DisplayInterval::Provider(60)),
+            user_info: None,
         });
         let new = Some(SubscriptionMetadata {
             name: Some("New name".into()),
             interval: Some(DisplayInterval::Provider(120)),
+            user_info: None,
         });
         let mut current = HashMap::from([(refreshed.clone(), new.clone()), (failed.clone(), None)]);
         merge_subscription_metadata(
@@ -8547,6 +8589,7 @@ mod tests {
         let mut metadata = super::SubscriptionMetadata {
             name: Some("Home".into()),
             interval: None,
+            user_info: None,
         };
         assert_eq!(
             super::subscription_display_name(super::Locale::En, id, Some(&metadata)),

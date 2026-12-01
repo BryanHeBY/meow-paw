@@ -915,6 +915,7 @@ mod tests {
                 Download {
                     yaml: "proxies: [{name: old, type: direct}]\n".into(),
                     suggested_interval_minutes: None,
+                    user_info: None,
                 },
                 Default::default(),
             )
@@ -976,6 +977,7 @@ mod tests {
                 Download {
                     yaml: "proxies: [{name: old, type: direct}]\n".into(),
                     suggested_interval_minutes: None,
+                    user_info: None,
                 },
                 Default::default(),
             )
