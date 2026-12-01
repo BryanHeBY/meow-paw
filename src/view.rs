@@ -4986,7 +4986,6 @@ fn chip(label: impl Into<SharedString>, foreground: u32, background: u32) -> Div
         .child(label.into())
 }
 
-#[cfg(any(target_os = "linux", windows))]
 fn compact_chip(label: impl Into<SharedString>, foreground: u32, background: u32) -> Div {
     chip(label, foreground, background).px_2().py(px(1.))
 }
