@@ -97,8 +97,10 @@ impl Paw {
         };
         Some(
             div()
-                .flex_basis(px(420.))
-                .flex_grow(1.)
+                // The toolbar stacks this row vertically. A flex basis here
+                // would reserve that many pixels of height, not width.
+                .w_full()
+                .flex_shrink_0()
                 .min_w_0()
                 .flex()
                 .flex_col()

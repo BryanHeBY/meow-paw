@@ -3117,10 +3117,10 @@ impl Paw {
             );
         }
         if profile_list_state(profiles.len(), 0) == ProfileListState::Empty {
-            page = page.child(empty_state(
+            page = page.child(div().id("profiles-empty").test_support().child(empty_state(
                 self.locale.message(Message::NoLocalProfiles),
                 self.locale.message(Message::ImportYamlDetail),
-            ));
+            )));
         } else {
             let query = self.profile_filter.read(cx).value();
             let total = profiles.len();
@@ -3143,9 +3143,11 @@ impl Paw {
                 })
                 .collect::<Vec<_>>();
             if profile_list_state(total, matching) == ProfileListState::NoMatches {
-                page = page.child(empty_state(
-                    self.locale.message(Message::NoMatchingProfiles),
-                    self.locale.message(Message::ProfileFilterDetail),
+                page = page.child(div().id("profiles-no-matches").test_support().child(
+                    empty_state(
+                        self.locale.message(Message::NoMatchingProfiles),
+                        self.locale.message(Message::ProfileFilterDetail),
+                    ),
                 ));
             }
             let cards = profiles.into_iter().map(|(profile, name)| {

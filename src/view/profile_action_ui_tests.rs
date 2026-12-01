@@ -462,7 +462,7 @@ fn profiles_first_viewport_keeps_drop_receiver_and_first_card_visible(cx: &mut T
                         <= toolbar.origin.y + toolbar.size.height
                 );
                 assert!(card.origin.y >= toolbar.origin.y + toolbar.size.height);
-                assert!(card.origin.y < px(if width == 1120. { 325. } else { 400. }));
+                assert!(card.origin.y < px(if width == 1120. { 325. } else { 400. }), "{locale:?} {width}px: toolbar {toolbar:?}, receiver {receiver:?}, card {card:?}");
                 assert!(card.origin.y + card.size.height <= px(738.));
                 // The notice may wrap differently across fonts/locales. Test
                 // the visible element itself and its position next to a live
@@ -771,11 +771,6 @@ fn profiles_distinguishes_no_profiles_from_filtered_out_profiles(cx: &mut TestAp
             ui.update(|window, cx| {
                 window.activate_window();
                 window.render_frame(cx);
-                let shows = |window: &gpui_kit::Window, message| {
-                    gpui_kit::base::test_support::texts(window)
-                        .iter()
-                        .any(|text| text.visible() && text.text() == locale.message(message))
-                };
                 let toolbar = window.find("profiles-toolbar");
                 assert!(toolbar.visible());
                 assert!(toolbar.bounds().origin.y + toolbar.bounds().size.height <= px(738.));
@@ -786,12 +781,12 @@ fn profiles_distinguishes_no_profiles_from_filtered_out_profiles(cx: &mut TestAp
                         input.set_value("fixture-does-not-match", window, cx);
                     });
                     window.render_frame(cx);
-                    assert!(shows(window, Message::NoMatchingProfiles));
-                    assert!(!shows(window, Message::NoLocalProfiles));
+                    assert!(window.find("profiles-no-matches").visible());
+                    assert!(window.try_find("profiles-empty").is_none());
                     assert!(window.try_find(card.clone()).is_none());
                 } else {
-                    assert!(shows(window, Message::NoLocalProfiles));
-                    assert!(!shows(window, Message::NoMatchingProfiles));
+                    assert!(window.find("profiles-empty").visible());
+                    assert!(window.try_find("profiles-no-matches").is_none());
                 }
             });
         }
