@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      windows_portable_native:
+        description: 'Run unpublished Windows x64 portable qualification on an isolated validation ref'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,6 +20,7 @@ concurrency:
 
 jobs:
   check:
+    if: github.event_name != 'workflow_dispatch'
     name: Rust checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -84,3 +91,54 @@ jobs:
           cargo +stable check --locked --features desktop,macos-proxy-preview --all-targets
           # Rejects before AuthorizationCreate; this cannot prompt or write host settings.
           cargo +stable test --locked --lib --features macos-proxy-preview system_proxy::macos_authorization::
+
+  private-windows-portable:
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_portable_native && github.repository == 'BryanHeBY/meow-paw' && startsWith(github.ref, 'refs/heads/test/paw-windows-portable-')
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      PRODUCT_COMMIT: 8613dabfe7f1c14b3623081c782dcc7353ab4987
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - name: Checkout isolated validation source
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - name: Checkout exact product and published core gitlink
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: 8613dabfe7f1c14b3623081c782dcc7353ab4987
+          path: product
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify source identity and select native toolchains
+        working-directory: product
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -cne $env:PRODUCT_COMMIT) { throw 'Wrong product commit' }
+          $gitlink = (git ls-tree HEAD vendor/meow-rs) -split '\s+'
+          if ($gitlink[0] -ne '160000' -or $gitlink[2] -cne (git -C vendor/meow-rs rev-parse HEAD)) { throw 'Wrong bundled core' }
+          if ((git status --porcelain) -or (git -C vendor/meow-rs status --porcelain)) { throw 'Dirty product source' }
+          Write-Host ('Product {0}; bundled core source {1}' -f $env:PRODUCT_COMMIT, $gitlink[2])
+          rustup toolchain install stable --profile minimal --no-self-update
+          python --version
+      - name: Verify portable archive contract with synthetic tests
+        working-directory: product
+        run: python -B -m unittest discover -s tests -p "test_package_windows.py"
+      - name: Build locked product and exact core, create and verify local ZIP
+        working-directory: product
+        shell: pwsh
+        run: |
+          python tools/build-with-core.py --jobs 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = Join-Path $env:RUNNER_TEMP 'paw-portable-8613dab-win-x64.zip'
+          python tools/package-windows.py create --output $zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/package-windows.py verify --source-root . $zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash -LiteralPath $zip -Algorithm SHA256
+      - name: Exercise first launch and ordinary close
+        shell: powershell
+        run: |
+          & ./tools/smoke-windows-portable.ps1 -Archive (Join-Path $env:RUNNER_TEMP 'paw-portable-8613dab-win-x64.zip') -ProductCommit $env:PRODUCT_COMMIT
+      # The baseline notice ZIP is for this job only. Never publish or upload it.
