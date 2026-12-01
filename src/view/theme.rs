@@ -57,7 +57,7 @@ impl Paw {
         }
     }
 
-    fn apply_theme(&self, cx: &mut Context<Self>) {
+    pub(super) fn apply_theme(&self, cx: &mut Context<Self>) {
         let p = self.chrome_palette();
         Theme::change(
             if p == DARK {

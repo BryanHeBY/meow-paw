@@ -22,6 +22,7 @@ struct ProxiesGroupsPanel {
     group_name: Entity<InputState>,
     group_kind: GroupKind,
     group_members: Entity<InputState>,
+    validation_error: Option<String>,
 }
 
 impl ProxiesGroupsPanel {
@@ -82,10 +83,18 @@ impl ProxiesGroupsPanel {
         let mut config = self.owner.read(cx).preferences.enhance_config().clone();
         config.custom_proxies = self.proxies.clone();
         config.custom_groups = self.groups.clone();
-        self.owner.update(cx, |paw, cx| {
-            paw.save_enhance_config(config, reapply, window, cx);
+        if let Err(err) = self.owner.read(cx).validate_enhance_config(&config) {
+            self.validation_error = Some(err);
+            cx.notify();
+            return;
+        }
+        self.validation_error = None;
+        let ok = self.owner.update(cx, |paw, cx| {
+            paw.save_enhance_config(config, reapply, window, cx)
         });
-        window.close_dialog(cx);
+        if ok {
+            window.close_dialog(cx);
+        }
     }
 }
 
@@ -366,22 +375,39 @@ impl Render for ProxiesGroupsPanel {
                         )
                     }),
             )
+            .when_some(self.validation_error.as_ref(), |el, err| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.error))
+                        .child(err.clone()),
+                )
+            })
     }
 }
 
 struct ProxyChainPanel {
     owner: Entity<Paw>,
     chain: ProxyChain,
+    validation_error: Option<String>,
 }
 
 impl ProxyChainPanel {
     fn save(&mut self, reapply: bool, window: &mut Window, cx: &mut Context<Self>) {
         let mut config = self.owner.read(cx).preferences.enhance_config().clone();
         config.proxy_chain = self.chain.clone();
-        self.owner.update(cx, |paw, cx| {
-            paw.save_enhance_config(config, reapply, window, cx);
+        if let Err(err) = self.owner.read(cx).validate_enhance_config(&config) {
+            self.validation_error = Some(err);
+            cx.notify();
+            return;
+        }
+        self.validation_error = None;
+        let ok = self.owner.update(cx, |paw, cx| {
+            paw.save_enhance_config(config, reapply, window, cx)
         });
-        window.close_dialog(cx);
+        if ok {
+            window.close_dialog(cx);
+        }
     }
 
     fn undo_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -402,6 +428,10 @@ impl Render for ProxyChainPanel {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(inv) = paw.snapshot.inventory.as_ref() {
             for node in &inv.nodes {
+                // Only inline local profile proxies can have dialer-proxy wired during YAML enhancement.
+                if node.origin != meow_paw::engine::controller::Origin::Local {
+                    continue;
+                }
                 let kind = node.proxy.kind.to_ascii_lowercase();
                 if !matches!(kind.as_str(), "direct" | "reject" | "rejectdrop" | "pass")
                     && !available_nodes.contains(&node.name)
@@ -602,6 +632,14 @@ impl Render for ProxyChainPanel {
                             }),
                     ),
             )
+            .when_some(self.validation_error.as_ref(), |el, err| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.error))
+                        .child(err.clone()),
+                )
+            })
     }
 }
 
@@ -641,6 +679,7 @@ impl Paw {
             group_name,
             group_kind: GroupKind::Select,
             group_members,
+            validation_error: None,
         });
         let title = locale.message(Message::EnhanceProxiesGroupsEditor);
         window.open_dialog(cx, move |dialog, _, _| {
@@ -653,7 +692,11 @@ impl Paw {
         let locale = self.locale;
         let owner = cx.entity();
         let chain = self.preferences.enhance_config().proxy_chain.clone();
-        let panel = cx.new(|_| ProxyChainPanel { owner, chain });
+        let panel = cx.new(|_| ProxyChainPanel {
+            owner,
+            chain,
+            validation_error: None,
+        });
         let title = locale.message(Message::EnhanceProxyChain);
         window.open_dialog(cx, move |dialog, _, _| {
             dialog::themed(dialog, title, px(640.), palette).child(panel.clone())

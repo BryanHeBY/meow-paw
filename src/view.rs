@@ -2772,6 +2772,7 @@ impl Paw {
             );
             match desktop {
                 Ok(desktop) => {
+                    desktop.set_enhance_config(self.preferences.enhance_config().clone());
                     self.desktop = Some(desktop);
                     self.remember_selection(true, &path);
                     self.binary = Some(path);

@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const LIMIT: u64 = 64 * 1024;
+const LIMIT: u64 = 2 * 1024 * 1024;
 const PROFILE_LIMIT: usize = 32;
 
 /// The language to use at the next launch. System is stored as a missing field.
@@ -673,6 +673,9 @@ impl Preferences {
             next.profiles.retain(|candidate| candidate != path);
             next.profile_order.retain(|candidate| candidate != path);
             next.proxy_groups.remove_profile(path);
+            next.enhance
+                .profile_merges
+                .retain(|key, _| Path::new(key) != path);
             if next.profile.as_deref() == Some(path) {
                 next.profile = None;
             }
@@ -692,6 +695,49 @@ impl Preferences {
             next.profiles.retain(|candidate| candidate != path);
             next.profile_order.retain(|candidate| candidate != path);
             next.proxy_groups.remove_profile(path);
+            next.enhance
+                .profile_merges
+                .retain(|key, _| Path::new(key) != path);
+            Ok(())
+        })
+    }
+
+    /// Atomically validate, merge, and persist restored backup preferences,
+    /// registering any restored local YAML profiles so they are not orphaned.
+    pub fn restore_from_bundle(
+        &mut self,
+        incoming: &serde_json::Map<String, serde_json::Value>,
+        restored_local_profiles: &[PathBuf],
+    ) -> io::Result<()> {
+        self.persist(|next| {
+            let mut merged = serde_json::to_value(&*next)
+                .map_err(io::Error::other)?
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            for (k, v) in incoming {
+                if matches!(
+                    k.as_str(),
+                    "engine" | "profile" | "profiles" | "profile_order"
+                ) {
+                    continue;
+                }
+                merged.insert(k.clone(), v.clone());
+            }
+            let mut validated: Selections =
+                serde_json::from_value(serde_json::Value::Object(merged)).map_err(|err| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("Backup preferences schema is invalid: {err}"),
+                    )
+                })?;
+            for path in restored_local_profiles {
+                let abs = std::path::absolute(path)?;
+                if !validated.profiles.contains(&abs) && validated.profiles.len() < PROFILE_LIMIT {
+                    validated.profiles.push(abs);
+                }
+            }
+            *next = validated;
             Ok(())
         })
     }
@@ -714,7 +760,8 @@ impl Preferences {
         let mut next = Self::open(file.clone())?.selected;
         mutate(&mut next)?;
         let raw = serde_json::to_vec_pretty(&next)?;
-        if raw.len() as u64 > LIMIT {
+        // Account for the trailing newline written below so a persisted file can always be reopened.
+        if (raw.len() as u64).saturating_add(1) > LIMIT {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Preferences exceed size limit",

@@ -2,7 +2,7 @@
 use super::*;
 use meow_paw::backup::{
     LocalBackupInfo, WebDavConfig, build_bundle, create_local_backup, delete_local_backup,
-    list_local_backups, restore_local_backup, webdav_test, webdav_upload,
+    list_local_backups, read_local_backup, restore_bundle_files, webdav_test, webdav_upload,
 };
 
 struct BackupDialogPanel {
@@ -12,6 +12,7 @@ struct BackupDialogPanel {
     webdav_url: Entity<InputState>,
     webdav_user: Entity<InputState>,
     webdav_pass: Entity<InputState>,
+    confirm_restore: Option<String>,
     status_text: Option<(String, bool)>,
     busy: bool,
 }
@@ -99,36 +100,83 @@ impl Render for BackupDialogPanel {
                                 .items_center()
                                 .gap_1()
                                 .child(
-                                    semantic_secondary_button(
-                                        palette,
-                                        ("backup-restore", index),
-                                        locale.message(Message::BackupRestore),
-                                    )
-                                    .disabled(self.busy)
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            let res = restore_local_backup(
-                                                &this.config_dir,
-                                                &fname_restore,
-                                            );
-                                            let msg = match res {
-                                                Ok(_) => Ok(Message::BackupRestored),
-                                                Err(_) => Err(Message::BackupFailed),
-                                            };
-                                            notice::report(
-                                                "backup-restore",
-                                                locale,
-                                                msg,
-                                                window,
-                                                cx,
-                                            );
-                                            this.status_text = Some(match msg {
-                                                Ok(m) => (locale.message(m).to_owned(), true),
-                                                Err(m) => (locale.message(m).to_owned(), false),
-                                            });
+                                    if self.confirm_restore.as_deref()
+                                        == Some(item.filename.as_str())
+                                    {
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                subscription_button(
+                                                    ("backup-restore-confirm", index),
+                                                    locale.message(Message::BackupRestore),
+                                                    true,
+                                                    cx,
+                                                )
+                                                .disabled(self.busy)
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.confirm_restore = None;
+                                                        let res =
+                                                            this.owner.update(cx, |paw, cx| {
+                                                                paw.restore_local_backup(
+                                                                    &this.config_dir,
+                                                                    &fname_restore,
+                                                                    window,
+                                                                    cx,
+                                                                )
+                                                            });
+                                                        let msg = match res {
+                                                            Ok(()) => Ok(Message::BackupRestored),
+                                                            Err(_) => Err(Message::BackupFailed),
+                                                        };
+                                                        notice::report(
+                                                            "backup-restore",
+                                                            locale,
+                                                            msg,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                        this.status_text = Some(match msg {
+                                                            Ok(m) => {
+                                                                (locale.message(m).to_owned(), true)
+                                                            }
+                                                            Err(m) => (
+                                                                locale.message(m).to_owned(),
+                                                                false,
+                                                            ),
+                                                        });
+                                                        cx.notify();
+                                                    },
+                                                )),
+                                            )
+                                            .child(
+                                                semantic_secondary_button(
+                                                    palette,
+                                                    ("backup-restore-cancel", index),
+                                                    locale.message(Message::CloseMatchingCancel),
+                                                )
+                                                .disabled(self.busy)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.confirm_restore = None;
+                                                    cx.notify();
+                                                })),
+                                            )
+                                            .into_any_element()
+                                    } else {
+                                        semantic_secondary_button(
+                                            palette,
+                                            ("backup-restore", index),
+                                            locale.message(Message::BackupRestore),
+                                        )
+                                        .disabled(self.busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.confirm_restore = Some(fname_restore.clone());
                                             cx.notify();
-                                        },
-                                    )),
+                                        }))
+                                        .into_any_element()
+                                    },
                                 )
                                 .child(
                                     semantic_secondary_button(
@@ -371,6 +419,7 @@ impl Paw {
             webdav_url,
             webdav_user,
             webdav_pass,
+            confirm_restore: None,
             status_text: None,
             busy: false,
         });
@@ -378,5 +427,44 @@ impl Paw {
         window.open_dialog(cx, move |dialog, _, _| {
             dialog::themed(dialog, title, px(600.), palette).child(panel.clone())
         });
+    }
+
+    pub(super) fn restore_local_backup(
+        &mut self,
+        config_dir: &Path,
+        filename: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<()> {
+        let bundle = read_local_backup(config_dir, filename)?;
+        let restored_locals = restore_bundle_files(config_dir, &bundle)?;
+        if let Some(incoming) = bundle.preferences.as_object() {
+            self.preferences
+                .restore_from_bundle(incoming, &restored_locals)?;
+        }
+        // Reload live in-memory state from restored preferences so UI and engine stay in sync.
+        let lang = self.preferences.language();
+        self.apply_language(lang, window, cx);
+        self.apply_theme(cx);
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if let Some(desktop) = &self.desktop {
+            desktop.set_enhance_config(self.preferences.enhance_config().clone());
+        }
+        self.media_unlock =
+            pages::unlock::MediaUnlockState::from_saved(self.preferences.unlock_media_results());
+        let saved_probe = self
+            .preferences
+            .default_probe_url()
+            .unwrap_or("")
+            .to_owned();
+        let saved_timeout = self.preferences.default_probe_timeout_ms().to_string();
+        self.default_probe_url_input.update(cx, |input, cx| {
+            input.set_value(saved_probe, window, cx);
+        });
+        self.default_probe_timeout_input.update(cx, |input, cx| {
+            input.set_value(saved_timeout, window, cx);
+        });
+        cx.notify();
+        Ok(())
     }
 }

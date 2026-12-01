@@ -195,8 +195,64 @@ pub fn parse_and_upgrade_bundle(raw: &[u8]) -> io::Result<BackupBundle> {
     Ok(bundle)
 }
 
+fn write_file_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("Target path has no parent directory"))?;
+    fs::create_dir_all(dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+    io::Write::write_all(&mut temp, data)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|err| err.error)?;
+    Ok(())
+}
+
+/// Atomically restore subscription JSONs and local YAML profiles from a bundle,
+/// returning the paths of restored local YAML profiles.
+pub fn restore_bundle_files(config_dir: &Path, bundle: &BackupBundle) -> io::Result<Vec<PathBuf>> {
+    fs::create_dir_all(config_dir)?;
+    if !bundle.subscriptions.is_empty() {
+        let sub_dir = config_dir.join("subscriptions");
+        fs::create_dir_all(&sub_dir)?;
+        for entry in &bundle.subscriptions {
+            if safe_entry_filename(&entry.filename) && entry.filename.ends_with(".json") {
+                write_file_atomic(&sub_dir.join(&entry.filename), entry.content.as_bytes())?;
+            }
+        }
+    }
+    let mut restored_local_profiles = Vec::new();
+    if !bundle.local_profiles.is_empty() {
+        let local_dir = config_dir.join("local-profiles");
+        fs::create_dir_all(&local_dir)?;
+        for entry in &bundle.local_profiles {
+            if safe_entry_filename(&entry.filename) && entry.filename.ends_with(".yaml") {
+                let target = local_dir.join(&entry.filename);
+                write_file_atomic(&target, entry.content.as_bytes())?;
+                restored_local_profiles.push(target);
+            }
+        }
+    }
+    Ok(restored_local_profiles)
+}
+
+pub fn read_local_backup(config_dir: &Path, filename: &str) -> io::Result<BackupBundle> {
+    if !safe_entry_filename(filename) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid backup filename",
+        ));
+    }
+    let path = backups_dir(config_dir).join(filename);
+    let mut raw = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_BACKUP_BYTES + 1)
+        .read_to_end(&mut raw)?;
+    parse_and_upgrade_bundle(&raw)
+}
+
 pub fn restore_bundle(config_dir: &Path, bundle: &BackupBundle) -> io::Result<()> {
     fs::create_dir_all(config_dir)?;
+    let restored_locals = restore_bundle_files(config_dir, bundle)?;
     if let Some(incoming) = bundle.preferences.as_object() {
         let prefs_path = config_dir.join("preferences.json");
         let mut merged = if prefs_path.is_file() {
@@ -217,27 +273,26 @@ pub fn restore_bundle(config_dir: &Path, bundle: &BackupBundle) -> io::Result<()
             }
             merged.insert(k.clone(), v.clone());
         }
-        let encoded = serde_json::to_vec_pretty(&serde_json::Value::Object(merged))
+        if !restored_locals.is_empty() {
+            let mut profiles = merged
+                .get("profiles")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for path in restored_locals {
+                if let Ok(abs) = std::path::absolute(&path) {
+                    let s = serde_json::Value::String(abs.to_string_lossy().into_owned());
+                    if !profiles.contains(&s) {
+                        profiles.push(s);
+                    }
+                }
+            }
+            merged.insert("profiles".into(), serde_json::Value::Array(profiles));
+        }
+        let mut encoded = serde_json::to_vec_pretty(&serde_json::Value::Object(merged))
             .map_err(io::Error::other)?;
-        fs::write(&prefs_path, encoded)?;
-    }
-    if !bundle.subscriptions.is_empty() {
-        let sub_dir = config_dir.join("subscriptions");
-        fs::create_dir_all(&sub_dir)?;
-        for entry in &bundle.subscriptions {
-            if safe_entry_filename(&entry.filename) && entry.filename.ends_with(".json") {
-                fs::write(sub_dir.join(&entry.filename), &entry.content)?;
-            }
-        }
-    }
-    if !bundle.local_profiles.is_empty() {
-        let local_dir = config_dir.join("local-profiles");
-        fs::create_dir_all(&local_dir)?;
-        for entry in &bundle.local_profiles {
-            if safe_entry_filename(&entry.filename) && entry.filename.ends_with(".yaml") {
-                fs::write(local_dir.join(&entry.filename), &entry.content)?;
-            }
-        }
+        encoded.push(b'\n');
+        write_file_atomic(&prefs_path, &encoded)?;
     }
     Ok(())
 }

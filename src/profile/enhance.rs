@@ -366,42 +366,80 @@ fn is_sensitive_key(key: &str) -> bool {
     matches!(
         lower.as_str(),
         "password"
+            | "pass"
             | "uuid"
             | "secret"
             | "token"
             | "auth"
             | "auth-str"
+            | "auth_str"
+            | "authentication"
             | "private-key"
+            | "private_key"
             | "preshared-key"
+            | "pre-shared-key"
+            | "psk"
+            | "key"
             | "short-id"
             | "public-key"
             | "username"
+            | "user"
             | "obfs-password"
+            | "obfs_password"
+            | "header"
+            | "headers"
     ) || lower.contains("password")
         || lower.contains("secret")
         || lower.contains("token")
+        || lower.contains("private-key")
+        || lower.contains("private_key")
+        || lower.contains("preshared")
+        || lower.contains("pre-shared")
 }
 
-fn redact_value(value: &Value) -> Value {
+fn redact_provider_url(raw: &str) -> String {
+    if let Ok(url) = url::Url::parse(raw)
+        && let Some(host) = url.host_str()
+    {
+        return format!("{}://{host}/<redacted>", url.scheme());
+    }
+    "<redacted>".into()
+}
+
+fn redact_value(value: &Value, inside_provider: bool) -> Value {
     match value {
         Value::Object(map) => {
             let mut out = Map::with_capacity(map.len());
             for (k, v) in map {
+                let lower = k.to_ascii_lowercase();
                 if is_sensitive_key(k) {
                     out.insert(k.clone(), Value::String("<redacted>".into()));
+                } else if inside_provider && lower == "url" {
+                    let redacted = v
+                        .as_str()
+                        .map(redact_provider_url)
+                        .unwrap_or_else(|| "<redacted>".into());
+                    out.insert(k.clone(), Value::String(redacted));
                 } else {
-                    out.insert(k.clone(), redact_value(v));
+                    let child_provider = inside_provider
+                        || matches!(lower.as_str(), "proxy-providers" | "rule-providers");
+                    out.insert(k.clone(), redact_value(v, child_provider));
                 }
             }
             Value::Object(out)
         }
-        Value::Array(items) => Value::Array(items.iter().map(redact_value).collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| redact_value(item, inside_provider))
+                .collect(),
+        ),
         other => other.clone(),
     }
 }
 
 pub fn redact_yaml_preview(root: &Map<String, Value>) -> String {
-    let redacted = redact_value(&Value::Object(root.clone()));
+    let redacted = redact_value(&Value::Object(root.clone()), false);
     serde_saphyr::to_string(&redacted).unwrap_or_else(|_| "# Preview unavailable".into())
 }
 
@@ -802,8 +840,9 @@ fn set_nested_path(root: &mut Map<String, Value>, path: &str, value: Value) -> R
         return Err("Empty path in set directive".into());
     }
     let first = segments[0];
+    let first_lower = first.to_ascii_lowercase();
     if matches!(
-        first,
+        first_lower.as_str(),
         "listeners"
             | "subscriptions"
             | "script"

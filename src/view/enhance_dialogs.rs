@@ -68,10 +68,12 @@ impl MergeEditorPanel {
             return;
         }
         let config = self.draft_config(cx);
-        self.owner.update(cx, |paw, cx| {
-            paw.save_enhance_config(config, reapply, window, cx);
+        let ok = self.owner.update(cx, |paw, cx| {
+            paw.save_enhance_config(config, reapply, window, cx)
         });
-        window.close_dialog(cx);
+        if ok {
+            window.close_dialog(cx);
+        }
     }
 }
 
@@ -273,6 +275,7 @@ struct RulesEditorPanel {
     prepend: bool,
     no_resolve: bool,
     quick_candidates: Vec<(RuleKind, String)>,
+    validation_error: Option<String>,
 }
 
 impl RulesEditorPanel {
@@ -313,10 +316,18 @@ impl RulesEditorPanel {
         }
         let mut config = self.owner.read(cx).preferences.enhance_config().clone();
         config.custom_rules = self.rules.clone();
-        self.owner.update(cx, |paw, cx| {
-            paw.save_enhance_config(config, reapply, window, cx);
+        if let Err(err) = self.owner.read(cx).validate_enhance_config(&config) {
+            self.validation_error = Some(err);
+            cx.notify();
+            return;
+        }
+        self.validation_error = None;
+        let ok = self.owner.update(cx, |paw, cx| {
+            paw.save_enhance_config(config, reapply, window, cx)
         });
-        window.close_dialog(cx);
+        if ok {
+            window.close_dialog(cx);
+        }
     }
 }
 
@@ -629,38 +640,100 @@ impl Render for RulesEditorPanel {
                         )
                     }),
             )
+            .when_some(self.validation_error.as_ref(), |el, err| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.error))
+                        .child(err.clone()),
+                )
+            })
     }
 }
 
 impl Paw {
+    pub(super) fn validate_enhance_config(&self, config: &EnhanceConfig) -> Result<(), String> {
+        let profile_path = self.profile.clone();
+        let base = profile_path
+            .as_deref()
+            .and_then(|path| load_profile_for_preview(self, path))
+            .unwrap_or_else(|| {
+                Profile::parse("mode: rule\nrules:\n  - MATCH,DIRECT\n")
+                    .expect("synthetic preview profile")
+            });
+        let key_str = profile_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned());
+        apply_enhancements(&base, key_str.as_deref(), config, true)
+            .map(|_| ())
+            .map_err(|failure| format!("{}: {}", failure.stage, failure.message))
+    }
+
     pub(super) fn save_enhance_config(
         &mut self,
         config: EnhanceConfig,
         reapply: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let saved = self.preferences.set_enhance_config(config.clone());
-        let result = if saved.is_ok() {
-            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-            if let Some(desktop) = &self.desktop {
-                desktop.set_enhance_config(config);
-                if reapply && let Some(active) = self.snapshot.profile.clone() {
-                    if let Some((store, id)) = self.subscription_for(&active) {
-                        let _ = desktop.apply_subscription(store, id);
-                    } else {
-                        let _ = desktop.apply_profile(active);
-                    }
+    ) -> bool {
+        if self.validate_enhance_config(&config).is_err() {
+            notice::report(
+                "enhance-save",
+                self.locale,
+                Err(Message::EnhanceSaveFailed),
+                window,
+                cx,
+            );
+            cx.notify();
+            return false;
+        }
+        let previous = self.preferences.enhance_config().clone();
+        if self.preferences.set_enhance_config(config.clone()).is_err() {
+            notice::report(
+                "enhance-save",
+                self.locale,
+                Err(Message::EnhanceSaveFailed),
+                window,
+                cx,
+            );
+            cx.notify();
+            return false;
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if let Some(desktop) = &self.desktop {
+            desktop.set_enhance_config(config);
+            if reapply && let Some(active) = self.snapshot.profile.clone() {
+                let apply_result = if let Some((store, id)) = self.subscription_for(&active) {
+                    desktop.apply_subscription(store, id)
+                } else {
+                    desktop.apply_profile(active)
+                };
+                if apply_result.is_err() {
+                    let _ = self.preferences.set_enhance_config(previous.clone());
+                    desktop.set_enhance_config(previous);
+                    notice::report(
+                        "enhance-save",
+                        self.locale,
+                        Err(Message::EnhanceSaveFailed),
+                        window,
+                        cx,
+                    );
+                    cx.notify();
+                    return false;
                 }
             }
-            #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-            let _ = reapply;
-            Ok(Message::EnhanceSaved)
-        } else {
-            Err(Message::EnhanceSaveFailed)
-        };
-        notice::report("enhance-save", self.locale, result, window, cx);
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        let _ = (reapply, previous);
+        notice::report(
+            "enhance-save",
+            self.locale,
+            Ok(Message::EnhanceSaved),
+            window,
+            cx,
+        );
         cx.notify();
+        true
     }
 
     pub(super) fn open_merge_editor_dialog(
@@ -750,6 +823,7 @@ impl Paw {
             prepend: true,
             no_resolve: initial_kind.supports_no_resolve(),
             quick_candidates,
+            validation_error: None,
         });
         let title = locale.message(title_msg);
         window.open_dialog(cx, move |dialog, _, _| {
