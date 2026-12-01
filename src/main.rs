@@ -31,6 +31,7 @@ fn main() {
     let mut start = None;
     let mut remember = true;
     let mut use_tray = true;
+    let mut dark_preview = false;
     let mut locale_override = None;
     let mut mixed_port = None;
     #[cfg(feature = "visual-test")]
@@ -66,6 +67,7 @@ fn main() {
             }
             Some("--start") => start = Some(true),
             Some("--no-start") => start = Some(false),
+            Some("--dark-preview") => dark_preview = true,
             Some("--no-tray") => use_tray = false,
             Some("--no-preferences") => remember = false,
             #[cfg(feature = "visual-test")]
@@ -74,7 +76,7 @@ fn main() {
             Some("--fixture-proxies") => proxy_fixture = true,
             _ => {
                 eprintln!(
-                    "Usage: meow-paw [--profile FILE] [--mixed-port PORT] [--start | --no-start] [--page PAGE] [--locale LOCALE] [--no-preferences] [--no-tray]"
+                    "Usage: meow-paw [--profile FILE] [--mixed-port PORT] [--start | --no-start] [--page PAGE] [--locale LOCALE] [--no-preferences] [--no-tray] [--dark-preview]"
                 );
                 std::process::exit(2);
             }
@@ -148,6 +150,7 @@ fn main() {
                 window,
                 cx,
             );
+            paw.update(cx, |paw, cx| paw.set_dark_preview(dark_preview, cx));
             install_close_guard(window, cx, &paw, initial_tray);
             #[cfg(feature = "visual-test")]
             if proxy_fixture {

@@ -124,6 +124,7 @@ impl Paw {
     }
 
     fn home_route_preview(&self, row: Selection, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.content_palette();
         let Some(target) = LocateRoute::from_home(&self.snapshot, row.clone()).filter(|_| {
             self.desktop.is_some() && !self.quit_pending() && self.route_visible(&row, cx)
         }) else {
@@ -143,15 +144,15 @@ impl Paw {
         .justify_start()
         .gap_1()
         .rounded_sm()
-        .text_color(rgb(BLUE))
+        .text_color(rgb(palette.accent))
         .cursor_pointer()
-        .hover(|style| style.bg(rgb(SOFT_BLUE)))
-        .focus_visible(|style| style.bg(rgb(SOFT_BLUE)))
+        .hover(move |style| style.bg(rgb(palette.accent_fill)))
+        .focus_visible(move |style| style.border_1().border_color(rgb(palette.focus)))
         .child(route_text(row.text()))
         .child(
             div()
                 .flex_shrink_0()
-                .child(line_icon("icons/target.svg", BLUE, 12.)),
+                .child(line_icon("icons/target.svg", palette.accent, 12.)),
         )
         .on_click(cx.listener(move |paw, event, _, cx| {
             if matches!(event, ClickEvent::Keyboard(_)) {
@@ -184,6 +185,7 @@ fn route_text(label: String) -> Div {
 
 impl Paw {
     pub(super) fn overview_route(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let palette = self.content_palette();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let (detail, preview) = {
             let (detail, selections, excess) = if mode_receipt(&self.snapshot).is_some() {
@@ -205,7 +207,7 @@ impl Paw {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(line_icon("icons/git-branch.svg", FAINT, 14.))
+                        .child(line_icon("icons/git-branch.svg", palette.muted, 14.))
                         .child(div().min_w_0().truncate().child(selection.text()));
                     preview = preview.child(row);
                 }
@@ -217,20 +219,24 @@ impl Paw {
         };
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let (detail, preview) = (Message::OverviewRouteUnavailable, div().child("—"));
-        let proxies =
-            semantic_secondary_button("home-proxies", self.locale.message(Message::Proxies))
-                .on_click(cx.listener(|paw, event, _, cx| {
-                    if matches!(event, ClickEvent::Keyboard(_)) {
-                        cx.stop_propagation();
-                    }
-                    if paw.page == Page::Overview {
-                        paw.navigate_to(Page::Proxies);
-                        cx.notify();
-                    }
-                }));
+        let proxies = themed_secondary_button(
+            palette,
+            "home-proxies",
+            self.locale.message(Message::Proxies),
+        )
+        .on_click(cx.listener(|paw, event, _, cx| {
+            if matches!(event, ClickEvent::Keyboard(_)) {
+                cx.stop_propagation();
+            }
+            if paw.page == Page::Overview {
+                paw.navigate_to(Page::Proxies);
+                cx.notify();
+            }
+        }));
         #[cfg(target_os = "macos")]
         let live_actions = self.macos_proxy_routes(cx);
         home_dashboard::card_header(
+            palette,
             "home-route-card",
             Page::Proxies.icon(),
             self.locale.message(Message::OverviewCurrentRoute),
@@ -244,14 +250,20 @@ impl Paw {
                 .min_h(px(60.))
                 .py_3()
                 .border_t_1()
-                .border_color(rgb(LINE))
+                .border_color(rgb(palette.line))
                 .child(
                     div()
                         .text_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .child(self.locale.message(detail)),
                 )
-                .child(div().mt_1().text_xs().text_color(rgb(FAINT)).child(preview))
+                .child(
+                    div()
+                        .mt_1()
+                        .text_xs()
+                        .text_color(rgb(palette.muted))
+                        .child(preview),
+                )
                 .when_some(
                     {
                         #[cfg(target_os = "macos")]
@@ -263,7 +275,9 @@ impl Paw {
                             None::<Div>
                         }
                     },
-                    |body, actions| body.child(actions),
+                    |body, actions| {
+                        body.child(actions.text_color(rgb(LIGHT.text)).bg(rgb(LIGHT.surface)))
+                    },
                 ),
         )
     }

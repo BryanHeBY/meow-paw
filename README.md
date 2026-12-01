@@ -156,3 +156,10 @@ timeout 105s unshare -Urn sh -c 'ip link set lo up && python3 "$@"' sh \
 Along with the namespace and X11 tools above, the fixtures need a C compiler,
 libX11 headers, and, for the picker only, `pkg-config` and GIO headers. This does
 not establish native Wayland, Windows, system-proxy, or TUN behavior.
+
+### Opt-in dark appearance preview
+
+Launch with `meow-paw --dark-preview` to try the dark navigation, Home and
+Settings. Other pages and a few platform-specific controls still use their
+light panels for readable controls. This launch flag does not save a
+preference or change the system appearance.

@@ -18,6 +18,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod appearance;
+use appearance::{DARK, LIGHT, Palette};
 mod empty_state;
 use empty_state::{Art as EmptyArt, panel as empty_state_panel};
 mod file_picker;
@@ -652,6 +654,7 @@ enum ProfileApplyIntent {
 }
 
 pub struct Paw {
+    dark_preview: bool,
     #[cfg(any(target_os = "linux", windows))]
     _page_filter_shortcut: Subscription,
     page: Page,
@@ -1086,6 +1089,7 @@ pub fn open(
                 Err(_) => (Vec::new(), Some(Message::ListSubscriptionsFailed)),
             });
         let mut paw = Paw {
+            dark_preview: false,
             #[cfg(any(target_os = "linux", windows))]
             _page_filter_shortcut: register_page_filter_shortcut(cx.weak_entity(), window, cx),
             page,
@@ -1296,6 +1300,24 @@ pub fn open(
 }
 
 impl Paw {
+    pub fn set_dark_preview(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.dark_preview != enabled {
+            self.dark_preview = enabled;
+            cx.notify();
+        }
+    }
+
+    fn chrome_palette(&self) -> Palette {
+        if self.dark_preview { DARK } else { LIGHT }
+    }
+
+    fn content_palette(&self) -> Palette {
+        match self.page {
+            Page::Overview | Page::Settings => self.chrome_palette(),
+            _ => LIGHT,
+        }
+    }
+
     pub fn quit_pending(&self) -> bool {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
@@ -1474,6 +1496,7 @@ impl Paw {
     }
 
     fn sidebar(&self, layout: SidebarLayout, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.chrome_palette();
         let (up, down, _) = self.traffic();
         let labelled = layout.shows_labels();
         div()
@@ -1482,9 +1505,9 @@ impl Paw {
             .w(layout.width())
             .h_full()
             .flex_shrink_0()
-            .bg(rgb(CHROME))
+            .bg(rgb(palette.chrome))
             .border_r_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(palette.line))
             .px(layout.padding())
             .flex()
             .flex_col()
@@ -1519,7 +1542,7 @@ impl Paw {
                     .min_h_0()
                     .flex_1()
                     .overflow_y_scroll()
-                    .children(Self::pages(self.page, self.locale, layout, cx)),
+                    .children(Self::pages(self.page, self.locale, layout, palette, cx)),
             )
             .when(labelled, |bar| {
                 bar.child(
@@ -1529,20 +1552,22 @@ impl Paw {
                         .py_2()
                         .rounded_md()
                         .border_1()
-                        .border_color(rgb(LINE))
-                        .bg(rgb(SURFACE))
+                        .border_color(rgb(palette.line))
+                        .bg(rgb(palette.surface))
                         .text_xs()
                         .child(sidebar_rate(
+                            palette,
                             "icons/arrow-up-right.svg",
                             self.locale.message(Message::Upload),
                             up,
-                            STREAM_UP,
+                            palette.up,
                         ))
                         .child(sidebar_rate(
+                            palette,
                             "icons/arrow-down-left.svg",
                             self.locale.message(Message::Download),
                             down,
-                            STREAM_DOWN,
+                            palette.down,
                         )),
                 )
             })
@@ -1552,6 +1577,7 @@ impl Paw {
         active: Page,
         locale: Locale,
         layout: SidebarLayout,
+        palette: Palette,
         cx: &mut Context<Self>,
     ) -> Vec<SemanticButton> {
         let labelled = layout.shows_labels();
@@ -1573,10 +1599,14 @@ impl Paw {
                     .when(!labelled, |row| row.justify_center())
                     .rounded_md()
                     .cursor_pointer()
-                    .bg(rgb(if on { SOFT_BLUE } else { CHROME }))
-                    .text_color(rgb(if on { BLUE } else { INK }))
-                    .hover(|s| s.bg(rgb(SOFT_BLUE)))
-                    .focus_visible(|s| s.border_2().border_color(rgb(BLUE)))
+                    .bg(rgb(if on {
+                        palette.accent_fill
+                    } else {
+                        palette.chrome
+                    }))
+                    .text_color(rgb(if on { palette.accent } else { palette.text }))
+                    .hover(move |s| s.bg(rgb(palette.accent_fill)))
+                    .focus_visible(move |s| s.border_2().border_color(rgb(palette.focus)))
                     .on_click(cx.listener(move |this, event, window, cx| {
                         if matches!(event, ClickEvent::Keyboard(_)) {
                             cx.stop_propagation();
@@ -1601,7 +1631,11 @@ impl Paw {
                         }
                         cx.notify();
                     }))
-                    .child(line_icon(page.icon(), if on { BLUE } else { FAINT }, 18.))
+                    .child(line_icon(
+                        page.icon(),
+                        if on { palette.accent } else { palette.muted },
+                        18.,
+                    ))
                     .when(labelled, |row| {
                         row.child(
                             div()
@@ -2499,6 +2533,7 @@ impl Paw {
     }
 
     fn overview(&self, layout: home_dashboard::Layout, cx: &mut Context<Self>) -> Div {
+        let palette = self.content_palette();
         let (raw_phase, _, port) = self.state();
         let address = port.map_or_else(
             || {
@@ -2509,7 +2544,8 @@ impl Paw {
             |p| format!("127.0.0.1:{p}"),
         );
         let copy = port.map(|port| {
-            semantic_secondary_button(
+            themed_secondary_button(
+                palette,
                 "copy-listener",
                 if self.copied_listener == Some(port) {
                     self.locale.message(Message::OverviewCopied)
@@ -2549,14 +2585,18 @@ impl Paw {
             self.subscription_for(path)
                 .map(|(_, id)| (id, path.to_owned()))
         });
-        let profiles =
-            semantic_secondary_button("home-profiles", self.locale.message(Message::Profiles))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.navigate_to(Page::Profiles);
-                    this.load_subscription_metadata(cx);
-                    cx.notify();
-                }));
+        let profiles = themed_secondary_button(
+            palette,
+            "home-profiles",
+            self.locale.message(Message::Profiles),
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.navigate_to(Page::Profiles);
+            this.load_subscription_metadata(cx);
+            cx.notify();
+        }));
         let profile = home_dashboard::card_header(
+            palette,
             "home-profile-card",
             Page::Profiles.icon(),
             self.locale.message(Message::OverviewCurrentProfile),
@@ -2575,10 +2615,12 @@ impl Paw {
                 .when(
                     overview_show_next_profile(current, self.profile.as_deref()),
                     |body| {
-                        body.child(div().mt_1().text_xs().text_color(rgb(FAINT)).child(format!(
-                            "{}: {next_label}",
-                            self.locale.message(Message::OverviewNextProfile)
-                        )))
+                        body.child(div().mt_1().text_xs().text_color(rgb(palette.muted)).child(
+                            format!(
+                                "{}: {next_label}",
+                                self.locale.message(Message::OverviewNextProfile)
+                            ),
+                        ))
                     },
                 ),
         )
@@ -2587,7 +2629,8 @@ impl Paw {
             |card, (id, path)| {
                 card.child(
                     div().px_4().pb_2().child(
-                        semantic_secondary_button(
+                        themed_secondary_button(
+                            palette,
                             "home-refresh-subscription",
                             self.locale.message(Message::OverviewRefreshSubscription),
                         )
@@ -2612,15 +2655,20 @@ impl Paw {
         .when(
             self.subscription_busy || self.subscription_notice.is_some(),
             |card| {
-                card.child(div().px_4().pb_4().text_sm().text_color(rgb(FAINT)).child(
-                    if self.subscription_busy {
-                        self.locale.message(self.subscription_busy_message)
-                    } else {
-                        self.subscription_notice
-                            .map(|notice| self.locale.message(notice))
-                            .unwrap_or_default()
-                    },
-                ))
+                card.child(
+                    div()
+                        .px_4()
+                        .pb_4()
+                        .text_sm()
+                        .text_color(rgb(palette.muted))
+                        .child(if self.subscription_busy {
+                            self.locale.message(self.subscription_busy_message)
+                        } else {
+                            self.subscription_notice
+                                .map(|notice| self.locale.message(notice))
+                                .unwrap_or_default()
+                        }),
+                )
             },
         );
         let route = self.overview_route(cx);
@@ -2656,7 +2704,7 @@ impl Paw {
                         .w(px(112.))
                         .flex_shrink_0()
                         .text_sm()
-                        .text_color(rgb(FAINT))
+                        .text_color(rgb(palette.muted))
                         .child(label),
                 )
                 .child(div().min_w_0().flex_1().text_sm().child(value))
@@ -2678,15 +2726,20 @@ impl Paw {
                 proxy_action,
             ));
         #[cfg(any(target_os = "linux", windows))]
-        let network = network.children(self.home_proxy_consent_panel(cx));
+        let network = network.children(self.home_proxy_consent_panel(cx).map(|panel| {
+            // Consent controls retain their existing proven light styling.
+            panel.text_color(rgb(LIGHT.text))
+        }));
         let network = home_dashboard::card(
+            palette,
             "home-network-card",
             "icons/radio-tower.svg",
             self.locale.message(Message::Network),
         )
         .child(network);
         let mode = self.home_mode(layout.is_compact(), cx);
-        let usage_toggle = semantic_secondary_button(
+        let usage_toggle = themed_secondary_button(
+            palette,
             "home-toggle-usage",
             if self.show_usage {
                 self.locale.message(Message::HideDetails)
@@ -2700,7 +2753,7 @@ impl Paw {
             cx.notify();
         }));
         let (up, down, total) = self.traffic();
-        let traffic = home_dashboard::surface()
+        let traffic = home_dashboard::surface(palette)
             .px_4()
             .py_2()
             .id("home-traffic-card")
@@ -2728,19 +2781,22 @@ impl Paw {
                     .flex()
                     .gap_3()
                     .child(traffic_metric(
+                        palette,
                         self.locale.message(Message::Download),
                         down,
-                        STREAM_DOWN,
+                        palette.down,
                     ))
                     .child(traffic_metric(
+                        palette,
                         self.locale.message(Message::Upload),
                         up,
-                        STREAM_UP,
+                        palette.up,
                     ))
                     .child(traffic_metric(
+                        palette,
                         self.locale.message(Message::SessionTotal),
                         total,
-                        INK,
+                        palette.text,
                     )),
             )
             .when(self.show_usage, |card| card.child(self.traffic_timeline()));
@@ -2757,7 +2813,7 @@ impl Paw {
             .id("home-traffic-timeline")
             .test_support()
             .border_t_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(palette.line))
             .pt_2()
             .child(
                 div()
@@ -2774,12 +2830,14 @@ impl Paw {
                             .flex()
                             .gap_4()
                             .child(traffic_legend(
+                                palette,
                                 self.locale.message(Message::Download),
-                                STREAM_DOWN,
+                                palette.down,
                             ))
                             .child(traffic_legend(
+                                palette,
                                 self.locale.message(Message::Upload),
-                                STREAM_UP,
+                                palette.up,
                             )),
                     ),
             )
@@ -2787,6 +2845,7 @@ impl Paw {
     }
 
     fn traffic_chart(&self, height: f32) -> Div {
+        let palette = self.content_palette();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot) {
             use meow_paw::app::TRAFFIC_WINDOW_SECS;
@@ -2796,12 +2855,17 @@ impl Paw {
                 let columns = std::iter::repeat_n(None, pad).chain(bars).map(|sample| {
                     let column = div().flex_1().flex().items_end().gap(px(1.)).h_full();
                     match sample {
-                        Some((0., 0.)) => {
-                            column.child(div().flex_1().h(px(2.)).rounded_sm().bg(rgb(LINE)))
-                        }
+                        Some((0., 0.)) => column
+                            .child(div().flex_1().h(px(2.)).rounded_sm().bg(rgb(palette.line))),
                         Some((up, down)) => column
-                            .child(div().flex_1().rounded_sm().h(px(down)).bg(rgb(STREAM_DOWN)))
-                            .child(div().flex_1().rounded_sm().h(px(up)).bg(rgb(STREAM_UP))),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .rounded_sm()
+                                    .h(px(down))
+                                    .bg(rgb(palette.down)),
+                            )
+                            .child(div().flex_1().rounded_sm().h(px(up)).bg(rgb(palette.up))),
                         None => column,
                     }
                 });
@@ -2814,7 +2878,7 @@ impl Paw {
                             .items_end()
                             .gap(px(2.))
                             .border_b_1()
-                            .border_color(rgb(LINE))
+                            .border_color(rgb(palette.line))
                             .children(columns),
                     )
                     .child(
@@ -2825,7 +2889,7 @@ impl Paw {
                             .gap_2()
                             .mt_1()
                             .text_xs()
-                            .text_color(rgb(FAINT))
+                            .text_color(rgb(palette.muted))
                             .child(
                                 self.locale
                                     .traffic_chart_history(TRAFFIC_WINDOW_SECS.saturating_sub(1)),
@@ -2841,7 +2905,7 @@ impl Paw {
         div()
             .mt_2()
             .text_xs()
-            .text_color(rgb(FAINT))
+            .text_color(rgb(palette.muted))
             .child(self.locale.message(Message::TrafficNoSamples))
     }
 
@@ -6102,6 +6166,7 @@ impl Paw {
     }
 
     fn settings(&self, wide: bool, cx: &mut Context<Self>) -> Div {
+        let palette = self.content_palette();
         let saved_language = self.preferences.language();
         let can_save_language = self.preferences.has_persistent_file();
         let language_name = |language| match language {
@@ -6109,128 +6174,154 @@ impl Paw {
             LanguagePreference::En => "English",
             LanguagePreference::ZhCn => "简体中文",
         };
-        let language = settings_card(self.locale.message(Message::Language), "icons/globe.svg")
-            .child(
-                div()
-                    .mx_4()
-                    .py_3()
-                    .border_t_1()
-                    .border_color(rgb(LINE))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!(
-                                "{}: {}",
-                                self.locale.message(Message::SavedLanguage),
-                                language_name(saved_language),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("language-options")
-                            .role(Role::Group)
-                            .aria_label(self.locale.message(Message::SavedLanguage))
-                            .flex()
-                            .flex_wrap()
-                            .gap_1()
-                            .p_1()
-                            .rounded_lg()
-                            .bg(rgb(BG))
-                            .children(
-                                [
-                                    LanguagePreference::System,
-                                    LanguagePreference::En,
-                                    LanguagePreference::ZhCn,
-                                ]
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, choice)| {
-                                    let selected = choice == saved_language;
-                                    subscription_button(
-                                        ("language-choice", index),
-                                        language_name(choice),
-                                        selected && can_save_language,
-                                        cx,
-                                    )
-                                    .px_3()
-                                    .py_1()
-                                    .track_focus(&self.language_choice_focus[index])
-                                    .selected(selected)
-                                    .toggled(selected)
-                                    .disabled(!can_save_language)
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.language_choice_focus[index].focus(window, cx);
-                                            if this.preferences.has_persistent_file()
-                                                && this.preferences.language() != choice
-                                            {
-                                                this.language_save_failed =
-                                                    this.preferences.set_language(choice).is_err();
-                                            }
-                                            cx.notify();
-                                        },
-                                    ))
-                                }),
-                            ),
-                    )
-                    .child(div().text_sm().text_color(rgb(FAINT)).child(format!(
-                        "{}: {}",
-                        self.locale.message(Message::CurrentLanguage),
-                        match self.locale {
-                            Locale::En => "English",
-                            Locale::ZhCn => "简体中文",
-                        }
-                    )))
-                    .child(
+        let language = settings_card(
+            palette,
+            self.locale.message(Message::Language),
+            "icons/globe.svg",
+        )
+        .child(
+            div()
+                .mx_4()
+                .py_3()
+                .border_t_1()
+                .border_color(rgb(palette.line))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!(
+                            "{}: {}",
+                            self.locale.message(Message::SavedLanguage),
+                            language_name(saved_language),
+                        )),
+                )
+                .child(
+                    div()
+                        .id("language-options")
+                        .role(Role::Group)
+                        .aria_label(self.locale.message(Message::SavedLanguage))
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .p_1()
+                        .rounded_lg()
+                        .bg(rgb(palette.canvas))
+                        .children(
+                            [
+                                LanguagePreference::System,
+                                LanguagePreference::En,
+                                LanguagePreference::ZhCn,
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, choice)| {
+                                let selected = choice == saved_language;
+                                subscription_button(
+                                    ("language-choice", index),
+                                    language_name(choice),
+                                    selected && can_save_language,
+                                    cx,
+                                )
+                                .px_3()
+                                .py_1()
+                                .track_focus(&self.language_choice_focus[index])
+                                .selected(selected)
+                                .toggled(selected)
+                                .disabled(!can_save_language)
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.language_choice_focus[index].focus(window, cx);
+                                        if this.preferences.has_persistent_file()
+                                            && this.preferences.language() != choice
+                                        {
+                                            this.language_save_failed =
+                                                this.preferences.set_language(choice).is_err();
+                                        }
+                                        cx.notify();
+                                    },
+                                ))
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(palette.muted))
+                        .child(format!(
+                            "{}: {}",
+                            self.locale.message(Message::CurrentLanguage),
+                            match self.locale {
+                                Locale::En => "English",
+                                Locale::ZhCn => "简体中文",
+                            }
+                        )),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.muted))
+                        .child(self.locale.message(Message::LanguageRestart)),
+                )
+                .when(!can_save_language, |el| {
+                    el.child(
                         div()
                             .text_xs()
-                            .text_color(rgb(FAINT))
-                            .child(self.locale.message(Message::LanguageRestart)),
+                            .text_color(rgb(palette.muted))
+                            .child(self.locale.message(Message::LanguageUnavailable)),
                     )
-                    .when(!can_save_language, |el| {
-                        el.child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(FAINT))
-                                .child(self.locale.message(Message::LanguageUnavailable)),
-                        )
-                    })
-                    .when(self.language_save_failed, |el| {
-                        el.child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(0xb42318))
-                                .child(self.locale.message(Message::LanguageSaveFailed)),
-                        )
-                    }),
-            );
+                })
+                .when(self.language_save_failed, |el| {
+                    el.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(palette.error))
+                            .child(self.locale.message(Message::LanguageSaveFailed)),
+                    )
+                }),
+        );
         let binary = self.binary.as_ref().map_or_else(
             || self.locale.message(Message::NoExecutableSelected).into(),
             |p| p.display().to_string(),
         );
-        let system = settings_card(self.locale.message(Message::System), "icons/settings.svg")
-            .id("settings-system-card")
-            .test_support()
-            .child(form_row(
-                self.locale.message(Message::TunMode),
-                self.locale.message(Message::TunDescription),
-                chip(self.locale.message(Message::Unavailable), FAINT, BG),
-            ));
+        let system = settings_card(
+            palette,
+            self.locale.message(Message::System),
+            "icons/settings.svg",
+        )
+        .id("settings-system-card")
+        .test_support()
+        .child(form_row(
+            palette,
+            self.locale.message(Message::TunMode),
+            self.locale.message(Message::TunDescription),
+            chip(
+                self.locale.message(Message::Unavailable),
+                palette.muted,
+                palette.canvas,
+            ),
+        ));
         #[cfg(any(target_os = "linux", windows))]
         let system = system.child(
             div()
                 .id("settings-system-proxy")
                 .test_support()
+                // The system proxy review is still a light control group.
+                .bg(rgb(LIGHT.surface))
+                .text_color(rgb(LIGHT.text))
                 .child(self.system_proxy_settings(cx)),
         );
         let system = system.child(form_row(
+            palette,
             self.locale.message(Message::LocalListener),
             self.locale.message(Message::ListenerDescription),
-            chip(self.locale.message(Message::Loopback), FAINT, BG),
+            chip(
+                self.locale.message(Message::Loopback),
+                palette.muted,
+                palette.canvas,
+            ),
         ));
         let shown_path = binary.clone();
         let path_detail = div()
@@ -6247,90 +6338,104 @@ impl Paw {
         let status = self
             .locale
             .message(session_affordance::phase_message(phase));
-        let engine = settings_card(self.locale.message(Message::MeowEngine), "icons/server.svg")
-            .child(settings_value_row(
-                self.locale.message(Message::EngineSession),
-                session_affordance::status_chip(status, color, port.is_some()),
-            ))
-            .child(form_row_with_detail(
-                self.locale.message(Message::MeowExecutable),
-                path_detail,
-                if self.can_change_binary() || self.file_picker.waiting(file_picker::Kind::Engine) {
-                    subscription_button(
-                        "select-binary",
-                        self.file_picker_caption(file_picker::Kind::Engine, Message::Browse),
-                        false,
-                        cx,
+        let engine = settings_card(
+            palette,
+            self.locale.message(Message::MeowEngine),
+            "icons/server.svg",
+        )
+        .child(settings_value_row(
+            palette,
+            self.locale.message(Message::EngineSession),
+            session_affordance::status_chip(
+                palette,
+                status,
+                session_affordance::phase_color(palette, phase, color),
+                port.is_some(),
+            ),
+        ))
+        .child(form_row_with_detail(
+            palette,
+            self.locale.message(Message::MeowExecutable),
+            path_detail,
+            if self.can_change_binary() || self.file_picker.waiting(file_picker::Kind::Engine) {
+                subscription_button(
+                    "select-binary",
+                    self.file_picker_caption(file_picker::Kind::Engine, Message::Browse),
+                    false,
+                    cx,
+                )
+                .track_focus(&self.engine_browse_focus)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.engine_browse_focus.focus(window, cx);
+                    this.choose_file(file_picker::Kind::Engine, cx);
+                }))
+                .into_any_element()
+            } else {
+                chip(
+                    self.locale.message(Message::EngineLocked),
+                    palette.muted,
+                    palette.canvas,
+                )
+                .into_any_element()
+            },
+        ))
+        .when_some(
+            self.file_picker_status(file_picker::Kind::Engine),
+            |engine, notice| engine.child(div().px_4().pb_3().child(notice)),
+        )
+        .when(self.binary.is_some(), |engine| {
+            engine.child(
+                div()
+                    .mx_4()
+                    .pb_3()
+                    .child(
+                        subscription_button(
+                            "engine-path-reveal",
+                            if self.show_engine_path {
+                                self.locale.message(Message::HideFullPath)
+                            } else {
+                                self.locale.message(Message::ShowFullPath)
+                            },
+                            false,
+                            cx,
+                        )
+                        .track_focus(&self.engine_reveal_focus)
+                        .aria_expanded(self.show_engine_path)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.engine_reveal_focus.focus(window, cx);
+                            this.show_engine_path = !this.show_engine_path;
+                            cx.notify();
+                        })),
                     )
-                    .track_focus(&self.engine_browse_focus)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.engine_browse_focus.focus(window, cx);
-                        this.choose_file(file_picker::Kind::Engine, cx);
-                    }))
-                    .into_any_element()
-                } else {
-                    chip(self.locale.message(Message::EngineLocked), FAINT, BG).into_any_element()
-                },
-            ))
-            .when_some(
-                self.file_picker_status(file_picker::Kind::Engine),
-                |engine, notice| engine.child(div().px_4().pb_3().child(notice)),
-            )
-            .when(self.binary.is_some(), |engine| {
-                engine.child(
-                    div()
-                        .mx_4()
-                        .pb_3()
+                    .when(self.show_engine_path, |row| {
+                        row.child(
+                            div()
+                                .mt_2()
+                                .min_w_0()
+                                .text_xs()
+                                .text_color(rgb(palette.muted))
+                                .child(binary.clone()),
+                        )
                         .child(
                             subscription_button(
-                                "engine-path-reveal",
-                                if self.show_engine_path {
-                                    self.locale.message(Message::HideFullPath)
-                                } else {
-                                    self.locale.message(Message::ShowFullPath)
-                                },
+                                "engine-path-copy",
+                                self.locale.message(Message::CopyPath),
                                 false,
                                 cx,
                             )
-                            .track_focus(&self.engine_reveal_focus)
-                            .aria_expanded(self.show_engine_path)
+                            .track_focus(&self.engine_copy_focus)
                             .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.engine_reveal_focus.focus(window, cx);
-                                    this.show_engine_path = !this.show_engine_path;
-                                    cx.notify();
+                                move |this, _, window, cx| {
+                                    this.engine_copy_focus.focus(window, cx);
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        binary.clone(),
+                                    ));
                                 },
                             )),
                         )
-                        .when(self.show_engine_path, |row| {
-                            row.child(
-                                div()
-                                    .mt_2()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .text_color(rgb(FAINT))
-                                    .child(binary.clone()),
-                            )
-                            .child(
-                                subscription_button(
-                                    "engine-path-copy",
-                                    self.locale.message(Message::CopyPath),
-                                    false,
-                                    cx,
-                                )
-                                .track_focus(&self.engine_copy_focus)
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.engine_copy_focus.focus(window, cx);
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            binary.clone(),
-                                        ));
-                                    },
-                                )),
-                            )
-                        }),
-                )
-            });
+                    }),
+            )
+        });
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let port_field = div()
             .id("settings-mixed-port")
@@ -6338,7 +6443,7 @@ impl Paw {
             .mx_4()
             .py_3()
             .border_t_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(palette.line))
             .flex()
             .flex_col()
             .gap_2()
@@ -6351,7 +6456,7 @@ impl Paw {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(FAINT))
+                    .text_color(rgb(palette.muted))
                     .child(self.locale.message(Message::MixedProxyPortHelp)),
             )
             .child(
@@ -6392,7 +6497,7 @@ impl Paw {
                 row.child(
                     div()
                         .text_xs()
-                        .text_color(rgb(FAINT))
+                        .text_color(rgb(palette.muted))
                         .child(self.locale.message(Message::MixedProxyPortCli)),
                 )
             })
@@ -6410,8 +6515,9 @@ impl Paw {
         let reduce_motion = self.preferences.reduce_motion();
         let (tray_status, tray_detail, tray_ready) =
             crate::tray::settings_messages(cx.try_global::<crate::tray::SettingsSignals>());
-        let app = settings_card("Meow Paw", "icons/house.svg")
+        let app = settings_card(palette, "Meow Paw", "icons/house.svg")
             .child(form_row(
+                palette,
                 self.locale.message(Message::ReduceMotion),
                 self.locale.message(Message::ReduceMotionDescription),
                 subscription_button(
@@ -6438,28 +6544,39 @@ impl Paw {
                         .px_4()
                         .pb_3()
                         .text_sm()
-                        .text_color(rgb(0xb42318))
+                        .text_color(rgb(palette.error))
                         .child(self.locale.message(Message::ReduceMotionSaveFailed)),
                 )
             })
             .child(form_row(
+                palette,
                 self.locale.message(Message::TrayBehavior),
                 self.locale.message(tray_detail),
                 chip(
                     self.locale.message(tray_status),
-                    if tray_ready { BLUE } else { FAINT },
-                    if tray_ready { SOFT_BLUE } else { BG },
+                    if tray_ready {
+                        palette.accent
+                    } else {
+                        palette.muted
+                    },
+                    if tray_ready {
+                        palette.accent_fill
+                    } else {
+                        palette.canvas
+                    },
                 ),
             ))
             .child(settings_value_row(
+                palette,
                 self.locale.message(Message::ApplicationVersion),
                 chip(
                     format!("{} · {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS),
-                    FAINT,
-                    BG,
+                    palette.muted,
+                    palette.canvas,
                 ),
             ))
             .child(form_row(
+                palette,
                 self.locale.message(Message::QuitApplication),
                 self.locale.message(Message::QuitDescription),
                 subscription_button("quit-paw", self.locale.message(Message::QuitPaw), false, cx)
@@ -6494,7 +6611,7 @@ impl Paw {
                 page.child(
                     card()
                         .text_sm()
-                        .text_color(rgb(FAINT))
+                        .text_color(rgb(palette.muted))
                         .child(self.locale.message(Message::NoMatchingSettings)),
                 )
             })
@@ -6516,6 +6633,7 @@ impl Paw {
                                     .gap_3()
                                     .children(port_shortcut.map(|field| {
                                         settings_card(
+                                            palette,
                                             self.locale.message(Message::MixedProxyPort),
                                             "icons/server.svg",
                                         )
@@ -6923,6 +7041,8 @@ impl Render for Paw {
         self.expire_matching_review(cx);
         #[cfg(any(target_os = "linux", windows))]
         self.expire_home_proxy_review();
+        let chrome = self.chrome_palette();
+        let content = self.content_palette();
         let sidebar = SidebarLayout::for_viewport(window.viewport_size().width);
         // The Proxies jump rail has its own width requirement, independent of labels.
         let compact_proxy_layout = window.viewport_size().width < px(820.);
@@ -6950,16 +7070,22 @@ impl Render for Paw {
             Page::Unlock => self.unlock(cx),
             Page::Settings => self.settings(window.viewport_size().width >= px(960.), cx),
         };
-        let pane = div().id(("paw-page", self.page as usize)).test_support();
+        let pane = div()
+            .id(("paw-page", self.page as usize))
+            .test_support()
+            .bg(rgb(content.canvas))
+            .text_color(rgb(content.text));
         #[cfg(any(target_os = "linux", windows))]
         let pane = pane.when(self.page == Page::Proxies, |pane| {
             pane.track_scroll(&self.proxy_group_scroll)
         });
         div()
+            .id(("paw-dark-chrome", usize::from(self.dark_preview)))
+            .test_support()
             .size_full()
             .flex()
-            .bg(rgb(BG))
-            .text_color(rgb(INK))
+            .bg(rgb(chrome.canvas))
+            .text_color(rgb(chrome.text))
             .child(self.sidebar(sidebar, cx))
             .child(
                 div()
@@ -6972,9 +7098,9 @@ impl Render for Paw {
                         div()
                             .h(px(65.))
                             .flex_shrink_0()
-                            .bg(rgb(CHROME))
+                            .bg(rgb(chrome.chrome))
                             .border_b_1()
-                            .border_color(rgb(LINE))
+                            .border_color(rgb(chrome.line))
                             .px_5()
                             .flex()
                             .items_center()
@@ -7036,7 +7162,21 @@ impl Render for Paw {
                                                 .child(warning.clone()),
                                         )
                                     })
-                                    .child(body),
+                                    .child(
+                                        div()
+                                            .id((
+                                                "paw-dark-content",
+                                                usize::from(
+                                                    self.dark_preview
+                                                        && matches!(
+                                                            self.page,
+                                                            Page::Overview | Page::Settings
+                                                        ),
+                                                ),
+                                            ))
+                                            .test_support()
+                                            .child(body),
+                                    ),
                             )
                             .children(proxy_navigator),
                     ),
@@ -7140,12 +7280,12 @@ fn compact_chip(label: impl Into<SharedString>, foreground: u32, background: u32
     chip(label, foreground, background).px_2().py(px(1.))
 }
 
-fn settings_card(title: &'static str, icon: &'static str) -> Div {
+fn settings_card(palette: Palette, title: &'static str, icon: &'static str) -> Div {
     div()
         .rounded_lg()
         .border_1()
-        .border_color(rgb(LINE))
-        .bg(rgb(SURFACE))
+        .border_color(rgb(palette.line))
+        .bg(rgb(palette.surface))
         .child(
             div()
                 .px_4()
@@ -7153,24 +7293,24 @@ fn settings_card(title: &'static str, icon: &'static str) -> Div {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(line_icon(icon, FAINT, 17.))
+                .child(line_icon(icon, palette.muted, 17.))
                 .child(
                     div()
                         .text_base()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(INK))
+                        .text_color(rgb(palette.text))
                         .child(title),
                 ),
         )
 }
 
-fn settings_value_row(label: &'static str, value: impl IntoElement) -> Div {
+fn settings_value_row(palette: Palette, label: &'static str, value: impl IntoElement) -> Div {
     div()
         .mx_4()
         .min_h(px(42.))
         .py_2()
         .border_t_1()
-        .border_color(rgb(LINE))
+        .border_color(rgb(palette.line))
         .flex()
         .items_center()
         .justify_between()
@@ -7186,14 +7326,16 @@ fn settings_value_row(label: &'static str, value: impl IntoElement) -> Div {
 }
 
 fn form_row(
+    palette: Palette,
     title: &'static str,
     detail: impl Into<SharedString>,
     control: impl IntoElement,
 ) -> Div {
-    form_row_with_detail(title, detail.into(), control)
+    form_row_with_detail(palette, title, detail.into(), control)
 }
 
 fn form_row_with_detail(
+    palette: Palette,
     title: &'static str,
     detail: impl IntoElement,
     control: impl IntoElement,
@@ -7203,7 +7345,7 @@ fn form_row_with_detail(
         .min_h(px(60.))
         .py_3()
         .border_t_1()
-        .border_color(rgb(LINE))
+        .border_color(rgb(palette.line))
         .flex()
         .items_center()
         .justify_between()
@@ -7213,18 +7355,30 @@ fn form_row_with_detail(
                 .min_w_0()
                 .flex_1()
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
-                .child(div().mt_1().text_xs().text_color(rgb(FAINT)).child(detail)),
+                .child(
+                    div()
+                        .mt_1()
+                        .text_xs()
+                        .text_color(rgb(palette.muted))
+                        .child(detail),
+                ),
         )
         .child(div().flex_shrink_0().child(control))
 }
 
-fn sidebar_rate(icon: &'static str, label: &'static str, rate: String, color: u32) -> Div {
+fn sidebar_rate(
+    palette: Palette,
+    icon: &'static str,
+    label: &'static str,
+    rate: String,
+    color: u32,
+) -> Div {
     div()
         .flex()
         .items_center()
         .gap_1()
         .py_1()
-        .text_color(rgb(FAINT))
+        .text_color(rgb(palette.muted))
         .child(line_icon(icon, color, 13.))
         .child(label)
         .child(
@@ -7232,7 +7386,7 @@ fn sidebar_rate(icon: &'static str, label: &'static str, rate: String, color: u3
                 .flex_1()
                 .text_right()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(INK))
+                .text_color(rgb(palette.text))
                 .child(rate),
         )
 }
@@ -7282,6 +7436,23 @@ fn profile_action_button(
     semantic_secondary_button(id, label)
         .accessibility_label(format!("{label}: {profile}"))
         .text_xs()
+}
+
+fn themed_secondary_button(
+    palette: Palette,
+    id: impl Into<ElementId>,
+    caption: impl Into<SharedString>,
+) -> SemanticButton {
+    let button = semantic_secondary_button(id, caption);
+    if palette == LIGHT {
+        return button;
+    }
+    button
+        .border_color(rgb(palette.line))
+        .bg(rgb(palette.accent_fill))
+        .text_color(rgb(palette.accent))
+        .hover(move |style| style.bg(rgb(palette.surface)))
+        .focus_visible(move |style| style.border_color(rgb(palette.focus)))
 }
 
 fn semantic_secondary_button(
@@ -8248,11 +8419,11 @@ fn destination_label(host: &str, port: &serde_json::Value) -> String {
     }
 }
 
-fn traffic_metric(label: &'static str, value: String, color: u32) -> Div {
+fn traffic_metric(palette: Palette, label: &'static str, value: String, color: u32) -> Div {
     div()
         .flex_1()
         .min_w_0()
-        .child(div().text_xs().text_color(rgb(FAINT)).child(label))
+        .child(div().text_xs().text_color(rgb(palette.muted)).child(label))
         .child(
             div()
                 .text_base()
@@ -8262,13 +8433,13 @@ fn traffic_metric(label: &'static str, value: String, color: u32) -> Div {
         )
 }
 
-fn traffic_legend(label: &'static str, color: u32) -> Div {
+fn traffic_legend(palette: Palette, label: &'static str, color: u32) -> Div {
     div()
         .flex()
         .items_center()
         .gap_1()
         .text_xs()
-        .text_color(rgb(FAINT))
+        .text_color(rgb(palette.muted))
         .child(div().size(px(7.)).rounded_full().bg(rgb(color)))
         .child(label)
 }

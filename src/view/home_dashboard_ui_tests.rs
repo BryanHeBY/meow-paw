@@ -290,3 +290,51 @@ fn live_home_fixture_paints_profile_route_listener_and_rates(cx: &mut TestAppCon
         });
     }
 }
+
+#[gpui_kit::test]
+fn opt_in_dark_preview_keeps_navigation_and_content_coherent(cx: &mut TestAppContext) {
+    use super::super::{DARK, LIGHT};
+
+    cx.update(gpui_kit::init);
+    let holder = Rc::new(RefCell::new(None));
+    let capture = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Overview, Locale::ZhCn),
+            false,
+            (crate::preferences::Preferences::default(), None),
+            window,
+            cx,
+        );
+        *capture.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().expect("test-owned Paw");
+    ui.simulate_resize(gpui_kit::size(px(1008.), px(738.)));
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        assert!(window.find(("paw-dark-chrome", 0_usize)).visible());
+        assert_eq!(paw.read(cx).content_palette().canvas, LIGHT.canvas);
+
+        paw.update(cx, |paw, cx| paw.set_dark_preview(true, cx));
+        window.render_frame(cx);
+        assert!(window.find(("paw-dark-chrome", 1_usize)).visible());
+        assert!(window.find(("paw-dark-content", 1_usize)).visible());
+        assert!(window.find("home-profile-card").visible());
+        assert_eq!(paw.read(cx).content_palette().canvas, DARK.canvas);
+
+        window.click(("paw-nav", Page::Settings as usize), cx);
+        window.render_frame(cx);
+        assert!(window.find(("paw-dark-content", 1_usize)).visible());
+        assert!(window.find(("paw-page", Page::Settings as usize)).visible());
+
+        window.click(("paw-nav", Page::Profiles as usize), cx);
+        window.render_frame(cx);
+        assert!(window.find(("paw-dark-chrome", 1_usize)).visible());
+        assert!(window.find(("paw-dark-content", 0_usize)).visible());
+        assert_eq!(paw.read(cx).content_palette().canvas, LIGHT.canvas);
+    });
+}

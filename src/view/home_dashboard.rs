@@ -59,37 +59,43 @@ impl Layout {
     }
 }
 
-pub(super) fn surface() -> Div {
+pub(super) fn surface(palette: Palette) -> Div {
     div()
         .rounded_lg()
         .border_1()
-        .border_color(rgb(LINE))
-        .bg(rgb(SURFACE))
+        .border_color(rgb(palette.line))
+        .bg(rgb(palette.surface))
 }
 
-pub(super) fn card(id: &'static str, icon: &'static str, title: &'static str) -> Stateful<Div> {
-    card_header(id, icon, title, None)
+pub(super) fn card(
+    palette: Palette,
+    id: &'static str,
+    icon: &'static str,
+    title: &'static str,
+) -> Stateful<Div> {
+    card_header(palette, id, icon, title, None)
 }
 
 pub(super) fn card_header(
+    palette: Palette,
     id: &'static str,
     icon: &'static str,
     title: &'static str,
     action: Option<AnyElement>,
 ) -> Stateful<Div> {
-    surface().id(id).child(
+    surface(palette).id(id).child(
         div()
             .px_4()
             .py_2()
             .flex()
             .items_center()
             .gap_2()
-            .child(line_icon(icon, FAINT, 17.))
+            .child(line_icon(icon, palette.muted, 17.))
             .child(
                 div()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(FAINT))
+                    .text_color(rgb(palette.muted))
                     .when(action.is_some(), |label| label.min_w_0().flex_1())
                     .child(title),
             )
@@ -122,7 +128,9 @@ pub(super) fn mode_receipt(snapshot: &meow_paw::app::Snapshot) -> Option<ModeRec
 
 impl Paw {
     pub(super) fn home_mode(&self, _compact: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let palette = self.content_palette();
         let panel = card(
+            palette,
             "home-mode-card",
             Page::Rules.icon(),
             self.locale.message(Message::OverviewProxyMode),
@@ -161,22 +169,36 @@ impl Paw {
                     .px_3()
                     .py_2()
                     .border_1()
-                    .border_color(rgb(if selected { BLUE } else { LINE }))
-                    .bg(rgb(if selected { BLUE } else { BG }))
-                    .text_color(rgb(if selected {
-                        SURFACE
-                    } else if receipt.is_none() {
-                        FAINT
+                    .border_color(rgb(if selected {
+                        palette.accent
                     } else {
-                        INK
+                        palette.line
+                    }))
+                    .bg(rgb(if selected {
+                        palette.accent
+                    } else {
+                        palette.canvas
+                    }))
+                    .text_color(rgb(if selected {
+                        palette.on_accent
+                    } else if receipt.is_none() {
+                        palette.muted
+                    } else {
+                        palette.text
                     }))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label)
-                    .focus_visible(|style| style.border_color(rgb(0x3159a1)))
+                    .focus_visible(move |style| {
+                        style.border_color(rgb(if selected {
+                            palette.on_accent
+                        } else {
+                            palette.focus
+                        }))
+                    })
                     .when(receipt.is_some() && !selected, |button| {
                         button
                             .cursor_pointer()
-                            .hover(|style| style.bg(rgb(SOFT_BLUE)))
+                            .hover(move |style| style.bg(rgb(palette.accent_fill)))
                     })
                     .on_click(cx.listener(move |this, event, _, cx| {
                         if matches!(event, ClickEvent::Keyboard(_)) {
@@ -207,13 +229,13 @@ impl Paw {
                     .child(div().flex().flex_wrap().gap_2().children(choices))
                     .child(
                         div()
-                            .bg(rgb(BG))
+                            .bg(rgb(palette.canvas))
                             .rounded_md()
                             .px_3()
                             .py_2()
                             .when(_compact, |hint| hint.py_1())
                             .text_xs()
-                            .text_color(rgb(FAINT))
+                            .text_color(rgb(palette.muted))
                             .child(self.locale.message(hints)),
                     ),
             )
