@@ -19,8 +19,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod file_picker;
+#[cfg(any(target_os = "linux", windows))]
+mod group_view_preferences;
 mod home_dashboard;
 mod home_routes;
+#[cfg(any(target_os = "linux", windows))]
+use crate::preferences::ProxyOrder;
 mod local_yaml_import;
 mod profiles_layout;
 #[cfg(any(target_os = "linux", windows))]
@@ -755,6 +759,8 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", windows))]
     group_route_tools: HashMap<String, GroupRouteTools>,
     #[cfg(any(target_os = "linux", windows))]
+    pending_group_filters: group_view_preferences::PendingFilters,
+    #[cfg(any(target_os = "linux", windows))]
     proxy_group_scroll: ScrollHandle,
     #[cfg(any(target_os = "linux", windows))]
     proxy_providers_focus: FocusHandle,
@@ -1081,6 +1087,8 @@ pub fn open(
             #[cfg(any(target_os = "linux", windows))]
             group_route_tools: Default::default(),
             #[cfg(any(target_os = "linux", windows))]
+            pending_group_filters: Default::default(),
+            #[cfg(any(target_os = "linux", windows))]
             proxy_group_scroll: ScrollHandle::new(),
             #[cfg(any(target_os = "linux", windows))]
             proxy_providers_focus: cx.focus_handle(),
@@ -1226,6 +1234,8 @@ pub fn open(
                     .await;
                 if weak
                     .update(cx, |paw: &mut Paw, cx| {
+                        #[cfg(any(target_os = "linux", windows))]
+                        paw.flush_group_filters(false);
                         if paw.refresh() {
                             cx.notify();
                         }
@@ -1264,6 +1274,8 @@ impl Paw {
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
+        #[cfg(any(target_os = "linux", windows))]
+        self.flush_group_filters(true);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(desktop) = &self.desktop {
             if !self.quit_after_stop {
@@ -1367,6 +1379,9 @@ impl Paw {
                         || self.snapshot.profile != snap.profile
                     {
                         self.group_route_tools.clear();
+                    }
+                    if self.snapshot.profile != snap.profile {
+                        self.restore_group_views(snap.profile.as_deref());
                     }
                 }
                 self.snapshot = snap;
@@ -4500,9 +4515,11 @@ impl Paw {
 
     #[cfg(any(target_os = "linux", windows))]
     fn toggle_proxy_group(&mut self, name: &str) {
-        if !self.expanded_groups.remove(name) {
+        let expanded = !self.expanded_groups.remove(name);
+        if expanded {
             self.expanded_groups.insert(name.to_owned());
         }
+        self.remember_group_expansion(name, expanded);
     }
 
     #[cfg(any(target_os = "linux", windows))]
@@ -4514,6 +4531,11 @@ impl Paw {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let saved = if field == GroupRouteField::Filter {
+            self.saved_group_filter(name)
+        } else {
+            SharedString::default()
+        };
         let tools = self.group_route_tools.entry(name.to_owned()).or_default();
         if toggle && tools.open == Some(field) {
             tools.open = None;
@@ -4523,9 +4545,8 @@ impl Paw {
                 GroupRouteField::Url => &mut tools.url,
                 GroupRouteField::Filter => &mut tools.filter,
             };
-            let input = slot.get_or_insert_with(|| {
-                GroupRouteInput::new(name, field, SharedString::default(), window, cx)
-            });
+            let input =
+                slot.get_or_insert_with(|| GroupRouteInput::new(name, field, saved, window, cx));
             input.input.focus_handle(cx).focus(window, cx);
         }
         cx.notify();
@@ -4588,10 +4609,7 @@ impl Paw {
                     }
                     count += 1;
                     let tools = self.group_route_tools.get(name);
-                    let group_filter = tools
-                        .and_then(|tools| tools.filter.as_ref())
-                        .map(|state| state.input.read(cx).value().trim().to_lowercase())
-                        .unwrap_or_default();
+                    let group_filter = self.effective_group_filter(name, cx);
                     members.retain(|(_, member)| route_matches(member, &group_filter));
                     let has_members = !members.is_empty();
                     let probe_value = tools
@@ -4712,6 +4730,7 @@ impl Paw {
                         } else {
                             paw.proxy_order.insert(group_name.clone(), next);
                         }
+                        paw.remember_group_order(&group_name, next);
                         cx.notify();
                     }));
                     let locate_label = localized_proxy_tool(self.locale, "Locate selected node", "定位当前节点");
@@ -4774,7 +4793,9 @@ impl Paw {
                     .disabled(route_count == 0)
                     .on_click(cx.listener(move |paw, _, window, cx| {
                         cx.stop_propagation();
-                        paw.expanded_groups.insert(filter_group.clone());
+                        if paw.expanded_groups.insert(filter_group.clone()) {
+                            paw.remember_group_expansion(&filter_group, true);
+                        }
                         paw.show_group_route_field(&filter_group, GroupRouteField::Filter, true, window, cx);
                     }));
                     let expand_label = proxy_group_expand_label(self.locale, open);
@@ -5686,6 +5707,7 @@ impl Paw {
                     #[cfg(any(target_os = "linux", windows))]
                     {
                         self.group_route_tools.clear();
+                        self.restore_group_views(None);
                         self.log_review.reset_pause();
                     }
                     self.error = None;
@@ -7527,8 +7549,11 @@ impl GroupRouteInput {
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
         let group = name.to_owned();
-        let changes = cx.subscribe(&input, move |paw, _, event, cx| {
+        let changes = cx.subscribe(&input, move |paw, input, event, cx| {
             if matches!(event, InputEvent::Change) {
+                if field == GroupRouteField::Filter {
+                    paw.queue_group_filter(&group, input.read(cx).value());
+                }
                 if field == GroupRouteField::Url
                     && paw
                         .snapshot
@@ -7703,15 +7728,6 @@ fn unique_route_members(names: &[String]) -> Vec<(usize, &str)> {
         .enumerate()
         .filter(|(_, name)| seen.insert(*name))
         .collect()
-}
-
-#[cfg(any(target_os = "linux", windows))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum ProxyOrder {
-    #[default]
-    Configured,
-    Delay,
-    Name,
 }
 
 #[cfg(any(target_os = "linux", windows))]

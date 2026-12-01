@@ -1,0 +1,178 @@
+use serde::{Deserialize, Serialize};
+#[cfg(any(target_os = "linux", windows, test))]
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[cfg(any(target_os = "linux", windows, test))]
+const GROUP_LIMIT: usize = 64;
+#[cfg(any(target_os = "linux", windows, test))]
+const TEXT_LIMIT: usize = 256;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ProxyOrder {
+    #[default]
+    Configured,
+    Delay,
+    Name,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct GroupView {
+    pub expanded: bool,
+    pub order: ProxyOrder,
+    pub filter: String,
+}
+
+// A group name can be reused across unrelated profiles. Key presentation state
+// by the confirmed profile path, not the currently staged next-start path.
+// Store rows, not a JSON map keyed by paths, to match existing path encoding.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(super) struct GroupPreferences(Vec<GroupRow>);
+
+#[derive(Clone, Serialize, Deserialize)]
+struct GroupRow {
+    profile: PathBuf,
+    group: String,
+    view: GroupView,
+}
+
+impl GroupPreferences {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn remove_profile(&mut self, profile: &Path) {
+        self.0.retain(|row| row.profile != profile);
+    }
+
+    #[cfg(any(target_os = "linux", windows, test))]
+    fn for_profile(&self, profile: &Path) -> BTreeMap<String, GroupView> {
+        self.0
+            .iter()
+            .skip(self.0.len().saturating_sub(GROUP_LIMIT))
+            .filter(|row| {
+                row.profile == profile
+                    && row.group.len() <= TEXT_LIMIT
+                    && row.view.filter.len() <= TEXT_LIMIT
+            })
+            .map(|row| (row.group.clone(), row.view.clone()))
+            .collect()
+    }
+
+    #[cfg(any(target_os = "linux", windows, test))]
+    fn update(&mut self, profile: &Path, group: &str, update: impl FnOnce(&mut GroupView)) {
+        if !profile.is_absolute() || group.is_empty() || group.len() > TEXT_LIMIT {
+            return;
+        }
+        let mut state = self
+            .0
+            .iter()
+            .rfind(|row| row.profile == profile && row.group == group)
+            .map_or_else(GroupView::default, |row| row.view.clone());
+        update(&mut state);
+        let end = state
+            .filter
+            .floor_char_boundary(TEXT_LIMIT.min(state.filter.len()));
+        state.filter.truncate(end);
+        self.0
+            .retain(|row| row.profile != profile || row.group != group);
+        if state != GroupView::default() {
+            self.0.push(GroupRow {
+                profile: profile.to_owned(),
+                group: group.to_owned(),
+                view: state,
+            });
+        }
+        self.0.drain(..self.0.len().saturating_sub(GROUP_LIMIT));
+    }
+}
+
+#[cfg(any(target_os = "linux", windows, test))]
+impl super::Preferences {
+    pub(crate) fn proxy_group_views(&self, profile: &Path) -> BTreeMap<String, GroupView> {
+        self.selected.proxy_groups.for_profile(profile)
+    }
+
+    pub(crate) fn proxy_group_filter(&self, profile: &Path, group: &str) -> Option<&str> {
+        self.selected
+            .proxy_groups
+            .0
+            .iter()
+            .rev()
+            .take(GROUP_LIMIT)
+            .find(|row| {
+                row.profile == profile
+                    && row.group == group
+                    && row.group.len() <= TEXT_LIMIT
+                    && row.view.filter.len() <= TEXT_LIMIT
+            })
+            .map(|row| row.view.filter.as_str())
+    }
+
+    pub(crate) fn update_proxy_group_view(
+        &mut self,
+        profile: &Path,
+        group: &str,
+        update: impl FnOnce(&mut GroupView),
+    ) -> std::io::Result<()> {
+        self.persist(|next| {
+            next.proxy_groups.update(profile, group, update);
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_views_round_trip_without_leaking_across_profiles_or_writers() {
+        use crate::preferences::Preferences;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("preferences.json");
+        let first = dir.path().join("first.yaml");
+        let second = dir.path().join("second.yaml");
+        let mut a = Preferences::open(file.clone()).unwrap();
+        let mut b = Preferences::open(file.clone()).unwrap();
+        a.update_proxy_group_view(&first, "Shared", |v| v.expanded = true)
+            .unwrap();
+        b.update_proxy_group_view(&first, "Shared", |v| v.order = ProxyOrder::Name)
+            .unwrap();
+        a.update_proxy_group_view(&second, "Shared", |v| v.filter = "日本".into())
+            .unwrap();
+        let mut reopened = Preferences::open(file.clone()).unwrap();
+        assert_eq!(
+            reopened.proxy_group_views(&first)["Shared"],
+            GroupView {
+                expanded: true,
+                order: ProxyOrder::Name,
+                filter: String::new(),
+            }
+        );
+        assert_eq!(reopened.proxy_group_views(&second)["Shared"].filter, "日本");
+        reopened.forget_profile(&first).unwrap();
+        assert!(
+            Preferences::open(file)
+                .unwrap()
+                .proxy_group_views(&first)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn limits_group_rows_and_keeps_valid_utf8() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("profile.yaml");
+        let mut preferences = GroupPreferences::default();
+        for n in 0..70 {
+            preferences.update(&profile, &format!("G{n}"), |v| v.filter = "日".repeat(100));
+        }
+        let groups = preferences.for_profile(&profile);
+        assert_eq!(groups.len(), GROUP_LIMIT);
+        assert!(!groups.contains_key("G0"));
+        assert_eq!(groups["G69"].filter, "日".repeat(85));
+    }
+}

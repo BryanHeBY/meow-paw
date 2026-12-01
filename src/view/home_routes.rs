@@ -96,12 +96,7 @@ impl LocateRoute {
 impl Paw {
     fn route_visible(&self, selection: &Selection, cx: &Context<Self>) -> bool {
         let query = self.search.read(cx).value().trim().to_lowercase();
-        let local_query = self
-            .group_route_tools
-            .get(&selection.group)
-            .and_then(|tools| tools.filter.as_ref())
-            .map(|filter| filter.input.read(cx).value().trim().to_lowercase())
-            .unwrap_or_default();
+        let local_query = self.effective_group_filter(&selection.group, cx);
         route_matches_filters(selection, &query, &local_query)
     }
 

@@ -1,3 +1,7 @@
+mod proxy_groups;
+#[cfg(any(target_os = "linux", windows))]
+pub(crate) use proxy_groups::ProxyOrder;
+
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -46,6 +50,8 @@ struct Selections {
     reduce_motion: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     mixed_port: Option<std::num::NonZeroU16>,
+    #[serde(skip_serializing_if = "proxy_groups::GroupPreferences::is_empty")]
+    proxy_groups: proxy_groups::GroupPreferences,
 }
 
 #[derive(Default)]
@@ -306,6 +312,7 @@ impl Preferences {
     pub fn forget_profile(&mut self, path: &Path) -> io::Result<()> {
         self.persist(|next| {
             next.profiles.retain(|candidate| candidate != path);
+            next.proxy_groups.remove_profile(path);
             if next.profile.as_deref() == Some(path) {
                 next.profile = None;
             }
@@ -323,6 +330,7 @@ impl Preferences {
                 ));
             }
             next.profiles.retain(|candidate| candidate != path);
+            next.proxy_groups.remove_profile(path);
             Ok(())
         })
     }
