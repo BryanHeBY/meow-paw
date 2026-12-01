@@ -5940,6 +5940,7 @@ impl Paw {
             ProxyState::Blocked => Message::SystemProxyBlocked,
         };
         let action = self.settings_proxy_action();
+        let detail = actionable_proxy_error(state, self.snapshot.system_proxy_error.as_deref());
         div()
             .mx_4()
             .py_3()
@@ -5983,12 +5984,12 @@ impl Paw {
                     ),
                 )
             })
-            .when_some(self.snapshot.system_proxy_error.as_ref(), |row, error| {
+            .when_some(detail, |row, error| {
                 row.child(
                     div()
                         .text_xs()
                         .text_color(rgb(palette.error))
-                        .child(error.clone()),
+                        .child(error.to_owned()),
                 )
             })
     }
@@ -7765,6 +7766,18 @@ fn overview_missing_listener_message(phase: &str) -> Message {
     windows,
     all(target_os = "macos", feature = "macos-proxy-preview")
 ))]
+fn actionable_proxy_error(state: meow_paw::app::ProxyState, error: Option<&str>) -> Option<&str> {
+    error.filter(|text| {
+        state != meow_paw::app::ProxyState::Unavailable
+            || *text != meow_paw::system_proxy::ProxyError::Unsupported.to_string()
+    })
+}
+
+#[cfg(any(
+    target_os = "linux",
+    windows,
+    all(target_os = "macos", feature = "macos-proxy-preview")
+))]
 fn overview_proxy_status(
     state: meow_paw::app::ProxyState,
     error: Option<&str>,
@@ -7778,10 +7791,10 @@ fn overview_proxy_status(
         ProxyState::Recovery => Message::OverviewProxyRecovery,
         ProxyState::Blocked => Message::OverviewProxyUnknown,
     };
-    let unsupported = meow_paw::system_proxy::ProxyError::Unsupported.to_string();
-    let actionable =
-        error.is_some_and(|error| state != ProxyState::Unavailable || error != unsupported);
-    (status, actionable.then_some(Message::OverviewProxyError))
+    (
+        status,
+        actionable_proxy_error(state, error).map(|_| Message::OverviewProxyError),
+    )
 }
 
 #[cfg(any(
