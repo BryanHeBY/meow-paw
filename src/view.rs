@@ -2681,7 +2681,7 @@ impl Paw {
             .children(layout.status_and_traffic(network, mode, traffic))
     }
 
-    fn traffic_timeline(&self) -> Div {
+    fn traffic_timeline(&self) -> impl IntoElement {
         div()
             .id("home-traffic-timeline")
             .test_support()
@@ -6354,16 +6354,12 @@ impl Paw {
         let query = self.settings_query.read(cx).value();
         let visible = settings_search::Visibility::from_query(self.locale, &query);
         let has_shortcut = port_shortcut.is_some();
+        let engine = visible.engine.then(|| engine.into_any_element());
+        let system = visible.system.then(|| system.into_any_element());
         let (first, second) = if has_shortcut {
-            (
-                visible.engine.then_some(engine),
-                visible.system.then_some(system),
-            )
+            (engine, system)
         } else {
-            (
-                visible.system.then_some(system),
-                visible.engine.then_some(engine),
-            )
+            (system, engine)
         };
         let left = has_shortcut || first.is_some() || second.is_some();
         let right = visible.language || visible.app;
@@ -9004,6 +9000,7 @@ mod tests {
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn telemetry_requires_an_owned_running_engine_with_no_pending_apply() {
+        use super::active_telemetry;
         use meow_paw::app::{EngineStatus, Snapshot};
 
         let mut snapshot = Snapshot::default();
@@ -9092,6 +9089,7 @@ mod tests {
                     destination_ip: "192.0.2.1".into(),
                     destination_port: json!(443),
                     network: Some("TCP".into()),
+                    ..Default::default()
                 },
                 chains: vec!["Proxy".into(), "出口".into()],
                 rule: "Domain-Suffix".into(),
