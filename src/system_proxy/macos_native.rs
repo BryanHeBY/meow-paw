@@ -132,6 +132,14 @@ fn observed_proxy() -> Result<(Option<String>, Snapshot), ProxyError> {
     // SAFETY: NULL uses the shared client; Copy returns an owned dictionary.
     let dict = Owned::non_null(unsafe { SCDynamicStoreCopyProxies(ptr::null()) })
         .ok_or(ProxyError::Unsupported)?;
+    // Scoped and supplemental dictionaries can override global proxy state.
+    // Do not advertise the preview on an ambiguous effective routing setup.
+    #[cfg(feature = "macos-proxy-preview")]
+    if dict.dictionary_value("__SCOPED__")?.is_some()
+        || dict.dictionary_value("__SUPPLEMENTAL__")?.is_some()
+    {
+        return Err(ProxyError::Unsupported);
+    }
     let observed = snapshot(&dict, service.as_deref())?;
     Ok((service, observed))
 }
@@ -171,6 +179,7 @@ fn effective_is_paw(snapshot: &Snapshot, port: NonZeroU16) -> bool {
         .all(|flag| matches!(flag.as_deref(), None | Some("0")))
 }
 
+#[cfg(test)]
 #[test]
 fn dynamic_store_can_be_probed_without_authorization_or_writes() {
     let result = observed_proxy();
@@ -223,33 +232,33 @@ impl Drop for LockedPreferences {
     }
 }
 
-impl LockedPreferences {
-    fn proxy_dictionary(&self, service: &str) -> Result<(Owned, Owned), ProxyError> {
-        // The policy validates the service ID before calling this function.
-        let prefix = format!("/NetworkServices/{service}");
-        let full_path = format!("{prefix}/Proxies");
-        // PathGetValue may follow an internal plist link; reject that indirection
-        // at each component so a proxy write cannot target a different service.
-        for component in ["/NetworkServices", prefix.as_str(), full_path.as_str()] {
-            let key = Owned::string(component)?;
-            // SAFETY: lock and both references stay alive through the lookup.
-            if !unsafe { SCPreferencesPathGetLink(self.0.0, key.0) }.is_null() {
-                return Err(ProxyError::Conflict);
-            }
+fn proxy_dictionary(prefs: CfRef, service: &str) -> Result<(Owned, Owned), ProxyError> {
+    // The policy validates the service ID before calling this function.
+    let prefix = format!("/NetworkServices/{service}");
+    let full_path = format!("{prefix}/Proxies");
+    // PathGetValue may follow an internal plist link; reject that indirection
+    // at each component so a proxy write cannot target a different service.
+    for component in ["/NetworkServices", prefix.as_str(), full_path.as_str()] {
+        let key = Owned::string(component)?;
+        // SAFETY: lock and both references stay alive through the lookup.
+        if !unsafe { SCPreferencesPathGetLink(prefs, key.0) }.is_null() {
+            return Err(ProxyError::Conflict);
         }
-        let path = Owned::string(&full_path)?;
-        // SAFETY: the preferences lock guards the lookup; retain the borrowed
-        // dictionary before constructing a separately owned reference.
-        let dictionary = unsafe {
-            let value = SCPreferencesPathGetValue(self.0.0, path.0);
-            if value.is_null() || CFGetTypeID(value) != CFDictionaryGetTypeID() {
-                return Err(ProxyError::Unsupported);
-            }
-            Owned(CFRetain(value))
-        };
-        Ok((path, dictionary))
     }
+    let path = Owned::string(&full_path)?;
+    // SAFETY: the preferences lock guards the lookup; retain the borrowed
+    // dictionary before constructing a separately owned reference.
+    let dictionary = unsafe {
+        let value = SCPreferencesPathGetValue(prefs, path.0);
+        if value.is_null() || CFGetTypeID(value) != CFDictionaryGetTypeID() {
+            return Err(ProxyError::Unsupported);
+        }
+        Owned(CFRetain(value))
+    };
+    Ok((path, dictionary))
+}
 
+impl LockedPreferences {
     fn compare_and_write(&self, from: &Snapshot, to: &Snapshot) -> Result<(), ProxyError> {
         let ipv4 = primary("IPv4")?;
         let ipv6 = primary("IPv6")?;
@@ -259,11 +268,11 @@ impl LockedPreferences {
             to,
             current,
             |service| {
-                let (_, dictionary) = self.proxy_dictionary(service)?;
+                let (_, dictionary) = proxy_dictionary(self.0.0, service)?;
                 snapshot(&dictionary, Some(service))
             },
             |service, replacement| {
-                let (path, dictionary) = self.proxy_dictionary(service)?;
+                let (path, dictionary) = proxy_dictionary(self.0.0, service)?;
                 // SAFETY: the original is a dictionary, and Copy returns ownership.
                 let updated = Owned::non_null(unsafe {
                     CFDictionaryCreateMutableCopy(ptr::null(), 0, dictionary.0)
@@ -343,6 +352,7 @@ unsafe fn apply_authorized(
     LockedPreferences(prefs).compare_and_write(from, to)
 }
 
+#[cfg(test)]
 #[test]
 fn missing_authorization_cannot_reach_native_preferences() {
     let absent = Snapshot(Vec::new());
@@ -352,3 +362,111 @@ fn missing_authorization_cannot_reach_native_preferences() {
         Err(ProxyError::ConsentRequired)
     ));
 }
+
+#[cfg(feature = "macos-proxy-preview")]
+mod preview {
+    use super::*;
+    use crate::system_proxy::{Backend, macos_authorization::Authorization};
+    use std::{cell::RefCell, thread, time::Duration};
+
+    #[link(name = "SystemConfiguration", kind = "framework")]
+    unsafe extern "C" {
+        fn SCPreferencesCreate(allocator: CfRef, application: CfRef, file: CfRef) -> CfRef;
+    }
+
+    pub(in crate::system_proxy) struct Macos {
+        authorization: RefCell<Option<Authorization>>,
+    }
+
+    impl Macos {
+        pub(in crate::system_proxy) fn new() -> Self {
+            Self {
+                authorization: RefCell::new(None),
+            }
+        }
+    }
+
+    impl Backend for Macos {
+        fn id(&self) -> &'static str {
+            "macos-systemconfiguration-v1"
+        }
+
+        fn read(&self) -> Result<Snapshot, ProxyError> {
+            let ipv4 = primary("IPv4")?;
+            let ipv6 = primary("IPv6")?;
+            let service = macos_policy::select_service(ipv4.as_deref(), ipv6.as_deref())?;
+            let (_, observed) = observed_proxy()?;
+            // Refuse VPN/PAC/scoped settings already controlling the effective
+            // route, even if the selected service's saved dictionary is off.
+            macos_policy::desired_snapshot(&observed, NonZeroU16::MIN)?;
+            self.read_recorded(&Snapshot(vec![Some(service.to_owned())]))
+        }
+
+        fn read_recorded(&self, recorded: &Snapshot) -> Result<Snapshot, ProxyError> {
+            let service = recorded
+                .0
+                .first()
+                .and_then(Option::as_deref)
+                .filter(|s| macos_policy::valid_service_id(s))
+                .ok_or(ProxyError::InvalidJournal)?;
+            let name = Owned::string("Meow Paw")?;
+            // SAFETY: read-only session and valid CF app name. All writes use a
+            // separately authorized session and recheck these values under lock.
+            let prefs =
+                Owned::non_null(unsafe { SCPreferencesCreate(ptr::null(), name.0, ptr::null()) })
+                    .ok_or(ProxyError::Unsupported)?;
+            let (_, proxies) = proxy_dictionary(prefs.0, service)?;
+            snapshot(&proxies, Some(service))
+        }
+
+        fn is_effective(&self, expected: &Snapshot) -> Result<bool, ProxyError> {
+            let (service, effective) = observed_proxy()?;
+            let port = expected
+                .0
+                .get(3)
+                .and_then(Option::as_deref)
+                .and_then(|s| s.parse::<NonZeroU16>().ok())
+                .ok_or(ProxyError::InvalidJournal)?;
+            Ok(expected.0.first() == Some(&service) && effective_is_paw(&effective, port))
+        }
+
+        fn desired(&self, before: &Snapshot, port: NonZeroU16) -> Result<Snapshot, ProxyError> {
+            macos_policy::desired_snapshot(before, port)
+        }
+
+        fn apply(&self, from: &Snapshot, to: &Snapshot) -> Result<(), ProxyError> {
+            let lease = self.authorization.borrow();
+            let auth = lease
+                .as_ref()
+                .ok_or(ProxyError::ConsentRequired)?
+                .noninteractive()?;
+            // SAFETY: the authorization remains owned by this serial worker
+            // for the whole call; UI is the only interactive acquisition.
+            unsafe { apply_authorized(auth, from, to) }?;
+            let activating = to.0.first() == from.0.first() && to.0[1].as_deref() == Some("1");
+            if activating {
+                // configd notification is asynchronous; don't claim success
+                // until its distinct effective store reports the same state.
+                for _ in 0..12 {
+                    if self.is_effective(to)? {
+                        return Ok(());
+                    }
+                    thread::sleep(Duration::from_millis(25));
+                }
+                return Err(ProxyError::Conflict);
+            }
+            Ok(())
+        }
+
+        fn install_authorization(&self, authorization: Authorization) {
+            self.authorization.replace(Some(authorization));
+        }
+
+        fn clear_authorization(&self) {
+            self.authorization.replace(None);
+        }
+    }
+}
+
+#[cfg(feature = "macos-proxy-preview")]
+pub(super) use preview::Macos;

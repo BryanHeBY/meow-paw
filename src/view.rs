@@ -46,7 +46,11 @@ mod sidebar_layout;
 mod subscription_batch;
 mod subscription_schedule;
 use sidebar_layout::SidebarLayout;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(
+    target_os = "linux",
+    windows,
+    all(target_os = "macos", feature = "macos-proxy-preview")
+))]
 mod system_proxy_control;
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -703,11 +707,23 @@ pub struct Paw {
     mixed_port_notice: Option<Message>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     quit_after_stop: bool,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(
+        target_os = "linux",
+        windows,
+        all(target_os = "macos", feature = "macos-proxy-preview")
+    ))]
     home_proxy_review: Option<system_proxy_control::EnableTicket>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(
+        target_os = "linux",
+        windows,
+        all(target_os = "macos", feature = "macos-proxy-preview")
+    ))]
     home_proxy_action_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(
+        target_os = "linux",
+        windows,
+        all(target_os = "macos", feature = "macos-proxy-preview")
+    ))]
     home_proxy_cancel_focus: FocusHandle,
     language_choice_focus: [FocusHandle; 3],
     engine_browse_focus: FocusHandle,
@@ -1095,7 +1111,11 @@ pub fn open(
             page,
             locale,
             profile,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(
+                target_os = "linux",
+                windows,
+                all(target_os = "macos", feature = "macos-proxy-preview")
+            ))]
             desktop: if binary.is_some() || preferences.proxy_state_dir().is_some() {
                 meow_paw::app::Desktop::with_desktop_proxy(
                     binary.clone(),
@@ -1106,7 +1126,7 @@ pub fn open(
             } else {
                 None
             },
-            #[cfg(target_os = "macos")]
+            #[cfg(all(target_os = "macos", not(feature = "macos-proxy-preview")))]
             desktop: binary.as_ref().and_then(|binary| {
                 meow_paw::app::Desktop::with_mixed_port(binary.clone(), preferences.mixed_port())
                     .ok()
@@ -1180,11 +1200,23 @@ pub fn open(
             mixed_port_notice: None,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             quit_after_stop: false,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(
+                target_os = "linux",
+                windows,
+                all(target_os = "macos", feature = "macos-proxy-preview")
+            ))]
             home_proxy_review: None,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(
+                target_os = "linux",
+                windows,
+                all(target_os = "macos", feature = "macos-proxy-preview")
+            ))]
             home_proxy_action_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(
+                target_os = "linux",
+                windows,
+                all(target_os = "macos", feature = "macos-proxy-preview")
+            ))]
             home_proxy_cancel_focus: cx.focus_handle(),
             language_choice_focus: std::array::from_fn(|_| cx.focus_handle()),
             engine_browse_focus: cx.focus_handle(),
@@ -1334,7 +1366,11 @@ impl Paw {
         if let Some(desktop) = &self.desktop {
             if !self.quit_after_stop {
                 self.quit_after_stop = true;
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(
+                    target_os = "linux",
+                    windows,
+                    all(target_os = "macos", feature = "macos-proxy-preview")
+                ))]
                 {
                     self.home_proxy_review = None;
                 }
@@ -2672,19 +2708,35 @@ impl Paw {
             },
         );
         let route = self.overview_route(cx);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(
+            target_os = "linux",
+            windows,
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        ))]
         let (proxy_status, proxy_error) = overview_proxy_status(
             self.visible_proxy_state(),
             self.desktop
                 .as_ref()
                 .and(self.snapshot.system_proxy_error.as_deref()),
         );
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(
+            target_os = "linux",
+            windows,
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        )))]
         let (proxy_status, proxy_error) = (Message::SystemProxyUnavailable, None);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(
+            target_os = "linux",
+            windows,
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        ))]
         let proxy_action = overview_proxy_action(proxy_status, proxy_error)
             .map(|action| self.home_proxy_control(action, cx));
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(
+            target_os = "linux",
+            windows,
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        )))]
         let proxy_action = None;
         // The local listener row already shows the owned address. Repeating
         // it next to a longer restore action clips the port in this card.
@@ -2725,7 +2777,11 @@ impl Paw {
                 div().child(proxy_text),
                 proxy_action,
             ));
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(
+            target_os = "linux",
+            windows,
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        ))]
         let network = network.children(self.home_proxy_consent_panel(cx).map(|panel| {
             // Consent controls retain their existing proven light styling.
             panel.text_color(rgb(LIGHT.text))
@@ -3878,7 +3934,11 @@ impl Paw {
                 self.settings_port_shortcut = false;
                 self.show_runtime_settings = None;
             }
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(
+                target_os = "linux",
+                windows,
+                all(target_os = "macos", feature = "macos-proxy-preview")
+            ))]
             {
                 self.home_proxy_review = None;
             }
@@ -5816,13 +5876,17 @@ impl Paw {
                 self.error = Some("Select an existing local Meow executable.".into());
                 return;
             }
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(
+                target_os = "linux",
+                windows,
+                all(target_os = "macos", feature = "macos-proxy-preview")
+            ))]
             let desktop = meow_paw::app::Desktop::with_desktop_proxy(
                 Some(path.clone()),
                 self.preferences.mixed_port(),
                 self.preferences.proxy_state_dir(),
             );
-            #[cfg(target_os = "macos")]
+            #[cfg(all(target_os = "macos", not(feature = "macos-proxy-preview")))]
             let desktop = meow_paw::app::Desktop::with_mixed_port(
                 path.clone(),
                 self.preferences.mixed_port(),
@@ -5859,7 +5923,11 @@ impl Paw {
         }
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(
+        target_os = "linux",
+        windows,
+        all(target_os = "macos", feature = "macos-proxy-preview")
+    ))]
     fn system_proxy_settings(&self, cx: &mut Context<Self>) -> Div {
         use meow_paw::app::ProxyState;
 
@@ -6303,7 +6371,11 @@ impl Paw {
                 palette.canvas,
             ),
         ));
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(
+            target_os = "linux",
+            windows,
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        ))]
         let system = system.child(
             div()
                 .id("settings-system-proxy")
@@ -7039,7 +7111,11 @@ impl Render for Paw {
         self.reconcile_connection_detail(cx);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         self.expire_matching_review(cx);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(
+            target_os = "linux",
+            windows,
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        ))]
         self.expire_home_proxy_review();
         let chrome = self.chrome_palette();
         let content = self.content_palette();
@@ -7622,7 +7698,11 @@ fn overview_missing_listener_message(phase: &str) -> Message {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(
+    target_os = "linux",
+    windows,
+    all(target_os = "macos", feature = "macos-proxy-preview")
+))]
 fn overview_proxy_status(
     state: meow_paw::app::ProxyState,
     error: Option<&str>,
@@ -7642,7 +7722,12 @@ fn overview_proxy_status(
     (status, actionable.then_some(Message::OverviewProxyError))
 }
 
-#[cfg(any(target_os = "linux", windows, test))]
+#[cfg(any(
+    target_os = "linux",
+    windows,
+    all(target_os = "macos", feature = "macos-proxy-preview"),
+    test
+))]
 fn overview_proxy_action(status: Message, error: Option<Message>) -> Option<Message> {
     if status == Message::OverviewProxyRecovery {
         Some(Message::OverviewProxyReviewRecovery)

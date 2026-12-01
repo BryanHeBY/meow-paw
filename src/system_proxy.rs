@@ -16,6 +16,8 @@ mod wininet;
 pub enum ProxyError {
     Unsupported,
     ConsentRequired,
+    AuthorizationDenied,
+    AuthorizationCancelled,
     Busy,
     Conflict,
     InvalidJournal,
@@ -30,7 +32,9 @@ impl std::fmt::Display for ProxyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unsupported => f.write_str("This desktop configuration cannot be managed safely."),
-            Self::ConsentRequired => f.write_str("Enabling system proxy requires explicit consent."),
+            Self::ConsentRequired => f.write_str("Changing system proxy requires explicit consent."),
+            Self::AuthorizationDenied => f.write_str("macOS did not grant permission to change network settings."),
+            Self::AuthorizationCancelled => f.write_str("macOS authorization was cancelled; Paw did not change network settings."),
             Self::Busy => f.write_str("Another Paw instance is using the system proxy journal."),
             Self::Conflict => f.write_str("System proxy changed outside Paw or a proxy operation was interrupted. Paw did not overwrite it."),
             Self::InvalidJournal => f.write_str("System proxy recovery journal could not be validated."),
@@ -70,6 +74,10 @@ trait Backend {
     fn is_effective(&self, _expected: &Snapshot) -> Result<bool, ProxyError> {
         Ok(true)
     }
+    #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+    fn install_authorization(&self, _authorization: macos_authorization::Authorization) {}
+    #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+    fn clear_authorization(&self) {}
     fn desired(&self, previous: &Snapshot, port: NonZeroU16) -> Result<Snapshot, ProxyError>;
     // Each backend rechecks expectations immediately before writes, and
     // must not overwrite fields outside this settings group.
@@ -100,12 +108,22 @@ impl SystemProxy {
         let backend: Box<dyn Backend> = Box::new(gnome::Gnome::discover()?);
         #[cfg(windows)]
         let backend: Box<dyn Backend> = Box::new(wininet::WinInet::discover()?);
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+        let backend: Box<dyn Backend> = Box::new(macos_native::Macos::new());
+        #[cfg(not(any(
+            target_os = "linux",
+            windows,
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        )))]
         {
             let _ = state_dir;
             Err(ProxyError::Unsupported)
         }
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(
+            target_os = "linux",
+            windows,
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        ))]
         {
             if !state_dir.is_absolute() {
                 return Err(ProxyError::Unsupported);
@@ -116,6 +134,16 @@ impl SystemProxy {
                 owner: RefCell::new(None),
             })
         }
+    }
+
+    #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+    pub(crate) fn install_authorization(&self, authorization: macos_authorization::Authorization) {
+        self.backend.install_authorization(authorization);
+    }
+
+    #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+    pub(crate) fn clear_authorization(&self) {
+        self.backend.clear_authorization();
     }
 
     /// Call only for a verified Paw-owned IPv4 loopback mixed listener.
@@ -180,6 +208,8 @@ impl SystemProxy {
         fs::remove_file(self.dir.join("recovery.json"))?;
         self.sync_dir()?;
         self.owner.replace(None);
+        #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+        self.backend.clear_authorization();
         Ok(())
     }
 
@@ -220,7 +250,10 @@ impl SystemProxy {
     fn lock(&self) -> Result<File, ProxyError> {
         use std::fs::TryLockError;
         let builder = fs::DirBuilder::new();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(
+            target_os = "linux",
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        ))]
         let builder = {
             use std::os::unix::fs::DirBuilderExt;
             let mut builder = builder;
@@ -229,7 +262,10 @@ impl SystemProxy {
         };
         match builder.create(&self.dir) {
             Ok(()) => {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(
+                    target_os = "linux",
+                    all(target_os = "macos", feature = "macos-proxy-preview")
+                ))]
                 File::open(self.dir.parent().ok_or(ProxyError::InvalidJournal)?)?.sync_all()?;
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -239,7 +275,10 @@ impl SystemProxy {
         if !metadata.is_dir() || unsafe_path(&metadata) {
             return Err(ProxyError::InvalidJournal);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(
+            target_os = "linux",
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        ))]
         {
             use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
             if metadata.mode() & 0o077 != 0 || metadata.uid() != unsafe { libc::geteuid() } {
@@ -264,7 +303,10 @@ impl SystemProxy {
                 Err(TryLockError::Error(e)) => Err(e.into()),
             }
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(
+            target_os = "linux",
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        )))]
         {
             #[cfg(windows)]
             use std::os::windows::fs::OpenOptionsExt;
@@ -337,7 +379,10 @@ impl SystemProxy {
     }
 
     fn sync_dir(&self) -> Result<(), ProxyError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(
+            target_os = "linux",
+            all(target_os = "macos", feature = "macos-proxy-preview")
+        ))]
         File::open(&self.dir)?.sync_all()?;
         Ok(())
     }
@@ -355,9 +400,11 @@ fn unsafe_path(meta: &fs::Metadata) -> bool {
     meta.file_type().is_symlink()
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+pub(crate) mod macos_authorization;
+#[cfg(all(target_os = "macos", any(test, feature = "macos-proxy-preview")))]
 mod macos_native;
-#[cfg(test)]
+#[cfg(any(test, all(target_os = "macos", feature = "macos-proxy-preview")))]
 mod macos_policy;
 #[cfg(test)]
 mod tests;

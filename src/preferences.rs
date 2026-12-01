@@ -175,7 +175,11 @@ impl Preferences {
         )
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(
+        target_os = "linux",
+        windows,
+        all(target_os = "macos", feature = "macos-proxy-preview")
+    ))]
     pub fn proxy_state_dir(&self) -> Option<PathBuf> {
         Some(self.file.as_ref()?.parent()?.to_path_buf())
     }

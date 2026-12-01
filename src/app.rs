@@ -1280,10 +1280,57 @@ impl Desktop {
     }
 
     pub fn enable_system_proxy(&self, consent: crate::system_proxy::Consent) -> io::Result<()> {
+        #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+        {
+            let (epoch, port) = {
+                let current = self.snapshot.lock().expect("snapshot poisoned");
+                let port = match current.engine {
+                    EngineStatus::Running { mixed_port }
+                        if current.system_proxy == ProxyState::Off && !current.apply_pending() =>
+                    {
+                        mixed_port
+                    }
+                    _ => {
+                        return Err(io::Error::other(
+                            "Paw's mixed listener is not ready for system proxy",
+                        ));
+                    }
+                };
+                (
+                    current.probe_epoch,
+                    std::num::NonZeroU16::new(port)
+                        .ok_or_else(|| io::Error::other("Invalid listener port"))?,
+                )
+            };
+            let auth = crate::system_proxy::macos_authorization::Authorization::request(consent)
+                .map_err(io::Error::other)?;
+            self.send(Command::SystemProxy(ProxyAction::AuthorizedEnable(
+                auth, epoch, port,
+            )))
+        }
+        #[cfg(not(all(target_os = "macos", feature = "macos-proxy-preview")))]
         self.send(Command::SystemProxy(ProxyAction::Enable(consent)))
     }
 
     pub fn restore_system_proxy(&self) -> io::Result<()> {
+        #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+        {
+            if !matches!(
+                self.snapshot
+                    .lock()
+                    .expect("snapshot poisoned")
+                    .system_proxy,
+                ProxyState::On(_) | ProxyState::Recovery
+            ) {
+                return Err(io::Error::other("Paw has no proxy operation to restore"));
+            }
+            let auth = crate::system_proxy::macos_authorization::Authorization::request(
+                crate::system_proxy::Consent::GrantedByUser,
+            )
+            .map_err(io::Error::other)?;
+            self.send(Command::SystemProxy(ProxyAction::AuthorizedRestore(auth)))
+        }
+        #[cfg(not(all(target_os = "macos", feature = "macos-proxy-preview")))]
         self.send(Command::SystemProxy(ProxyAction::Restore))
     }
 

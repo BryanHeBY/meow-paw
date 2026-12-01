@@ -36,7 +36,7 @@ pub(super) fn select_service<'a>(
     }
 }
 
-fn valid_service_id(id: &str) -> bool {
+pub(super) fn valid_service_id(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(index, byte)| {
             if matches!(index, 8 | 13 | 18 | 23) {
@@ -120,6 +120,14 @@ pub(super) fn compare_and_replace(
     }
     write_locked(service, to)
 }
+pub(super) fn authorization_result(status: i32) -> Result<(), ProxyError> {
+    match status {
+        0 => Ok(()),
+        -60006 => Err(ProxyError::AuthorizationCancelled),
+        _ => Err(ProxyError::AuthorizationDenied),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +227,22 @@ mod tests {
                 |_, _| panic!("must not overwrite foreign state")
             ),
             Err(ProxyError::Conflict),
+        ));
+    }
+    #[test]
+    fn denied_cancelled_and_successful_authorization_are_distinct() {
+        assert!(authorization_result(0).is_ok());
+        assert!(matches!(
+            authorization_result(-60005),
+            Err(ProxyError::AuthorizationDenied)
+        ));
+        assert!(matches!(
+            authorization_result(-60006),
+            Err(ProxyError::AuthorizationCancelled)
+        ));
+        assert!(matches!(
+            authorization_result(-60007),
+            Err(ProxyError::AuthorizationDenied)
         ));
     }
 }

@@ -16,14 +16,36 @@ pub(super) enum ProxyAction {
     Enable(Consent),
     Restore,
     Refresh,
+    #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+    AuthorizedEnable(
+        crate::system_proxy::macos_authorization::Authorization,
+        u64,
+        NonZeroU16,
+    ),
+    #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+    AuthorizedRestore(crate::system_proxy::macos_authorization::Authorization),
 }
 trait Manager {
+    #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+    fn install_authorization(&self, _: crate::system_proxy::macos_authorization::Authorization) {}
+
+    #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+    fn clear_authorization(&self) {}
     fn owns_operation(&self) -> bool;
     fn status(&self) -> Result<Status, ProxyError>;
     fn activate(&self, port: NonZeroU16, consent: Consent) -> Result<(), ProxyError>;
     fn restore(&self) -> Result<(), ProxyError>;
 }
 impl Manager for SystemProxy {
+    #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+    fn install_authorization(&self, auth: crate::system_proxy::macos_authorization::Authorization) {
+        self.install_authorization(auth);
+    }
+
+    #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+    fn clear_authorization(&self) {
+        self.clear_authorization();
+    }
     fn owns_operation(&self) -> bool {
         self.owns_operation()
     }
@@ -86,7 +108,32 @@ impl ProxyControl {
     ) {
         let outcome = (|| {
             let manager = self.manager.as_ref().map_err(ToString::to_string)?;
+            #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+            let action = match action {
+                ProxyAction::AuthorizedEnable(auth, epoch, port) => {
+                    let unchanged = {
+                        let current = snapshot.lock().expect("snapshot poisoned");
+                        current.probe_epoch == epoch && !current.apply_pending()
+                    };
+                    if !unchanged || ready()? != port {
+                        return Err(
+                            "Paw's listener changed while requesting macOS permission.".into()
+                        );
+                    }
+                    manager.install_authorization(auth);
+                    ProxyAction::Enable(Consent::GrantedByUser)
+                }
+                ProxyAction::AuthorizedRestore(auth) => {
+                    manager.install_authorization(auth);
+                    ProxyAction::Restore
+                }
+                action => action,
+            };
             match action {
+                #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+                ProxyAction::AuthorizedEnable(..) | ProxyAction::AuthorizedRestore(_) => {
+                    unreachable!("auth processed above")
+                }
                 ProxyAction::Enable(consent) => {
                     if consent != Consent::GrantedByUser {
                         return Err(ProxyError::ConsentRequired.to_string());
@@ -126,6 +173,14 @@ impl ProxyControl {
             }
             .map_err(|e| e.to_string())
         })();
+        #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
+        if let Ok(manager) = &self.manager
+            && !manager.owns_operation()
+        {
+            // A denied plan, failed acquisition, or completed restore must
+            // not leave behind a usable authorization session.
+            manager.clear_authorization();
+        }
         self.publish_with_listener(snapshot, outcome.err(), || ready().ok());
     }
     /// Normal stop/quit only restores this worker's operation. Merely finding

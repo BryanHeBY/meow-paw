@@ -1,7 +1,9 @@
 # macOS system proxy validation
 
-The System Configuration adapter is currently compiled only in macOS tests.
-The application does not offer a macOS system proxy toggle through this adapter.
+The System Configuration adapter is compiled in macOS tests. The production
+controls remain off by default; a developer-only `macos-proxy-preview` feature
+enables the isolated acceptance build. Do not enable it in distributed builds
+until genuine native activation and rollback have been verified.
 
 Run `cargo +stable test --locked --lib system_proxy::macos_` on an Apple runner.
 Those tests only read the effective Dynamic Store and check that a missing
