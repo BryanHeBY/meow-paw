@@ -761,7 +761,7 @@ impl GroupComparison {
     }
 }
 
-const LOG_CAPACITY: usize = 256;
+const LOG_CAPACITY: usize = 1000;
 const LOG_RETRY_LIMIT: usize = 5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

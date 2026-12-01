@@ -95,6 +95,10 @@ struct Selections {
     proxy_groups: proxy_groups::GroupPreferences,
     #[serde(skip_serializing_if = "connections::ConnectionTablePrefs::is_default")]
     connection_table: connections::ConnectionTablePrefs,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    log_oldest_first: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_level: Option<String>,
 }
 
 #[derive(Default)]
@@ -310,6 +314,35 @@ impl Preferences {
     pub fn set_subscription_use_proxy(&mut self, enabled: bool) -> io::Result<()> {
         self.persist(|next| {
             next.subscription_use_proxy = enabled;
+            Ok(())
+        })
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+    pub fn log_oldest_first(&self) -> bool {
+        self.selected.log_oldest_first
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+    pub fn set_log_oldest_first(&mut self, oldest_first: bool) -> io::Result<()> {
+        self.persist(|next| {
+            next.log_oldest_first = oldest_first;
+            Ok(())
+        })
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+    pub fn log_level(&self) -> Option<&str> {
+        self.selected.log_level.as_deref()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+    pub fn set_log_level(&mut self, level: Option<&str>) -> io::Result<()> {
+        let value = level
+            .filter(|v| matches!(*v, "debug" | "info" | "warn" | "error"))
+            .map(str::to_owned);
+        self.persist(|next| {
+            next.log_level = value;
             Ok(())
         })
     }

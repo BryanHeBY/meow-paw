@@ -746,6 +746,10 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rules_scroll: UniformListScrollHandle,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    rule_set_refresh_queue: std::collections::VecDeque<String>,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    last_rule_provider_refresh_finished: Option<(u64, String)>,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connections_scroll: UniformListScrollHandle,
     page_search: HashMap<Page, page_search::Search>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -797,6 +801,12 @@ pub struct Paw {
     log_pause_focus: FocusHandle,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     log_order_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    logs_list_state: ListState,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    logs_last_order: LogOrder,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    logs_last_stacked: bool,
     probe_url: Entity<InputState>,
     _probe_url_changes: Subscription,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1278,6 +1288,10 @@ pub fn open(
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rules_scroll: UniformListScrollHandle::new(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            rule_set_refresh_queue: std::collections::VecDeque::new(),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            last_rule_provider_refresh_finished: None,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connections_scroll: UniformListScrollHandle::new(),
             page_search: HashMap::new(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1329,11 +1343,26 @@ pub fn open(
             log_pause_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             log_order_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            logs_list_state: ListState::new(0, ListAlignment::Top, px(200.)),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            logs_last_order: LogOrder::NewestFirst,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            logs_last_stacked: false,
             probe_url,
             _probe_url_changes: probe_url_changes,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             snapshot: Default::default(),
         };
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        {
+            paw.log_level = LogLevelFilter::from_saved(paw.preferences.log_level());
+            if paw.preferences.log_oldest_first() {
+                paw.log_review.order = LogOrder::OldestFirst;
+                paw.logs_last_order = LogOrder::OldestFirst;
+                paw.logs_list_state.set_follow_mode(FollowMode::Tail);
+            }
+        }
         paw.bind_window_theme(window, cx);
         theme::sync_motion(paw.preferences.reduce_motion(), cx);
         paw.load_subscription_metadata(cx);
@@ -1521,6 +1550,22 @@ impl Paw {
                         self.read_rules();
                     }
                 }
+                if let meow_paw::app::RuleProviderRefresh::Finished(request, outcome) =
+                    &self.snapshot.rule_provider_refresh
+                {
+                    let key = (self.snapshot.probe_epoch, request.name.clone());
+                    if self.last_rule_provider_refresh_finished.as_ref() != Some(&key) {
+                        let updated =
+                            *outcome == meow_paw::app::RuleProviderRefreshOutcome::Updated;
+                        self.last_rule_provider_refresh_finished = Some(key);
+                        if updated {
+                            self.read_rules();
+                        }
+                    }
+                }
+                if !self.rule_set_refresh_queue.is_empty() {
+                    self.advance_rule_set_refresh_queue();
+                }
                 return true;
             }
         }
@@ -1616,665 +1661,6 @@ impl Paw {
         }
     }
 
-    fn rules(&self, width: Pixels, tools: &mut PageTools, cx: &mut Context<Self>) -> Div {
-        let palette = self.content_palette();
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        if active_telemetry(&self.snapshot) {
-            let button = secondary_button(
-                palette,
-                "refresh-rules",
-                self.locale.message(Message::RefreshRules),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.read_rules();
-                cx.notify();
-            }));
-            let rules_tab = subscription_button(
-                "rules-tab",
-                self.locale.message(Message::Rules),
-                !self.rule_sets_open,
-                cx,
-            )
-            .toggled(!self.rule_sets_open)
-            .track_focus(&self.rules_tab_focus)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.rules_tab_focus.focus(window, cx);
-                this.rule_sets_open = false;
-                cx.notify();
-            }));
-            let rule_sets_tab = subscription_button(
-                "rule-sets-tab",
-                self.locale.message(Message::RuleSets),
-                self.rule_sets_open,
-                cx,
-            )
-            .toggled(self.rule_sets_open)
-            .track_focus(&self.rule_sets_tab_focus)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.rule_sets_tab_focus.focus(window, cx);
-                this.rule_sets_open = true;
-                this.rule_sets_read_failed = false;
-                this.request_rule_sets_once();
-                cx.notify();
-            }));
-            let page = div().flex().flex_col().gap_3();
-            // On very narrow windows keep the input useful instead of compressing it
-            // between the fixed-width actions and count.
-            let wrap = width < px(740.);
-            let actions = div()
-                .id("rules-toolbar")
-                .flex()
-                .when(wrap, |row| row.flex_wrap())
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_shrink_0()
-                        .gap_2()
-                        .child(rules_tab)
-                        .child(rule_sets_tab),
-                );
-            if self.rule_sets_open {
-                tools.toolbar = Some(actions.into_any_element());
-                return page.child(self.rule_sets(cx));
-            }
-            return match &self.snapshot.rules {
-                Some(rules) => {
-                    let value = self.rule_filter.read(cx).value();
-                    let pattern = self.search_pattern(Page::Rules, &value);
-                    let results: Vec<(usize, usize)> = match &pattern {
-                        page_search::Pattern::Plain(_) => {
-                            meow_paw::rule_inspection::matching_rules(rules, &value)
-                                .into_iter()
-                                .map(|(line, _)| (line, line - 1))
-                                .collect()
-                        }
-                        page_search::Pattern::Advanced(regex) => rules
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, rule)| regex.is_match(&rule.payload))
-                            .map(|(index, _)| (index + 1, index))
-                            .collect(),
-                        page_search::Pattern::Invalid => Vec::new(),
-                    };
-                    let filter = div()
-                        .flex()
-                        .flex_1()
-                        .when(wrap, |filter| filter.flex_basis(px(280.)))
-                        .min_w_0()
-                        .items_center()
-                        .gap_2()
-                        .child(page_shell::search_field(
-                            "rules-payload-search",
-                            &self.rule_filter,
-                        ))
-                        .child(page_search::options_menu(self, Page::Rules, cx))
-                        .child(chip(
-                            self.locale.rule_match_count(results.len(), rules.len()),
-                            palette.accent,
-                            palette.accent_fill,
-                        ));
-                    tools.actions = Some(button.into_any_element());
-                    tools.toolbar = Some(actions.child(filter).into_any_element());
-                    if matches!(pattern, page_search::Pattern::Invalid) {
-                        return page.child(page_search::invalid_message(
-                            self.locale,
-                            self.content_palette(),
-                        ));
-                    }
-                    if results.is_empty() {
-                        let (title, detail) = rule_empty_copy(rules.len());
-                        return page.child(empty_state::themed_panel(
-                            palette,
-                            if rules.is_empty() {
-                                EmptyArt::NoTelemetry
-                            } else {
-                                EmptyArt::NoMatches
-                            },
-                            self.locale.message(title),
-                            self.locale.message(detail),
-                        ));
-                    }
-                    tools.body_mode = page_shell::BodyMode::FullBleed;
-                    let scrolled = self.rules_scroll.0.borrow().base_handle.offset().y < px(-120.);
-                    tools.scroll_top = page_shell::scroll_top_button(
-                        scrolled,
-                        self.locale,
-                        self.chrome_palette(),
-                        cx.listener(|this, _, _, cx| {
-                            this.reset_rules_scroll();
-                            cx.notify();
-                        }),
-                    );
-                    let rules = std::sync::Arc::clone(rules);
-                    let total = results.len();
-                    let list = uniform_list("rules-virtual-list", total, move |range, _, _| {
-                        range
-                            .map(|slot| {
-                                let (line, index) = results[slot];
-                                let rule = &rules[index];
-                                rule_row(
-                                    div().text_color(rgb(palette.muted)).child(line.to_string()),
-                                    div()
-                                        .truncate()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(rule.kind.clone()),
-                                    div().truncate().text_color(rgb(palette.muted)).child(
-                                        if rule.payload.is_empty() {
-                                            "—".into()
-                                        } else {
-                                            rule.payload.clone()
-                                        },
-                                    ),
-                                    div().truncate().child(rule.proxy.clone()),
-                                )
-                                .h(px(34.))
-                                .border_b_1()
-                                .border_color(rgb(palette.line))
-                            })
-                            .collect()
-                    })
-                    .flex_1()
-                    .min_h_0()
-                    .track_scroll(&self.rules_scroll);
-                    let table = themed_card(palette)
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            rule_row(
-                                section_label(
-                                    palette,
-                                    self.locale.message(Message::RuleLineColumn),
-                                ),
-                                section_label(
-                                    palette,
-                                    self.locale.message(Message::RuleTypeColumn),
-                                ),
-                                section_label(
-                                    palette,
-                                    self.locale.message(Message::RuleMatchColumn),
-                                ),
-                                section_label(
-                                    palette,
-                                    self.locale.message(Message::RulePolicyColumn),
-                                ),
-                            )
-                            .id("rules-table-header")
-                            .test_support()
-                            .flex_shrink_0()
-                            .bg(rgb(palette.accent_fill))
-                            .rounded_md(),
-                        )
-                        .child(list);
-                    page.flex_1().min_h_0().child(table)
-                }
-                None => {
-                    tools.actions = Some(button.into_any_element());
-                    tools.toolbar = Some(actions.into_any_element());
-                    page.child(empty_state::themed_panel(
-                        palette,
-                        EmptyArt::Unavailable,
-                        self.locale.message(Message::NoRuleSnapshot),
-                        self.locale.message(Message::RefreshRulesDetail),
-                    ))
-                }
-            };
-        }
-        let _ = (width, tools, cx);
-        self.telemetry_placeholder(Message::NoRunningSession, Message::StartToViewRules)
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    fn rule_sets(&self, cx: &mut Context<Self>) -> Div {
-        let palette = self.content_palette();
-        let pending = self.snapshot.rule_provider_pending;
-        let refreshing = matches!(
-            self.snapshot.rule_provider_refresh,
-            meow_paw::app::RuleProviderRefresh::Queued(_)
-                | meow_paw::app::RuleProviderRefresh::Running(_)
-        );
-        let read = subscription_button(
-            "read-rule-sets",
-            self.locale.message(if pending {
-                Message::ReadingRuleSets
-            } else {
-                Message::ReadRuleSets
-            }),
-            false,
-            cx,
-        )
-        .track_focus(&self.rule_sets_read_focus)
-        .disabled(pending || refreshing)
-        .when(pending, |read| read.opacity(0.65))
-        .on_click(cx.listener(|this, _, _, cx| {
-            if this.snapshot.rule_provider_pending {
-                return;
-            }
-            this.rule_sets_read_failed = this
-                .desktop
-                .as_ref()
-                .is_none_or(|desktop| desktop.read_rule_providers().is_err());
-            cx.notify();
-        }));
-        let mut panel = themed_card(palette)
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.locale.message(Message::RuleSets)),
-                    )
-                    .child(read),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(palette.muted))
-                    .child(self.locale.message(Message::RuleSetRefreshScope)),
-            );
-        if self.rule_sets_read_failed || self.snapshot.rule_provider_error.is_some() {
-            panel = panel.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(palette.error))
-                    .child(self.locale.message(Message::RuleSetsUnavailable)),
-            );
-        }
-        match &self.snapshot.rule_providers {
-            None if !pending
-                && !self.rule_sets_read_failed
-                && self.snapshot.rule_provider_error.is_none() =>
-            {
-                panel.child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(palette.muted))
-                        .child(self.locale.message(Message::RuleSetsNotLoaded)),
-                )
-            }
-            None => panel,
-            Some(providers) if providers.is_empty() => panel.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(palette.muted))
-                    .child(self.locale.message(Message::RuleSetsEmpty)),
-            ),
-            Some(providers) => panel.children(providers.iter().enumerate().map(
-                |(index, (name, provider))| {
-                    let hidden = self.locale.message(Message::RuleSetRedacted);
-                    let safe = |value: &str| safe_rule_set_text(value, hidden);
-                    let mut details = format!(
-                        "{} / {} · {}: {}",
-                        safe(&provider.behavior),
-                        safe(&provider.format),
-                        self.locale.message(Message::RuleSetSource),
-                        safe(&provider.vehicle_type)
-                    );
-                    if let Some(count) = provider.rule_count {
-                        details.push_str(&format!(
-                            " · {}: {}",
-                            self.locale.message(Message::RuleSetCount),
-                            count
-                        ));
-                    }
-                    if let Some(updated) = &provider.updated_at {
-                        details.push_str(&format!(
-                            " · {}: {}",
-                            self.locale.message(Message::RuleSetUpdated),
-                            safe(updated)
-                        ));
-                    }
-                    let label = safe(name);
-                    let refresh = self.rule_set_refresh(name, &label, index, cx);
-                    div()
-                        .border_t_1()
-                        .border_color(rgb(palette.line))
-                        .pt_2()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_wrap()
-                                .justify_between()
-                                .gap_2()
-                                .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(label))
-                                .child(refresh),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(palette.muted))
-                                .child(details),
-                        )
-                        .children(self.rule_set_refresh_feedback(name))
-                },
-            )),
-        }
-    }
-
-    fn logs(&self, viewport: Pixels, tools: &mut PageTools, cx: &mut Context<Self>) -> Div {
-        let palette = self.content_palette();
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        if active_telemetry(&self.snapshot)
-            && let Some(history) = self.snapshot.logs.as_ref()
-        {
-            let entries = self.log_review.entries(|| history.recent());
-            let query = self.log_filter.read(cx).value();
-            let pattern = self.search_pattern(Page::Logs, &query);
-            let visible = match &pattern {
-                page_search::Pattern::Plain(_) => {
-                    self.log_review.visible(&entries, &query, self.log_level)
-                }
-                page_search::Pattern::Advanced(regex) => {
-                    let mut found: Vec<_> = entries
-                        .iter()
-                        .filter(|entry| {
-                            self.log_level.matches(&entry.level)
-                                && regex.is_match(&log_row_text(entry))
-                        })
-                        .collect();
-                    if self.log_review.order == LogOrder::OldestFirst {
-                        found.reverse();
-                    }
-                    found
-                }
-                page_search::Pattern::Invalid => Vec::new(),
-            };
-            let paused = self.log_review.paused.is_some();
-            let guidance = log_stream_guidance(history.state(), self.locale);
-            let retry_context = self.snapshot.clone();
-            let retry_history = history.clone();
-            let retry = subscription_button(
-                "retry-logs",
-                match self.locale {
-                    Locale::En => "Retry",
-                    Locale::ZhCn => "重试",
-                },
-                false,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.refresh();
-                if !log_review_context_changed(&retry_context, &this.snapshot)
-                    && let Some(desktop) = &this.desktop
-                {
-                    this.error = desktop
-                        .retry_logs(retry_context.probe_epoch, retry_history.clone())
-                        .err()
-                        .map(|e| e.to_string());
-                }
-                cx.notify();
-            }));
-            let pause_context = self.snapshot.clone();
-            let pause = subscription_button(
-                "log-pause",
-                self.locale.message(if paused {
-                    Message::ResumeLogs
-                } else {
-                    Message::PauseLogs
-                }),
-                paused,
-                cx,
-            )
-            .track_focus(&self.log_pause_focus)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.log_pause_focus.focus(window, cx);
-                this.refresh();
-                if !log_review_context_changed(&pause_context, &this.snapshot)
-                    && let Some(history) = this.snapshot.logs.as_ref()
-                {
-                    this.log_review.toggle_pause(|| history.recent());
-                }
-                cx.notify();
-            }));
-            let order = subscription_button(
-                "log-order",
-                self.locale.message(self.log_review.order.label()),
-                false,
-                cx,
-            )
-            .track_focus(&self.log_order_focus)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.log_order_focus.focus(window, cx);
-                this.log_review.order.toggle();
-                cx.notify();
-            }));
-            let clear_context = self.snapshot.clone();
-            let clear = subscription_button(
-                "clear-logs",
-                self.locale.message(if paused {
-                    Message::ClearLiveLogs
-                } else {
-                    Message::ClearLogs
-                }),
-                false,
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.refresh();
-                if !log_review_context_changed(&clear_context, &this.snapshot)
-                    && let Some(history) = this.snapshot.logs.as_ref()
-                {
-                    history.clear();
-                }
-                cx.notify();
-            }));
-            tools.actions = Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(pause)
-                    .child(order)
-                    .child(clear)
-                    .into_any_element(),
-            );
-            let panel = div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .when(paused, |panel| {
-                    panel.child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(palette.muted))
-                            .child(self.locale.message(Message::LogsPausedCaption)),
-                    )
-                })
-                .when_some(guidance, |panel, (title, detail)| {
-                    panel.child(telemetry_empty_state(palette, title, detail))
-                })
-                .when(
-                    history.state() == meow_paw::app::LogStreamState::Unavailable,
-                    |panel| panel.child(retry),
-                );
-            let level_filters = div().flex().flex_wrap().gap_1().children(
-                LogLevelFilter::ALL
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, level)| {
-                        let selected = self.log_level == level;
-                        subscription_button(
-                            ("log-level-filter", index),
-                            self.locale.message(level.label()),
-                            selected,
-                            cx,
-                        )
-                        .toggled(selected)
-                        .px_2()
-                        .py_1()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.log_level = level;
-                            cx.notify();
-                        }))
-                    }),
-            );
-            tools.toolbar = Some(
-                div()
-                    .id("log-filters-toolbar")
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(level_filters)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w(px(175.))
-                            .items_center()
-                            .gap_1()
-                            .when(viewport < px(740.), |row| {
-                                row.flex_basis(gpui_kit::relative(1.))
-                            })
-                            .child(page_shell::search_field(
-                                "logs-filter-field",
-                                &self.log_filter,
-                            ))
-                            .child(page_search::options_menu(self, Page::Logs, cx)),
-                    )
-                    .child(chip(
-                        self.locale.visible_log_count(visible.len(), entries.len()),
-                        palette.accent,
-                        palette.accent_fill,
-                    ))
-                    .into_any_element(),
-            );
-            if matches!(pattern, page_search::Pattern::Invalid) {
-                return panel.child(page_search::invalid_message(self.locale, palette));
-            }
-            if entries.is_empty() && (paused || guidance.is_none()) {
-                return panel.child(empty_state::themed_panel(
-                    palette,
-                    if paused {
-                        EmptyArt::NoTelemetry
-                    } else {
-                        EmptyArt::Waiting
-                    },
-                    self.locale.message(if paused {
-                        Message::PausedLogsEmpty
-                    } else {
-                        Message::WaitingForLogs
-                    }),
-                    self.locale.message(if paused {
-                        Message::PausedLogsEmptyDetail
-                    } else {
-                        Message::WaitingForLogsDetail
-                    }),
-                ));
-            }
-            if entries.is_empty() {
-                return panel;
-            }
-            if visible.is_empty() {
-                return panel.child(empty_state::themed_panel(
-                    palette,
-                    EmptyArt::NoMatches,
-                    self.locale.message(Message::NoMatchingLogs),
-                    self.locale.message(Message::LogFilterDetail),
-                ));
-            }
-            let stacked = stack_log_entry_metadata(viewport);
-            let query = query.trim().to_lowercase();
-            return panel.child(themed_card(palette).children(
-                visible.into_iter().enumerate().map(|(index, entry)| {
-                    let color = match entry.level.as_str() {
-                        "error" => palette.error,
-                        "warn" => palette.warn,
-                        "debug" => palette.muted,
-                        _ => palette.accent,
-                    };
-                    let [time_matches, level_matches, message_matches] = match &pattern {
-                        page_search::Pattern::Advanced(regex) => {
-                            page_search::log_highlights(regex, entry)
-                        }
-                        _ => log_match_ranges(entry, &query),
-                    };
-                    let metadata = div()
-                        .id(("log-entry-metadata", index))
-                        .test_support()
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .gap_2()
-                        .when(!stacked, |metadata| metadata.w(px(138.)))
-                        .child(
-                            div()
-                                .when(!stacked, |time| time.w(px(70.)))
-                                .text_sm()
-                                .text_color(rgb(palette.muted))
-                                .child(highlighted_log_text(
-                                    palette,
-                                    entry.time.clone(),
-                                    time_matches,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .rounded_md()
-                                .px_2()
-                                .py_1()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(color))
-                                .bg(rgb(palette.canvas))
-                                .child(highlighted_log_text(
-                                    palette,
-                                    entry.level.clone(),
-                                    level_matches,
-                                )),
-                        );
-                    let message = div()
-                        .id(("log-entry-message", index))
-                        .test_support()
-                        .min_w_0()
-                        .when(stacked, |message| message.w_full())
-                        .when(!stacked, |message| message.flex_1())
-                        .text_sm()
-                        .child(highlighted_log_text(
-                            palette,
-                            entry.message.clone(),
-                            message_matches,
-                        ));
-                    div()
-                        .flex()
-                        .items_start()
-                        .when(stacked, |row| row.flex_col().gap_1())
-                        .when(!stacked, |row| row.gap_2())
-                        .py_1()
-                        .border_b_1()
-                        .border_color(rgb(palette.line))
-                        .child(metadata)
-                        .child(message)
-                }),
-            ));
-        }
-        let _ = (viewport, tools, cx);
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        if active_telemetry(&self.snapshot) {
-            return empty_state::themed_panel(
-                palette,
-                EmptyArt::Waiting,
-                self.locale.message(Message::WaitingForLogs),
-                self.locale.message(Message::WaitingForLogsDetail),
-            );
-        }
-        self.telemetry_placeholder(Message::NoRunningSession, Message::StartToViewLogs)
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn desktop_available(&self) -> bool {
         self.desktop.is_some()
     }
