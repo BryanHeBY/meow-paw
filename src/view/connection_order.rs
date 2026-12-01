@@ -99,6 +99,8 @@ fn matches_labels(c: &Connection, destination: &str, route: &str, query: &str) -
     route_matches(destination, query)
         || route_matches(route, query)
         || route_matches(&c.rule, query)
+        || route_matches(&c.metadata.process, query)
+        || route_matches(&c.metadata.process_path, query)
         || route_matches(
             connection_transport(c.metadata.network.as_deref(), ""),
             query,
@@ -202,6 +204,21 @@ mod tests {
         assert!(std::ptr::eq(filtered[1].connection, &sample[2]));
         assert_eq!(filtered[1].connection.id, "duplicate");
         assert_eq!(filtered[1].destination, "ALPHA");
+    }
+
+    #[test]
+    fn connection_search_uses_reported_process_attribution() {
+        let attributed: Connection = serde_json::from_str(
+            r#"{"id":"process","metadata":{"process":"MediaPlayer","processPath":"/Applications/Player.app"}}"#,
+        )
+        .unwrap();
+        let not_attributed: Connection = serde_json::from_str(
+            r#"{"id":"unknown","metadata":{"process":null,"processPath":null}}"#,
+        )
+        .unwrap();
+        assert!(matches_connection(&attributed, "mediaplayer"));
+        assert!(matches_connection(&attributed, "player.app"));
+        assert!(!matches_connection(&not_attributed, "player"));
     }
 
     #[test]

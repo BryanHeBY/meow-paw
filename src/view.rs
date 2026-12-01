@@ -1,6 +1,6 @@
 use crate::preferences::{LanguagePreference, Preferences};
 use gpui_kit::base::{Button as SemanticButton, Disableable, Selectable};
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use gpui_kit::component::Sizable;
 #[cfg(any(target_os = "linux", windows))]
 use gpui_kit::component::WindowExt;
@@ -28,7 +28,7 @@ mod proxy_group_navigation;
 #[cfg(any(target_os = "linux", windows))]
 mod proxy_toolbar;
 mod route_controls;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod rule_provider_refresh;
 mod session_affordance;
 mod settings_search;
@@ -37,13 +37,13 @@ use sidebar_layout::SidebarLayout;
 #[cfg(any(target_os = "linux", windows))]
 mod system_proxy_control;
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod connection_close_review;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod connection_order;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod connection_table;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use connection_order::{
     ConnectionOrder, ConnectionProtocol, matches_connection, matching_connections,
 };
@@ -154,7 +154,7 @@ fn page_filter_rendered(
 
 // Provider metadata is controller-supplied. Avoid displaying URL-like values or
 // control characters even if they appear in an otherwise displayable field.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn safe_rule_set_text(value: &str, hidden: &str) -> String {
     if value.is_empty()
         || value.chars().count() > 160
@@ -350,7 +350,7 @@ fn local_profile_display_name(path: &std::path::Path) -> String {
         .into_owned()
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum LogLevelFilter {
     #[default]
@@ -361,7 +361,7 @@ enum LogLevelFilter {
     Error,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl LogLevelFilter {
     const ALL: [Self; 5] = [Self::All, Self::Debug, Self::Info, Self::Warn, Self::Error];
 
@@ -388,7 +388,7 @@ impl LogLevelFilter {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 enum LogOrder {
     #[default]
@@ -396,7 +396,7 @@ enum LogOrder {
     OldestFirst,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl LogOrder {
     fn toggle(&mut self) {
         *self = match self {
@@ -413,14 +413,14 @@ impl LogOrder {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Default)]
 struct LogReview {
     paused: Option<Vec<meow_paw::engine::controller::LogEntry>>,
     order: LogOrder,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl LogReview {
     fn toggle_pause(&mut self, live: impl FnOnce() -> Vec<meow_paw::engine::controller::LogEntry>) {
         if self.paused.is_some() {
@@ -455,7 +455,7 @@ impl LogReview {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn log_review_context_changed(
     old: &meow_paw::app::Snapshot,
     new: &meow_paw::app::Snapshot,
@@ -469,12 +469,12 @@ fn log_review_context_changed(
 
 // Whole-window policy, not content width: keep stacked rows on both
 // sides of the sidebar's compact breakpoint. Restore columns at 900 px.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn stack_log_entry_metadata(viewport: Pixels) -> bool {
     viewport < px(900.)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn log_stream_guidance(
     state: meow_paw::app::LogStreamState,
     locale: Locale,
@@ -506,12 +506,12 @@ fn log_stream_guidance(
 }
 
 // Keep the literal separators shared; highlight offsets are relative to this text.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn log_row_text(entry: &meow_paw::engine::controller::LogEntry) -> String {
     format!("{} {} {}", entry.time, entry.level, entry.message)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn filter_logs<'a>(
     entries: &'a [meow_paw::engine::controller::LogEntry],
     query: &str,
@@ -528,13 +528,13 @@ fn filter_logs<'a>(
 }
 
 // Bound decoration cost independently of log length and row count.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 const LOG_MATCH_HIGHLIGHT_LIMIT: usize = 64;
 
 // Match against the same combined, lowercased string as the filter. Map each
 // transformed character back to its complete source character so an expansion
 // such as İ -> i + combining dot never produces an invalid UTF-8 range.
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn log_match_ranges(
     entry: &meow_paw::engine::controller::LogEntry,
     query: &str,
@@ -594,7 +594,7 @@ fn log_match_ranges(
     result
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn highlighted_log_text(text: String, ranges: Vec<std::ops::Range<usize>>) -> StyledText {
     StyledText::new(text).with_highlights(ranges.into_iter().map(|range| {
         (
@@ -608,7 +608,7 @@ fn highlighted_log_text(text: String, ranges: Vec<std::ops::Range<usize>>) -> St
     }))
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Clone)]
 enum ConnectionDetailSelection {
     Active {
@@ -691,58 +691,58 @@ pub struct Paw {
     settings_query: Entity<InputState>,
     _settings_query_changes: Subscription,
     rule_page: usize,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rule_sets_open: bool,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rule_sets_read_failed: bool,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rules_tab_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rule_sets_tab_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rule_sets_read_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rule_previous_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rule_next_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     closed_connections_open: bool,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_detail: Option<ConnectionDetailSelection>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_detail_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_detail_return: Option<ConnectionDetailSelection>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     active_connections_tab_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     closed_connections_tab_focus: FocusHandle,
     connection_filter: Entity<InputState>,
     _connection_filter_changes: Subscription,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_order: ConnectionOrder,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_protocol: ConnectionProtocol,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_protocol_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_order_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_close_review: Option<std::sync::Arc<connection_close_review::MatchingReview>>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_close_review_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_close_cancel_focus: FocusHandle,
 
     log_filter: Entity<InputState>,
     _log_filter_changes: Subscription,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     log_level: LogLevelFilter,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     log_review: LogReview,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     log_pause_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     log_order_focus: FocusHandle,
     probe_url: Entity<InputState>,
     _probe_url_changes: Subscription,
@@ -1157,58 +1157,58 @@ pub fn open(
             _settings_query_changes: subscribe_search(&settings_query, cx),
             settings_query,
             rule_page: 0,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rule_sets_open: false,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rule_sets_read_failed: false,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rules_tab_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rule_sets_tab_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rule_sets_read_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rule_previous_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rule_next_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             closed_connections_open: false,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_detail: None,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_detail_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_detail_return: None,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             active_connections_tab_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             closed_connections_tab_focus: cx.focus_handle(),
             connection_filter,
             _connection_filter_changes: connection_filter_changes,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_order: ConnectionOrder::default(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_protocol: ConnectionProtocol::default(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_protocol_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_order_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_close_review: None,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_close_review_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_close_cancel_focus: cx.focus_handle(),
 
             log_filter,
             _log_filter_changes: log_filter_changes,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             log_level: LogLevelFilter::All,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             log_review: LogReview::default(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             log_pause_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             log_order_focus: cx.focus_handle(),
             probe_url,
             _probe_url_changes: probe_url_changes,
@@ -1344,7 +1344,7 @@ impl Paw {
                         self.subscription_notice = Some(notice);
                     }
                 }
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 {
                     if !matches!(&snap.engine, meow_paw::app::EngineStatus::Running { .. }) {
                         self.rule_sets_read_failed = false;
@@ -1360,6 +1360,9 @@ impl Paw {
                     if log_review_context_changed(&self.snapshot, &snap) {
                         self.log_review.reset_pause();
                     }
+                }
+                #[cfg(any(target_os = "linux", windows))]
+                {
                     if self.snapshot.probe_epoch != snap.probe_epoch
                         || self.snapshot.profile != snap.profile
                     {
@@ -1639,9 +1642,19 @@ impl Paw {
         self.session_header_status()
     }
 
-    fn read_rules(&mut self) {
-        #[cfg(any(target_os = "linux", windows))]
+    fn telemetry_status_title(&self, inactive: Message) -> Message {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
+            if self.snapshot.apply_pending() {
+                return Message::Applying;
+            }
+        }
+        inactive
+    }
+
+    fn read_rules(&mut self) {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if active_telemetry(&self.snapshot) {
             self.error = self
                 .desktop
                 .as_ref()
@@ -1651,8 +1664,8 @@ impl Paw {
     }
 
     fn rules(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
-        #[cfg(any(target_os = "linux", windows))]
-        if self.state().2.is_some() {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if active_telemetry(&self.snapshot) {
             let button =
                 secondary_button("refresh-rules", self.locale.message(Message::RefreshRules))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1684,6 +1697,15 @@ impl Paw {
                 this.rule_sets_tab_focus.focus(window, cx);
                 this.rule_sets_open = true;
                 this.rule_sets_read_failed = false;
+                if active_telemetry(&this.snapshot)
+                    && this.snapshot.rule_providers.is_none()
+                    && !this.snapshot.rule_provider_pending
+                {
+                    this.rule_sets_read_failed = this
+                        .desktop
+                        .as_ref()
+                        .is_none_or(|desktop| desktop.read_rule_providers().is_err());
+                }
                 cx.notify();
             }));
             let page = div().flex().flex_col().gap_3();
@@ -1842,12 +1864,13 @@ impl Paw {
         }
         let _ = (width, cx);
         empty_state(
-            self.locale.message(Message::NoRunningSession),
+            self.locale
+                .message(self.telemetry_status_title(Message::NoRunningSession)),
             self.locale.message(Message::StartToViewRules),
         )
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn rule_sets(&self, cx: &mut Context<Self>) -> Div {
         let pending = self.snapshot.rule_provider_pending;
         let refreshing = matches!(
@@ -1978,8 +2001,10 @@ impl Paw {
     }
 
     fn logs(&self, viewport: Pixels, cx: &mut Context<Self>) -> Div {
-        #[cfg(any(target_os = "linux", windows))]
-        if let Some(history) = self.snapshot.logs.as_ref() {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if active_telemetry(&self.snapshot)
+            && let Some(history) = self.snapshot.logs.as_ref()
+        {
             let entries = self.log_review.entries(|| history.recent());
             let query = self.log_filter.read(cx).value();
             let visible = self.log_review.visible(&entries, &query, self.log_level);
@@ -2218,7 +2243,8 @@ impl Paw {
         }
         let _ = (viewport, cx);
         empty_state(
-            self.locale.message(Message::NoRunningSession),
+            self.locale
+                .message(self.telemetry_status_title(Message::NoRunningSession)),
             self.locale.message(Message::StartToViewLogs),
         )
     }
@@ -2702,8 +2728,8 @@ impl Paw {
     }
 
     fn traffic_chart(&self, height: f32) -> Div {
-        #[cfg(any(target_os = "linux", windows))]
-        {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if active_telemetry(&self.snapshot) {
             use meow_paw::app::TRAFFIC_WINDOW_SECS;
             let samples: Vec<_> = self.snapshot.traffic_history.recent().collect();
             if let Some((peak, bars)) = traffic_bars(&samples, height) {
@@ -2761,8 +2787,10 @@ impl Paw {
     }
 
     fn traffic(&self) -> (String, String, String) {
-        #[cfg(any(target_os = "linux", windows))]
-        if let Some(t) = self.snapshot.traffic.as_ref() {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if active_telemetry(&self.snapshot)
+            && let Some(t) = self.snapshot.traffic.as_ref()
+        {
             return (
                 format!("{}/s", bytes(t.up)),
                 format!("{}/s", bytes(t.down)),
@@ -5291,7 +5319,7 @@ impl Paw {
         )
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn reconcile_connection_detail(&mut self, cx: &App) {
         if self.page != Page::Connections {
             self.connection_detail = None;
@@ -5334,11 +5362,8 @@ impl Paw {
     }
 
     fn connections(&self, viewport: Pixels, cx: &mut Context<Self>) -> Div {
-        #[cfg(any(target_os = "linux", windows))]
-        if matches!(
-            self.snapshot.engine,
-            meow_paw::app::EngineStatus::Running { .. }
-        ) {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if active_telemetry(&self.snapshot) {
             let active_label = self.locale.message(Message::ActiveTab);
             let active_label = self.snapshot.connections.as_ref().map_or_else(
                 || active_label.to_owned(),
@@ -5623,7 +5648,8 @@ impl Paw {
         }
         let _ = (viewport, cx);
         empty_state(
-            self.locale.message(Message::NoActiveConnections),
+            self.locale
+                .message(self.telemetry_status_title(Message::NoActiveConnections)),
             self.locale.message(Message::StartToViewConnections),
         )
     }
@@ -6807,9 +6833,9 @@ impl Render for ProviderPanel {
 
 impl Render for Paw {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         self.reconcile_connection_detail(cx);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         self.expire_matching_review(cx);
         #[cfg(any(target_os = "linux", windows))]
         self.expire_home_proxy_review();
@@ -7195,7 +7221,7 @@ fn semantic_secondary_button(
         .child(caption)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn provider_refresh_button(
     locale: Locale,
     name: &str,
@@ -7247,6 +7273,14 @@ fn section_label(label: impl Into<SharedString>) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(FAINT))
         .child(label.into())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn active_telemetry(snapshot: &meow_paw::app::Snapshot) -> bool {
+    // An apply can temporarily retain the previous controller's sample.
+    // Do not show it as the status of the profile being applied.
+    !snapshot.apply_pending()
+        && matches!(snapshot.engine, meow_paw::app::EngineStatus::Running { .. })
 }
 
 fn empty_state(title: &'static str, detail: &'static str) -> Div {
@@ -7852,12 +7886,12 @@ fn sort_route_members(
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn route_matches(name: &str, normalized_query: &str) -> bool {
     normalized_query.is_empty() || name.to_lowercase().contains(normalized_query)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn detail_row_index(
     selection: &ConnectionDetailSelection,
     snapshot: &meow_paw::app::Snapshot,
@@ -7893,7 +7927,7 @@ fn detail_row_index(
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn same_connection_identity(
     a: &meow_paw::engine::controller::Connection,
     b: &meow_paw::engine::controller::Connection,
@@ -7907,7 +7941,7 @@ fn same_connection_identity(
         && a.rule == b.rule
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn connection_transport<'a>(network: Option<&'a str>, unknown: &'a str) -> &'a str {
     network
         .filter(|value| {
@@ -7920,14 +7954,14 @@ fn connection_transport<'a>(network: Option<&'a str>, unknown: &'a str) -> &'a s
         .unwrap_or(unknown)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn connection_total(value: Option<u64>, locale: Locale) -> String {
     value
         .map(bytes)
         .unwrap_or_else(|| locale.message(Message::UnknownValue).to_owned())
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn small_connection_button(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Button {
     subscription_button(id, label, false, cx)
         .small()
@@ -7935,7 +7969,7 @@ fn small_connection_button(id: impl Into<ElementId>, label: &'static str, cx: &A
         .py_1()
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn connection_close_button(
     id: &str,
     destination: &str,
@@ -7965,7 +7999,7 @@ fn connection_close_button(
     })
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn connection_detail_area(
     connection: &meow_paw::engine::controller::Connection,
     destination: &str,
@@ -8052,7 +8086,7 @@ fn connection_detail_area(
         ))
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn connection_empty_messages(closed: bool, total: usize) -> (Message, Message) {
     if total == 0 {
         if closed {
@@ -8074,7 +8108,7 @@ fn connection_empty_messages(closed: bool, total: usize) -> (Message, Message) {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn rule_row(line: Div, kind: Div, payload: Div, policy: Div) -> Div {
     div()
         .flex()
@@ -8089,7 +8123,7 @@ fn rule_row(line: Div, kind: Div, payload: Div, policy: Div) -> Div {
         .child(policy.w(px(112.)).min_w_0().flex_shrink(1.))
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn destination_label(host: &str, port: &serde_json::Value) -> String {
     if host.is_empty() {
         return "—".into();
@@ -8131,10 +8165,10 @@ fn traffic_legend(label: &'static str, color: u32) -> Div {
         .child(label)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 type TrafficBars = Option<(u64, Vec<Option<(f32, f32)>>)>;
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn traffic_bars(samples: &[Option<meow_paw::app::TrafficRate>], height: f32) -> TrafficBars {
     let peak = samples.iter().flatten().map(|s| s.up.max(s.down)).max()?;
     let scale = |value: u64| {
@@ -8182,7 +8216,7 @@ fn provider_quota_fraction(upload: u64, download: u64, total: u64) -> Option<f32
     (total > 0).then(|| upload.saturating_add(download).min(total) as f32 / total as f32)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn bytes(value: u64) -> String {
     if value < 1024 {
         return format!("{value} B");
@@ -9001,7 +9035,23 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn telemetry_requires_an_owned_running_engine_with_no_pending_apply() {
+        use meow_paw::app::{EngineStatus, Snapshot};
+
+        let mut snapshot = Snapshot::default();
+        assert!(!active_telemetry(&snapshot));
+        snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
+        assert!(active_telemetry(&snapshot));
+        snapshot.applying_profile = Some("new-profile.yaml".into());
+        assert!(!active_telemetry(&snapshot));
+        snapshot.applying_profile = None;
+        snapshot.engine = EngineStatus::Stopping;
+        assert!(!active_telemetry(&snapshot));
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn traffic_chart_keeps_unknown_and_zero_samples_distinct() {
         use super::traffic_bars;
         use meow_paw::app::TrafficRate;
@@ -9780,7 +9830,7 @@ mod tests {
         }
     }
     #[test]
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn log_review_freezes_filters_orders_and_catches_up() {
         use super::{LogLevelFilter as Level, LogOrder, LogReview};
         use meow_paw::engine::controller::LogEntry;
@@ -9830,7 +9880,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn log_review_resets_on_session_and_profile_transitions() {
         use super::log_review_context_changed;
         use meow_paw::app::{EngineStatus, LogHistory, Snapshot};

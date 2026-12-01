@@ -918,7 +918,7 @@ fn english(key: Message) -> &'static str {
         Message::ListenerConnectionsDetail => "Traffic handled by the Paw listener appears here.",
         Message::NoMatchingConnections => "No matching connections",
         Message::ConnectionFilterDetail => {
-            "Change or clear the filter. Search destination, policy chain, matched rule, or transport."
+            "Change or clear the filter. Search destination, policy chain, matched rule, transport, or process when available."
         }
         Message::ConnectionSortOriginal => "Sort: Original order",
         Message::ConnectionSortDestination => "Sort: Destination",
@@ -1313,7 +1313,7 @@ fn chinese(key: Message) -> &'static str {
         Message::ListenerConnectionsDetail => "由 Paw 监听器处理的流量会显示在这里。",
         Message::NoMatchingConnections => "没有匹配的连接",
         Message::ConnectionFilterDetail => {
-            "更改或清除筛选条件。可搜索目标地址、策略链、匹配规则或传输协议。"
+            "更改或清除筛选条件。可搜索目标地址、策略链、匹配规则、传输协议或已识别的进程。"
         }
         Message::ConnectionSortOriginal => "排序：原始顺序",
         Message::ConnectionSortDestination => "排序：目标地址",
@@ -2220,8 +2220,8 @@ mod tests {
             ),
             (
                 Message::ConnectionFilterDetail,
-                "Change or clear the filter. Search destination, policy chain, matched rule, or transport.",
-                "更改或清除筛选条件。可搜索目标地址、策略链、匹配规则或传输协议。",
+                "Change or clear the filter. Search destination, policy chain, matched rule, transport, or process when available.",
+                "更改或清除筛选条件。可搜索目标地址、策略链、匹配规则、传输协议或已识别的进程。",
             ),
             (
                 Message::StartToViewConnections,

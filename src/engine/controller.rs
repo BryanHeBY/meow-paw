@@ -129,16 +129,19 @@ pub struct Metadata {
     #[serde(
         default,
         rename = "destinationIP",
-        deserialize_with = "nullable_destination"
+        deserialize_with = "nullable_string"
     )]
     pub destination_ip: String,
     #[serde(default)]
     pub destination_port: serde_json::Value,
+    // The core reports these only when it has process attribution for the flow.
+    #[serde(default, deserialize_with = "nullable_string")]
+    pub process: String,
+    #[serde(default, deserialize_with = "nullable_string")]
+    pub process_path: String,
 }
 
-fn nullable_destination<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<String, D::Error> {
+fn nullable_string<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
