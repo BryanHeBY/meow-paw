@@ -284,6 +284,14 @@ pub enum Message {
     SubscriptionImportRunning,
     SubscriptionImportNotRunning,
     SubscriptionRefreshed,
+    RefreshSubscriptions,
+    SubscriptionBatchTitle,
+    SubscriptionBatchSaveOnly,
+    SubscriptionBatchCancel,
+    SubscriptionBatchStopping,
+    SubscriptionBatchDismiss,
+    SubscriptionBatchNotStarted,
+    SubscriptionBatchQueued,
     ApplyingRefreshedSubscription,
     SubscriptionRefreshedAndApplied,
     SubscriptionRefreshedNotApplied,
@@ -911,6 +919,16 @@ fn english(key: Message) -> &'static str {
             "Subscription saved, but Meow did not start. Apply it from Profiles when ready."
         }
         Message::SubscriptionRefreshed => "Subscription refreshed and saved.",
+        Message::RefreshSubscriptions => "Refresh subscriptions",
+        Message::SubscriptionBatchTitle => "Subscription refresh results",
+        Message::SubscriptionBatchSaveOnly => {
+            "Changes are saved only. Reload the active subscription to use its update."
+        }
+        Message::SubscriptionBatchCancel => "Stop after current subscription",
+        Message::SubscriptionBatchStopping => "Stopping after current subscription…",
+        Message::SubscriptionBatchDismiss => "Dismiss results",
+        Message::SubscriptionBatchNotStarted => "Not started",
+        Message::SubscriptionBatchQueued => "Waiting to refresh",
         Message::ApplyingRefreshedSubscription => "Subscription saved. Applying to Meow…",
         Message::SubscriptionRefreshedAndApplied => "Subscription refreshed and applied.",
         Message::SubscriptionRefreshedNotApplied => {
@@ -1327,6 +1345,14 @@ fn chinese(key: Message) -> &'static str {
         Message::SubscriptionImportRunning => "订阅已保存并运行。",
         Message::SubscriptionImportNotRunning => "订阅已保存，但 Meow 未启动。可在配置页手动应用。",
         Message::SubscriptionRefreshed => "订阅已刷新并保存。",
+        Message::RefreshSubscriptions => "批量刷新订阅",
+        Message::SubscriptionBatchTitle => "订阅刷新结果",
+        Message::SubscriptionBatchSaveOnly => "只保存更新。重新加载当前订阅后才会使用更新。",
+        Message::SubscriptionBatchCancel => "完成当前订阅后停止",
+        Message::SubscriptionBatchStopping => "完成当前订阅后将停止…",
+        Message::SubscriptionBatchDismiss => "关闭结果",
+        Message::SubscriptionBatchNotStarted => "未开始",
+        Message::SubscriptionBatchQueued => "排队刷新",
         Message::ApplyingRefreshedSubscription => "订阅已保存，正在应用到 Meow…",
         Message::SubscriptionRefreshedAndApplied => "订阅已刷新并应用。",
         Message::SubscriptionRefreshedNotApplied => "订阅已保存，但未应用。可在配置页手动应用。",

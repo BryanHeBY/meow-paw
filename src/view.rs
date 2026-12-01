@@ -41,6 +41,7 @@ mod rule_provider_refresh;
 mod session_affordance;
 mod settings_search;
 mod sidebar_layout;
+mod subscription_batch;
 use sidebar_layout::SidebarLayout;
 #[cfg(any(target_os = "linux", windows))]
 mod system_proxy_control;
@@ -665,6 +666,7 @@ pub struct Paw {
     subscription_metadata: HashMap<PathBuf, Option<SubscriptionMetadata>>,
     subscription_metadata_started: bool,
     subscription_busy: bool,
+    subscription_batch: Option<subscription_batch::Progress>,
     subscription_busy_message: Message,
     subscription_rename: Option<PathBuf>,
     subscription_removal: Option<(PathBuf, RemovalSnapshot)>,
@@ -1140,6 +1142,7 @@ pub fn open(
             subscription_metadata: HashMap::new(),
             subscription_metadata_started: false,
             subscription_busy: false,
+            subscription_batch: None,
             subscription_busy_message: Message::DownloadingSubscription,
             subscription_rename: None,
             subscription_removal: None,
@@ -3005,7 +3008,8 @@ impl Paw {
             .id("profiles-source-actions")
             .test_support()
             .children(add_subscription)
-            .child(browse);
+            .child(browse)
+            .children(self.subscription_batch_action(cx));
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let source_actions = source_actions.children(self.runtime_settings_toggle(cx));
         let filter = div()
@@ -3055,7 +3059,8 @@ impl Paw {
             .flex_col()
             .gap_3()
             .child(toolbar)
-            .children(self.file_picker_status(file_picker::Kind::Profile));
+            .children(self.file_picker_status(file_picker::Kind::Profile))
+            .children(self.subscription_batch_summary(cx));
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             page = page.children(self.runtime_settings_panel());
@@ -4308,22 +4313,7 @@ impl Paw {
         cx.spawn(async move |weak, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    let prior = store
-                        .read(id)
-                        .map_err(|_| Message::SubscriptionReadFailed)?;
-                    let candidate = prior
-                        .fetch_latest()
-                        .map_err(subscription_download_feedback)?;
-                    store
-                        .commit_refresh(id, &prior, candidate)
-                        .map_err(|error| {
-                            subscription_write_feedback(
-                                error,
-                                Message::SubscriptionRefreshSaveFailed,
-                            )
-                        })
-                })
+                .spawn(async move { subscription_batch::refresh_saved(&mut store, id) })
                 .await;
             let admission = weak.update(cx, |paw, cx| {
                 let notice = match result {

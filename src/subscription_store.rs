@@ -2,7 +2,7 @@
 
 use crate::{
     profile::{MAX_PROFILE_BYTES, Profile},
-    subscription::{Download, SubscriptionUserInfo, parse_url},
+    subscription::{Download, DownloadError, SubscriptionUserInfo, parse_url},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -20,7 +20,7 @@ const MAX_URL_BYTES: usize = 8192;
 const MAX_NAME_CHARS: usize = 80;
 const GUARD_FILE: &str = ".write-lock";
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub struct SubscriptionId([u8; 16]);
 
 impl fmt::Display for SubscriptionId {
@@ -142,6 +142,13 @@ pub struct SubscriptionStore {
     dir: PathBuf,
 }
 
+/// Errors from a managed refresh. The GUI maps these to safe, localized messages.
+pub enum RefreshError {
+    Read(io::Error),
+    Download(DownloadError),
+    Save(io::Error),
+}
+
 /// Proof that this exact download was committed. It does not authorize a reload.
 pub struct RefreshedSubscription {
     dir: PathBuf,
@@ -254,6 +261,25 @@ impl SubscriptionStore {
     /// Read a bounded record and return only metadata safe for display.
     pub fn metadata(&self, id: SubscriptionId) -> io::Result<SubscriptionMetadata> {
         self.read(id).map(|record| record.metadata())
+    }
+
+    /// Refresh the saved record; this does not apply it to a running engine.
+    pub fn refresh_saved(
+        &mut self,
+        id: SubscriptionId,
+    ) -> Result<RefreshedSubscription, RefreshError> {
+        self.refresh_saved_with(id, SavedSubscription::fetch_latest)
+    }
+
+    fn refresh_saved_with(
+        &mut self,
+        id: SubscriptionId,
+        fetch: impl FnOnce(&SavedSubscription) -> Result<Download, DownloadError>,
+    ) -> Result<RefreshedSubscription, RefreshError> {
+        let prior = self.read(id).map_err(RefreshError::Read)?;
+        let candidate = fetch(&prior).map_err(RefreshError::Download)?;
+        self.commit_refresh(id, &prior, candidate)
+            .map_err(RefreshError::Save)
     }
 
     /// A manual refresh retains the local policy and never applies a profile.
@@ -683,6 +709,38 @@ mod tests {
         assert!(replace_record(staged, &dest).is_err());
         assert_eq!(fs::read(dest.join("sentinel")).unwrap(), b"original");
         assert!(!staged_path.exists());
+    }
+
+    #[test]
+    fn save_only_refresh_handles_independent_failures_without_touching_other_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = SubscriptionStore::new(dir.path().into());
+        let good = store
+            .import(
+                "https://example.test/good",
+                download(OLD, 60),
+                RefreshPolicy::default(),
+            )
+            .unwrap();
+        let bad = store
+            .import(
+                "https://example.test/bad",
+                download(OLD, 60),
+                RefreshPolicy::default(),
+            )
+            .unwrap();
+
+        assert!(matches!(
+            store.refresh_saved_with(bad, |_| Err(DownloadError::Request)),
+            Err(RefreshError::Download(DownloadError::Request))
+        ));
+        let saved = store
+            .refresh_saved_with(good, |_| Ok(download(NEW, 120)))
+            .unwrap_or_else(|_| panic!("fixture should save"));
+        assert_eq!(saved.path(), store.record_path(good));
+        assert_eq!(store.read(good).unwrap().yaml(), NEW);
+        assert_eq!(store.read(bad).unwrap().yaml(), OLD);
+        assert_eq!(store.read(good).unwrap().policy(), RefreshPolicy::default());
     }
 
     #[test]
