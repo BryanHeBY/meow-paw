@@ -2865,6 +2865,7 @@ impl Paw {
     }
 
     fn traffic_timeline(&self) -> impl IntoElement {
+        let palette = self.content_palette();
         div()
             .id("home-traffic-timeline")
             .test_support()
