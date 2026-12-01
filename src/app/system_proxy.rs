@@ -50,11 +50,23 @@ impl ProxyControl {
         }
     }
     pub(super) fn publish(&self, snapshot: &Mutex<Snapshot>, action_error: Option<String>) {
+        // A journal verifies system settings, not that this app can still accept traffic.
+        self.publish_with_listener(snapshot, action_error, || None);
+    }
+
+    fn publish_with_listener(
+        &self,
+        snapshot: &Mutex<Snapshot>,
+        action_error: Option<String>,
+        listener: impl FnOnce() -> Option<NonZeroU16>,
+    ) {
         let (state, status_error) = match self.manager.as_ref().map_err(|e| e.to_string()) {
             Err(e) => (ProxyState::Unavailable, Some(e)),
             Ok(manager) => match manager.status() {
                 Ok(Status::Off) => (ProxyState::Off, None),
-                Ok(Status::Owned(port)) if manager.owns_operation() => (ProxyState::On(port), None),
+                Ok(Status::Owned(port)) if manager.owns_operation() && listener() == Some(port) => {
+                    (ProxyState::On(port), None)
+                }
                 Ok(Status::RecoveryPending | Status::Owned(_) | Status::InterruptedOrChanged) => {
                     (ProxyState::Recovery, None)
                 }
@@ -81,7 +93,13 @@ impl ProxyControl {
                     }
                     match manager.status().map_err(|e| e.to_string())? {
                         Status::Off => {}
-                        Status::Owned(_) if manager.owns_operation() => return Ok(()),
+                        Status::Owned(port) if manager.owns_operation() => {
+                            return if ready()? == port {
+                                Ok(())
+                            } else {
+                                Err("Paw's mixed listener changed.".into())
+                            };
+                        }
                         _ => return Err(ProxyError::Conflict.to_string()),
                     }
                     let port = ready()?;
@@ -108,7 +126,7 @@ impl ProxyControl {
             }
             .map_err(|e| e.to_string())
         })();
-        self.publish(snapshot, outcome.err());
+        self.publish_with_listener(snapshot, outcome.err(), || ready().ok());
     }
     /// Normal stop/quit only restores this worker's operation. Merely finding
     /// another (including post-crash) journal is never permission to write.
@@ -229,6 +247,33 @@ mod tests {
         assert_eq!(fake.restores.get(), 1);
         assert_eq!(snap.lock().unwrap().system_proxy, ProxyState::Off);
     }
+    #[test]
+    fn stale_or_mismatched_local_listener_never_publishes_proxy_on() {
+        let (worker, fake, snap) = fixture(Status::Off);
+        worker.handle(ProxyAction::Enable(Consent::GrantedByUser), &snap, || {
+            Ok(LIVE_PORT)
+        });
+        assert_eq!(snap.lock().unwrap().system_proxy, ProxyState::On(LIVE_PORT));
+        worker.handle(
+            ProxyAction::Refresh,
+            &snap,
+            || Err("listener exited".into()),
+        );
+        assert_eq!(snap.lock().unwrap().system_proxy, ProxyState::Recovery);
+        worker.handle(ProxyAction::Enable(Consent::GrantedByUser), &snap, || {
+            Ok(NonZeroU16::new(18791).unwrap())
+        });
+        let state = snap.lock().unwrap();
+        assert_eq!(state.system_proxy, ProxyState::Recovery);
+        assert!(state.system_proxy_error.is_some());
+        assert_eq!(
+            fake.activates.get(),
+            1,
+            "must not rewrite existing ownership"
+        );
+        assert_eq!(fake.restores.get(), 0, "verification is read-only");
+    }
+
     #[test]
     fn conflicts_are_visible_and_fail_the_clean_shutdown_gate() {
         let (worker, fake, snap) = fixture(Status::Off);
