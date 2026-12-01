@@ -33,15 +33,22 @@ mod macos {
                 let group_key = (epoch, name.clone());
                 let expanded = self.open_mac_route_group.as_ref() == Some(&group_key);
                 let choose = match (locale, expanded) {
-                    (Locale::ZhCn, false) => format!("展开 · {name}"),
-                    (Locale::ZhCn, true) => format!("收起 · {name}"),
-                    (_, false) => format!("Show routes · {name}"),
-                    (_, true) => format!("Hide routes · {name}"),
+                    (Locale::ZhCn, false) => "节点与测速",
+                    (Locale::ZhCn, true) => "收起",
+                    (_, false) => "Routes & latency",
+                    (_, true) => "Collapse",
                 };
+                let members = unique_route_members(group.all.as_deref().unwrap_or_default());
                 let heading = semantic_secondary_button(
                     SharedString::from(format!("mac-route-group:{name}")),
-                    SharedString::from(choose),
+                    choose,
                 )
+                .accessibility_label(format!("{choose} · {name}"))
+                .child(line_icon(
+                    if expanded { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" },
+                    BLUE,
+                    12.,
+                ))
                 .aria_toggled(if expanded {
                     gpui_kit::accesskit::Toggled::True
                 } else {
@@ -56,23 +63,46 @@ mod macos {
                         cx.notify();
                     }
                 }));
-                let mut section = div().flex().flex_col().gap_1().child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(heading)
-                        .child(chip(group.kind.clone(), BLUE, SOFT_BLUE))
-                        .when_some(group.now.as_ref(), |row, member| {
-                            row.child(
+                let current = group.now.as_deref().unwrap_or("—").to_owned();
+                let mut section = div()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .bg(rgb(SURFACE))
+                    .py_2()
+                    .px_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
                                 div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(member.clone()),
+                                    .min_w_0()
+                                    .child(div().font_weight(FontWeight::BOLD).truncate().child(name.clone()))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(chip(group.kind.clone(), BLUE, SOFT_BLUE))
+                                            .child(div().truncate().text_xs().text_color(rgb(FAINT)).child(current)),
+                                    ),
                             )
-                        }),
-                );
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(chip(members.len().to_string(), BLUE, SOFT_BLUE))
+                                    .child(heading),
+                            ),
+                    );
                 if expanded {
                     let test_destination = match locale {
                         Locale::En => "Test sends one request via the route to this HTTPS URL",
@@ -89,9 +119,8 @@ mod macos {
                     let can_select = group.kind.eq_ignore_ascii_case("selector")
                         && !self.quit_pending()
                         && self.desktop.is_some();
-                    for (index, member) in
-                        unique_route_members(group.all.as_deref().unwrap_or_default())
-                    {
+                    let mut grid = div().flex().flex_wrap().gap_2();
+                    for (index, member) in members {
                         let selected = group.now.as_deref() == Some(member);
                         let candidate = member.to_owned();
                         let group_name = name.clone();
@@ -105,6 +134,7 @@ mod macos {
                             SharedString::from(id.clone()),
                             SharedString::from(route_label),
                         )
+                        .max_w_full()
                         .disabled(!can_select || selected)
                         .aria_toggled(if selected {
                             gpui_kit::accesskit::Toggled::True
@@ -141,28 +171,25 @@ mod macos {
                             .as_ref()
                             .zip(probe_url.as_ref())
                             .and_then(|(target, url)| self.snapshot.probes.status(url, target));
-                        let label = match (result, locale) {
+                        let status = match (result, locale) {
                             (Some(ProxyProbeStatus::Measured(ms)), _) => format!("{ms} ms"),
                             (Some(ProxyProbeStatus::Running), Locale::ZhCn) => "测速中…".into(),
                             (Some(ProxyProbeStatus::Running), _) => "Testing…".into(),
-                            (Some(ProxyProbeStatus::Unavailable), Locale::ZhCn) => {
-                                "重试测速".into()
-                            }
-                            (Some(ProxyProbeStatus::Unavailable), _) => "Retry test".into(),
-                            (_, Locale::ZhCn) => "测速".into(),
-                            _ => "Test".into(),
+                            (Some(ProxyProbeStatus::Unavailable), Locale::ZhCn) => "超时或不可用".into(),
+                            (Some(ProxyProbeStatus::Unavailable), _) => "Timed out or unavailable".into(),
+                            (None, Locale::ZhCn) if target.is_none() => "不支持单节点测速".into(),
+                            (None, _) if target.is_none() => "Individual test unavailable".into(),
+                            (None, Locale::ZhCn) => "未测速".into(),
+                            (None, _) => "Not tested".into(),
                         };
-                        let mut row = div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .items_center()
-                            .child(choose);
+                        let mut events = div().flex().flex_wrap().items_center().gap_2()
+                            .child(div().text_xs().text_color(rgb(FAINT)).child(status));
                         if let Some(target) = target {
                             let rendered_url = probe_input.clone();
+                            let label = match locale { Locale::ZhCn => "测速", _ => "Test" };
                             let test = semantic_secondary_button(
                                 SharedString::from(format!("{id}:test")),
-                                SharedString::from(label),
+                                label,
                             )
                             .disabled(
                                 probe_busy
@@ -188,10 +215,25 @@ mod macos {
                                     }
                                 },
                             ));
-                            row = row.child(test);
+                            events = events.child(test);
                         }
-                        section = section.child(row);
+                        grid = grid.child(
+                            div()
+                                .w(px(190.))
+                                .max_w_full()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(rgb(if selected { BLUE } else { LINE }))
+                                .bg(rgb(if selected { SOFT_BLUE } else { BG }))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .p_2()
+                                .child(choose)
+                                .child(events),
+                        );
                     }
+                    section = section.child(grid);
                 }
                 cards = cards.child(section);
             }
