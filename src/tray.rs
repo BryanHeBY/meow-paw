@@ -1,10 +1,42 @@
 //! Only a confirmed native reopen control is allowed to hold the app open.
+use meow_paw::{engine::controller::RoutingMode, i18n::Locale};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
 };
 
-#[derive(Default)]
+fn encode_locale(locale: Locale) -> u8 {
+    match locale {
+        Locale::En => 0,
+        Locale::ZhCn => 1,
+    }
+}
+
+fn decode_locale(value: u8) -> Locale {
+    match value {
+        1 => Locale::ZhCn,
+        _ => Locale::En,
+    }
+}
+
+fn encode_mode(mode: Option<RoutingMode>) -> u8 {
+    match mode {
+        None => 0,
+        Some(RoutingMode::Rule) => 1,
+        Some(RoutingMode::Global) => 2,
+        Some(RoutingMode::Direct) => 3,
+    }
+}
+
+fn decode_mode(value: u8) -> Option<RoutingMode> {
+    match value {
+        1 => Some(RoutingMode::Rule),
+        2 => Some(RoutingMode::Global),
+        3 => Some(RoutingMode::Direct),
+        _ => None,
+    }
+}
+
 pub struct Signals {
     ready: AtomicBool,
     show: AtomicBool,
@@ -12,9 +44,34 @@ pub struct Signals {
     native_started: AtomicBool,
     page: AtomicU8,
     quit: AtomicBool,
+    locale: AtomicU8,
+    active_mode: AtomicU8,
+    mode_request: AtomicU8,
+    menu_revision: AtomicU32,
+}
+
+impl Default for Signals {
+    fn default() -> Self {
+        Self::with_locale(Locale::En)
+    }
 }
 
 impl Signals {
+    pub fn with_locale(locale: Locale) -> Self {
+        Self {
+            ready: AtomicBool::new(false),
+            show: AtomicBool::new(false),
+            #[cfg(target_os = "macos")]
+            native_started: AtomicBool::new(false),
+            page: AtomicU8::new(0),
+            quit: AtomicBool::new(false),
+            locale: AtomicU8::new(encode_locale(locale)),
+            active_mode: AtomicU8::new(0),
+            mode_request: AtomicU8::new(0),
+            menu_revision: AtomicU32::new(1),
+        }
+    }
+
     pub fn ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
     }
@@ -26,6 +83,51 @@ impl Signals {
     pub fn take_show(&self) -> bool {
         self.show.swap(false, Ordering::AcqRel)
     }
+
+    #[allow(dead_code)]
+    pub fn locale(&self) -> Locale {
+        decode_locale(self.locale.load(Ordering::Acquire))
+    }
+
+    #[allow(dead_code)]
+    #[cfg(any(test, target_os = "linux", target_os = "macos", windows))]
+    pub fn set_locale(&self, locale: Locale) {
+        let encoded = encode_locale(locale);
+        if self.locale.swap(encoded, Ordering::AcqRel) != encoded {
+            self.menu_revision.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn active_mode(&self) -> Option<RoutingMode> {
+        decode_mode(self.active_mode.load(Ordering::Acquire))
+    }
+
+    #[allow(dead_code)]
+    #[cfg(any(test, target_os = "linux", target_os = "macos", windows))]
+    pub fn set_active_mode(&self, mode: Option<RoutingMode>) {
+        let encoded = encode_mode(mode);
+        if self.active_mode.swap(encoded, Ordering::AcqRel) != encoded {
+            self.menu_revision.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    #[allow(dead_code)]
+    #[cfg(any(test, target_os = "linux", target_os = "macos", windows))]
+    pub fn request_mode(&self, mode: RoutingMode) {
+        self.mode_request
+            .store(encode_mode(Some(mode)), Ordering::Release);
+    }
+
+    #[allow(dead_code)]
+    pub fn take_mode_request(&self) -> Option<RoutingMode> {
+        decode_mode(self.mode_request.swap(0, Ordering::AcqRel))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn menu_revision(&self) -> u32 {
+        self.menu_revision.load(Ordering::Acquire)
+    }
 }
 
 /// Navigation requests are bounded to the latest requested page. Show has a
@@ -34,6 +136,7 @@ impl Signals {
 pub enum Destination {
     Proxies,
     Settings,
+    Profiles,
 }
 
 impl Signals {
@@ -43,6 +146,7 @@ impl Signals {
             match destination {
                 Destination::Proxies => 1,
                 Destination::Settings => 2,
+                Destination::Profiles => 3,
             },
             Ordering::Release,
         );
@@ -52,6 +156,7 @@ impl Signals {
         match self.page.swap(0, Ordering::AcqRel) {
             1 => Some(Destination::Proxies),
             2 => Some(Destination::Settings),
+            3 => Some(Destination::Profiles),
             _ => None,
         }
     }
@@ -62,6 +167,7 @@ impl Signals {
 enum MenuAction {
     Show,
     Navigate(Destination),
+    SetMode(RoutingMode),
     Quit,
 }
 
@@ -71,6 +177,7 @@ impl Signals {
         match action {
             MenuAction::Show => self.show.store(true, Ordering::Release),
             MenuAction::Navigate(page) => self.navigate(page),
+            MenuAction::SetMode(mode) => self.request_mode(mode),
             MenuAction::Quit => self.quit.store(true, Ordering::Release),
         }
     }
@@ -99,13 +206,11 @@ pub(crate) fn settings_messages(
 }
 
 pub fn start(locale: meow_paw::i18n::Locale) -> Arc<Signals> {
-    let signals = Arc::new(Signals::default());
+    let signals = Arc::new(Signals::with_locale(locale));
     #[cfg(target_os = "linux")]
-    linux::start(signals.clone(), locale);
+    linux::start(signals.clone());
     #[cfg(windows)]
-    windows::start(signals.clone(), locale);
-    #[cfg(not(any(target_os = "linux", windows)))]
-    let _ = locale;
+    windows::start(signals.clone());
     signals
 }
 
@@ -133,7 +238,6 @@ mod windows;
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use meow_paw::i18n::Locale;
     use std::time::Duration;
     mod menu;
     use zbus::{
@@ -213,22 +317,22 @@ mod linux {
         fn context_menu(&self, _x: i32, _y: i32) {}
     }
 
-    pub(super) fn start(signals: Arc<Signals>, locale: Locale) {
+    pub(super) fn start(signals: Arc<Signals>) {
         let _ = std::thread::Builder::new()
             .name("paw-status-notifier".into())
             .spawn(move || {
-                let _ = run(&signals, locale);
+                let _ = run(&signals);
                 signals.ready.store(false, Ordering::Release);
             });
     }
 
-    fn run(signals: &Arc<Signals>, locale: Locale) -> zbus::Result<()> {
+    fn run(signals: &Arc<Signals>) -> zbus::Result<()> {
         let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
         let bus = Builder::session()?
             .method_timeout(Duration::from_millis(800))
             .name(name.as_str())?
             .serve_at(ITEM_PATH, Item(signals.clone()))?
-            .serve_at(MENU_PATH, menu::Menu::new(signals.clone(), locale))?
+            .serve_at(MENU_PATH, menu::Menu::new(signals.clone()))?
             .build()?;
         let dbus = Proxy::new(
             &bus,
@@ -330,6 +434,7 @@ mod settings_tests {
 fn native_menu_reopen_navigation_and_quit_are_delivered_independently() {
     let signals = Signals::default();
     signals.menu_action(MenuAction::Navigate(Destination::Settings));
+    signals.menu_action(MenuAction::SetMode(RoutingMode::Global));
     signals.menu_action(MenuAction::Show);
     signals.menu_action(MenuAction::Quit);
     assert!(
@@ -339,7 +444,9 @@ fn native_menu_reopen_navigation_and_quit_are_delivered_independently() {
     assert!(signals.take_quit());
     assert!(signals.take_show());
     assert_eq!(signals.take_destination(), Some(Destination::Settings));
+    assert_eq!(signals.take_mode_request(), Some(RoutingMode::Global));
     assert!(!signals.take_quit());
     assert!(!signals.take_show());
     assert_eq!(signals.take_destination(), None);
+    assert_eq!(signals.take_mode_request(), None);
 }

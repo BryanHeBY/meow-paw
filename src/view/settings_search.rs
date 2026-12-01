@@ -1,60 +1,283 @@
-//! Settings search filters whole sections so an action never loses its context.
+//! Settings search filters sections and resolves direct jump targets.
 use meow_paw::i18n::{Locale, Message};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SettingSection {
+    System,
+    Engine,
+    Basic,
+    Advanced,
+}
+
+impl SettingSection {
+    pub(super) fn title(self) -> Message {
+        match self {
+            Self::System => Message::System,
+            Self::Engine => Message::MeowEngine,
+            Self::Basic => Message::SettingsBasic,
+            Self::Advanced => Message::SettingsAdvanced,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SettingTarget {
+    TunMode,
+    SystemProxy,
+    LocalListener,
+    CopyProxyEnv,
+    EngineSession,
+    EngineExecutable,
+    MixedProxyPort,
+    OpenConfigDir,
+    Language,
+    Theme,
+    ReduceMotion,
+    DefaultStartPage,
+    DefaultProbe,
+    SidebarLayout,
+    TrayBehavior,
+    ApplicationVersion,
+    QuitApplication,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SettingMatch {
+    pub(super) target: SettingTarget,
+    pub(super) section: SettingSection,
+    pub(super) label: Message,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Visibility {
     pub(super) system: bool,
     pub(super) engine: bool,
-    pub(super) language: bool,
-    pub(super) app: bool,
+    pub(super) basic: bool,
+    pub(super) advanced: bool,
+}
+
+struct CatalogEntry {
+    target: SettingTarget,
+    section: SettingSection,
+    label: Message,
+    messages: &'static [Message],
+    aliases: &'static str,
+}
+
+const CATALOG: &[CatalogEntry] = &[
+    CatalogEntry {
+        target: SettingTarget::TunMode,
+        section: SettingSection::System,
+        label: Message::TunMode,
+        messages: &[Message::System, Message::TunMode, Message::TunDescription],
+        aliases: "tun virtual adapter network 虚拟网卡 网络",
+    },
+    CatalogEntry {
+        target: SettingTarget::SystemProxy,
+        section: SettingSection::System,
+        label: Message::SystemProxy,
+        messages: &[Message::System, Message::SystemProxy],
+        aliases: "system proxy desktop http https 系统代理 代理",
+    },
+    CatalogEntry {
+        target: SettingTarget::LocalListener,
+        section: SettingSection::System,
+        label: Message::LocalListener,
+        messages: &[
+            Message::System,
+            Message::LocalListener,
+            Message::ListenerDescription,
+        ],
+        aliases: "listener loopback localhost 127.0.0.1 本地监听 回环",
+    },
+    CatalogEntry {
+        target: SettingTarget::CopyProxyEnv,
+        section: SettingSection::System,
+        label: Message::CopyProxyEnv,
+        messages: &[
+            Message::System,
+            Message::CopyProxyEnv,
+            Message::CopyProxyEnvDescription,
+        ],
+        aliases: "env export http_proxy https_proxy all_proxy shell terminal 环境变量 终端 命令 复制",
+    },
+    CatalogEntry {
+        target: SettingTarget::EngineSession,
+        section: SettingSection::Engine,
+        label: Message::EngineSession,
+        messages: &[Message::MeowEngine, Message::EngineSession],
+        aliases: "core engine session status 内核 状态 会话",
+    },
+    CatalogEntry {
+        target: SettingTarget::EngineExecutable,
+        section: SettingSection::Engine,
+        label: Message::MeowExecutable,
+        messages: &[Message::MeowEngine, Message::MeowExecutable],
+        aliases: "core engine executable binary path browse 内核 可执行 路径 引擎",
+    },
+    CatalogEntry {
+        target: SettingTarget::MixedProxyPort,
+        section: SettingSection::Engine,
+        label: Message::MixedProxyPort,
+        messages: &[
+            Message::MeowEngine,
+            Message::MixedProxyPort,
+            Message::MixedProxyPortHelp,
+        ],
+        aliases: "core engine port mixed socks http 7890 端口 混合端口",
+    },
+    CatalogEntry {
+        target: SettingTarget::OpenConfigDir,
+        section: SettingSection::Engine,
+        label: Message::OpenConfigDir,
+        messages: &[
+            Message::MeowEngine,
+            Message::OpenConfigDir,
+            Message::OpenConfigDirDescription,
+        ],
+        aliases: "config directory folder path open explorer finder 配置目录 文件夹 目录",
+    },
+    CatalogEntry {
+        target: SettingTarget::Language,
+        section: SettingSection::Basic,
+        label: Message::Language,
+        messages: &[
+            Message::SettingsBasic,
+            Message::Language,
+            Message::CurrentLanguage,
+            Message::SavedLanguage,
+        ],
+        aliases: "locale language english chinese 中文 语言 简体中文 英文",
+    },
+    CatalogEntry {
+        target: SettingTarget::Theme,
+        section: SettingSection::Basic,
+        label: Message::Theme,
+        messages: &[
+            Message::SettingsBasic,
+            Message::Theme,
+            Message::ThemeLight,
+            Message::ThemeDark,
+        ],
+        aliases: "theme appearance dark light color 主题 外观 浅色 深色 暗色",
+    },
+    CatalogEntry {
+        target: SettingTarget::ReduceMotion,
+        section: SettingSection::Basic,
+        label: Message::ReduceMotion,
+        messages: &[
+            Message::SettingsBasic,
+            Message::ReduceMotion,
+            Message::ReduceMotionDescription,
+        ],
+        aliases: "motion animation reduce 动画 减弱动态效果",
+    },
+    CatalogEntry {
+        target: SettingTarget::DefaultStartPage,
+        section: SettingSection::Basic,
+        label: Message::DefaultStartPage,
+        messages: &[
+            Message::SettingsBasic,
+            Message::DefaultStartPage,
+            Message::DefaultStartPageDescription,
+        ],
+        aliases: "start page launch default home proxies startup 启动页 默认页面 首页",
+    },
+    CatalogEntry {
+        target: SettingTarget::DefaultProbe,
+        section: SettingSection::Basic,
+        label: Message::DefaultProbeUrl,
+        messages: &[
+            Message::SettingsBasic,
+            Message::DefaultProbeUrl,
+            Message::DefaultProbeUrlDescription,
+            Message::DefaultProbeTimeout,
+        ],
+        aliases: "probe latency test url timeout ping 204 测速 延迟 超时",
+    },
+    CatalogEntry {
+        target: SettingTarget::SidebarLayout,
+        section: SettingSection::Basic,
+        label: Message::SidebarLayout,
+        messages: &[
+            Message::SettingsBasic,
+            Message::SidebarLayout,
+            Message::SidebarLayoutDescription,
+        ],
+        aliases: "sidebar layout collapse compact navigation rail 侧栏 导航 折叠 布局",
+    },
+    CatalogEntry {
+        target: SettingTarget::TrayBehavior,
+        section: SettingSection::Advanced,
+        label: Message::TrayBehavior,
+        messages: &[Message::SettingsAdvanced, Message::TrayBehavior],
+        aliases: "tray menu bar status icon close background 托盘 菜单栏 后台",
+    },
+    CatalogEntry {
+        target: SettingTarget::ApplicationVersion,
+        section: SettingSection::Advanced,
+        label: Message::ApplicationVersion,
+        messages: &[Message::SettingsAdvanced, Message::ApplicationVersion],
+        aliases: "app application version about build 程序 版本 关于",
+    },
+    CatalogEntry {
+        target: SettingTarget::QuitApplication,
+        section: SettingSection::Advanced,
+        label: Message::QuitApplication,
+        messages: &[
+            Message::SettingsAdvanced,
+            Message::QuitApplication,
+            Message::QuitDescription,
+        ],
+        aliases: "quit exit close app 退出 关闭",
+    },
+];
+
+fn entry_matches(locale: Locale, entry: &CatalogEntry, words: &[&str]) -> bool {
+    let mut terms = entry.aliases.to_owned();
+    for &message in entry.messages {
+        terms.push(' ');
+        terms.push_str(&locale.message(message).to_lowercase());
+    }
+    words.iter().all(|word| terms.contains(word))
+}
+
+pub(super) fn search_items(locale: Locale, query: &str) -> Vec<SettingMatch> {
+    let normalized = query.trim().to_lowercase();
+    if normalized.is_empty() {
+        return Vec::new();
+    }
+    let words: Vec<&str> = normalized.split_whitespace().collect();
+    CATALOG
+        .iter()
+        .filter(|entry| entry_matches(locale, entry, &words))
+        .map(|entry| SettingMatch {
+            target: entry.target,
+            section: entry.section,
+            label: entry.label,
+        })
+        .collect()
 }
 
 impl Visibility {
     pub(super) fn from_query(locale: Locale, query: &str) -> Self {
-        let query = query.to_lowercase();
-        let matches = |messages: &[Message], aliases: &str| {
-            let mut terms = aliases.to_owned();
-            for &message in messages {
-                terms.push(' ');
-                terms.push_str(&locale.message(message).to_lowercase());
-            }
-            query.split_whitespace().all(|word| terms.contains(word))
-        };
+        let normalized = query.trim().to_lowercase();
+        if normalized.is_empty() {
+            return Self {
+                system: true,
+                engine: true,
+                basic: true,
+                advanced: true,
+            };
+        }
+        let matches = search_items(locale, &normalized);
         Self {
-            system: matches(
-                &[
-                    Message::System,
-                    Message::SystemProxy,
-                    Message::LocalListener,
-                    Message::TunMode,
-                ],
-                "tun virtual adapter proxy network 系统代理 虚拟网卡 网络",
-            ),
-            engine: matches(
-                &[
-                    Message::MeowEngine,
-                    Message::EngineSession,
-                    Message::MeowExecutable,
-                    Message::MixedProxyPort,
-                ],
-                "core engine executable port binary 内核 端口 引擎",
-            ),
-            language: matches(
-                &[Message::Language, Message::CurrentLanguage],
-                "locale english chinese 中文 语言 简体中文",
-            ),
-            app: matches(
-                &[
-                    Message::ApplicationVersion,
-                    Message::QuitApplication,
-                    Message::TrayBehavior,
-                    Message::Theme,
-                    Message::ThemeLight,
-                    Message::ThemeDark,
-                    Message::ReduceMotion,
-                ],
-                "app application version quit tray menu bar animation theme appearance 程序 版本 退出 托盘 菜单栏 动画",
-            ),
+            system: matches.iter().any(|m| m.section == SettingSection::System),
+            engine: matches.iter().any(|m| m.section == SettingSection::Engine),
+            basic: matches.iter().any(|m| m.section == SettingSection::Basic),
+            advanced: matches
+                .iter()
+                .any(|m| m.section == SettingSection::Advanced),
         }
     }
 }
@@ -70,8 +293,8 @@ mod tests {
             Visibility {
                 system: false,
                 engine: true,
-                language: false,
-                app: false,
+                basic: false,
+                advanced: false,
             }
         );
         assert_eq!(
@@ -79,8 +302,8 @@ mod tests {
             Visibility {
                 system: false,
                 engine: false,
-                language: false,
-                app: false,
+                basic: false,
+                advanced: false,
             }
         );
     }
@@ -92,11 +315,28 @@ mod tests {
             Visibility {
                 system: true,
                 engine: true,
-                language: true,
-                app: true,
+                basic: true,
+                advanced: true,
             }
         );
         assert!(Visibility::from_query(Locale::En, "虚拟网卡").system);
-        assert!(Visibility::from_query(Locale::ZhCn, "locale").language);
+        assert!(Visibility::from_query(Locale::ZhCn, "locale").basic);
+        assert!(Visibility::from_query(Locale::En, "quit").advanced);
+    }
+
+    #[test]
+    fn item_search_resolves_port_and_language_directly() {
+        let port_hits = search_items(Locale::ZhCn, "端口");
+        assert!(
+            port_hits
+                .iter()
+                .any(|hit| hit.target == SettingTarget::MixedProxyPort)
+        );
+        let env_hits = search_items(Locale::En, "http_proxy");
+        assert_eq!(env_hits.len(), 1);
+        assert_eq!(env_hits[0].target, SettingTarget::CopyProxyEnv);
+        let start_hits = search_items(Locale::ZhCn, "启动页");
+        assert_eq!(start_hits.len(), 1);
+        assert_eq!(start_hits[0].target, SettingTarget::DefaultStartPage);
     }
 }

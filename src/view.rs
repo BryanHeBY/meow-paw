@@ -1,4 +1,4 @@
-use crate::preferences::{LanguagePreference, Preferences, ThemePreference};
+use crate::preferences::{Preferences, ThemePreference};
 use gpui_kit::base::{Button as SemanticButton, Disableable, Selectable, TestTextExt};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use gpui_kit::component::Sizable;
@@ -707,9 +707,18 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     mixed_port_input: Entity<InputState>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    _mixed_port_submit: Subscription,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     settings_port_shortcut: bool,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     mixed_port_notice: Option<Message>,
+    default_probe_url_input: Entity<InputState>,
+    default_probe_timeout_input: Entity<InputState>,
+    _default_probe_url_submit: Subscription,
+    _default_probe_timeout_submit: Subscription,
+    default_probe_notice: Option<Message>,
+    settings_search_selected: usize,
+    settings_highlight: Option<settings_search::SettingTarget>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     quit_after_stop: bool,
     #[cfg(any(
@@ -898,6 +907,53 @@ fn subscribe_probe_url(input: &Entity<InputState>, cx: &mut Context<Paw>) -> Sub
     })
 }
 
+fn subscribe_settings_query(input: &Entity<InputState>, cx: &mut Context<Paw>) -> Subscription {
+    cx.subscribe(input, |paw: &mut Paw, _, event, cx| {
+        if matches!(event, InputEvent::Change) {
+            paw.settings_search_selected = 0;
+            paw.settings_highlight = None;
+            cx.notify();
+        }
+    })
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn subscribe_mixed_port(
+    input: &Entity<InputState>,
+    window: &Window,
+    cx: &mut Context<Paw>,
+) -> Subscription {
+    cx.subscribe_in(input, window, |paw: &mut Paw, _, event, window, cx| {
+        if matches!(
+            event,
+            InputEvent::PressEnter {
+                secondary: false,
+                ..
+            }
+        ) {
+            paw.save_mixed_port_setting(window, cx);
+        }
+    })
+}
+
+fn subscribe_default_probe(
+    input: &Entity<InputState>,
+    window: &Window,
+    cx: &mut Context<Paw>,
+) -> Subscription {
+    cx.subscribe_in(input, window, |paw: &mut Paw, _, event, window, cx| {
+        if matches!(
+            event,
+            InputEvent::PressEnter {
+                secondary: false,
+                ..
+            }
+        ) {
+            paw.save_default_probe_settings(window, cx);
+        }
+    })
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn register_page_filter_shortcut(
     paw: WeakEntity<Paw>,
@@ -913,20 +969,46 @@ fn register_page_filter_shortcut(
             return;
         }
         let modifiers = event.keystroke.modifiers;
-        let handled = match event.keystroke.key.as_str() {
-            "f" if modifiers
-                == (Modifiers {
-                    control: !cfg!(target_os = "macos"),
-                    platform: cfg!(target_os = "macos"),
-                    ..Modifiers::default()
-                }) =>
-            {
+        let primary_mod = Modifiers {
+            control: !cfg!(target_os = "macos"),
+            platform: cfg!(target_os = "macos"),
+            ..Modifiers::default()
+        };
+        let key = event.keystroke.key.as_str();
+        let handled = match key {
+            "f" if modifiers == primary_mod => {
                 paw.update(cx, |paw, cx| paw.focus_page_filter(window, cx))
             }
-            #[cfg(any(target_os = "linux", windows))]
-            "escape" if modifiers == Modifiers::default() => {
-                paw.update(cx, |paw, cx| paw.dismiss_proxy_search_shortcut(window, cx))
+            "," if modifiers == primary_mod => paw.update(cx, |paw, cx| {
+                paw.navigate_shortcut(Page::Settings, window, cx)
+            }),
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" if modifiers == primary_mod => {
+                let index = (key.as_bytes()[0] - b'1') as usize;
+                paw.update(cx, |paw, cx| {
+                    let pages = paw.preferences.ordered_pages();
+                    pages
+                        .get(index)
+                        .copied()
+                        .is_some_and(|page| paw.navigate_shortcut(page, window, cx))
+                })
             }
+            "down" | "up" | "enter" if modifiers == Modifiers::default() => paw
+                .update(cx, |paw, cx| {
+                    paw.handle_settings_search_key(key, window, cx)
+                }),
+            "escape" if modifiers == Modifiers::default() => paw.update(cx, |paw, cx| {
+                if paw.handle_settings_search_key("escape", window, cx) {
+                    return true;
+                }
+                #[cfg(any(target_os = "linux", windows))]
+                {
+                    paw.dismiss_proxy_search_shortcut(window, cx)
+                }
+                #[cfg(not(any(target_os = "linux", windows)))]
+                {
+                    false
+                }
+            }),
             _ => return,
         };
         if handled.unwrap_or(false) {
@@ -1040,6 +1122,14 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
         let value = paw.read(cx).mixed_port_input.read(cx).value();
         cx.new(|cx| InputState::new(window, cx).default_value(value))
     };
+    let default_probe_url_input = {
+        let value = paw.read(cx).default_probe_url_input.read(cx).value();
+        cx.new(|cx| InputState::new(window, cx).default_value(value))
+    };
+    let default_probe_timeout_input = {
+        let value = paw.read(cx).default_probe_timeout_input.read(cx).value();
+        cx.new(|cx| InputState::new(window, cx).default_value(value))
+    };
     let query = paw.read(cx).subscription_name.read(cx).value();
     let subscription_name = cx.new(|cx| InputState::new(window, cx).default_value(query));
     let query = paw
@@ -1052,8 +1142,15 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
     paw.update(cx, |state, cx| {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
+            state._mixed_port_submit = subscribe_mixed_port(&mixed_port_input, window, cx);
             state.mixed_port_input = mixed_port_input;
         }
+        state._default_probe_url_submit =
+            subscribe_default_probe(&default_probe_url_input, window, cx);
+        state.default_probe_url_input = default_probe_url_input;
+        state._default_probe_timeout_submit =
+            subscribe_default_probe(&default_probe_timeout_input, window, cx);
+        state.default_probe_timeout_input = default_probe_timeout_input;
         #[cfg(any(target_os = "linux", windows))]
         {
             let locale = state.locale;
@@ -1089,7 +1186,7 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
         state.profile_filter = profile_filter;
         state._rule_filter_changes = subscribe_rule_filter(&rule_filter, cx);
         state.rule_filter = rule_filter;
-        state._settings_query_changes = subscribe_search(&settings_query, cx);
+        state._settings_query_changes = subscribe_settings_query(&settings_query, cx);
         state.settings_query = settings_query;
         state._connection_filter_changes = subscribe_search(&connection_filter, cx);
         state.connection_filter = connection_filter;
@@ -1119,8 +1216,19 @@ pub fn open(
         cx.new(|cx| InputState::new(window, cx).placeholder(locale.message(Message::Filter)));
     let log_filter =
         cx.new(|cx| InputState::new(window, cx).placeholder(locale.message(Message::Filter)));
+    let initial_probe_url = preferences
+        .default_probe_url()
+        .unwrap_or(route_controls::DEFAULT_PROBE_URL)
+        .to_owned();
     let probe_url =
-        cx.new(|cx| InputState::new(window, cx).default_value(route_controls::DEFAULT_PROBE_URL));
+        cx.new(|cx| InputState::new(window, cx).default_value(initial_probe_url.clone()));
+    let default_probe_url_input =
+        cx.new(|cx| InputState::new(window, cx).default_value(initial_probe_url));
+    let default_probe_timeout_input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(locale.message(Message::DefaultProbeTimeout))
+            .default_value(preferences.default_probe_timeout_ms().to_string())
+    });
     let subscription_url = cx.new(|cx| InputState::new(window, cx));
     let subscription_name = cx.new(|cx| InputState::new(window, cx));
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1247,11 +1355,28 @@ pub fn open(
             language_save_failed: false,
             motion_save_failed: false,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            _mixed_port_submit: subscribe_mixed_port(&mixed_port_input, window, cx),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             mixed_port_input,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             settings_port_shortcut: false,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             mixed_port_notice: None,
+            _default_probe_url_submit: subscribe_default_probe(
+                &default_probe_url_input,
+                window,
+                cx,
+            ),
+            _default_probe_timeout_submit: subscribe_default_probe(
+                &default_probe_timeout_input,
+                window,
+                cx,
+            ),
+            default_probe_url_input,
+            default_probe_timeout_input,
+            default_probe_notice: None,
+            settings_search_selected: 0,
+            settings_highlight: None,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             quit_after_stop: false,
             #[cfg(any(
@@ -1283,7 +1408,7 @@ pub fn open(
             _profile_filter_changes: profile_filter_changes,
             rule_filter,
             _rule_filter_changes: rule_filter_changes,
-            _settings_query_changes: subscribe_search(&settings_query, cx),
+            _settings_query_changes: subscribe_settings_query(&settings_query, cx),
             settings_query,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rules_scroll: UniformListScrollHandle::new(),
@@ -1381,6 +1506,18 @@ pub fn open(
                         paw.flush_group_filters(false);
                         if paw.refresh() {
                             cx.notify();
+                        }
+                        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                        if let Some(tray) = cx.try_global::<crate::tray::SettingsSignals>() {
+                            let confirmed_mode = if matches!(
+                                paw.snapshot.engine,
+                                meow_paw::app::EngineStatus::Running { .. }
+                            ) {
+                                paw.snapshot.mode
+                            } else {
+                                None
+                            };
+                            tray.0.set_active_mode(confirmed_mode);
                         }
                         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                         if paw.quit_after_stop
@@ -1745,12 +1882,57 @@ impl Paw {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        debug_assert!(matches!(page, Page::Proxies | Page::Settings));
+        debug_assert!(matches!(
+            page,
+            Page::Proxies | Page::Profiles | Page::Settings
+        ));
         self.navigate_to(page);
         if !self.subscription_busy && self.subscription_rename.is_some() {
             self.cancel_rename(window, cx);
         }
         cx.notify();
+    }
+
+    pub(crate) fn set_mode_from_tray(
+        &mut self,
+        mode: meow_paw::engine::controller::RoutingMode,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        {
+            if self.quit_pending() {
+                return;
+            }
+            if let Some(desktop) = &self.desktop
+                && matches!(
+                    self.snapshot.engine,
+                    meow_paw::app::EngineStatus::Running { .. }
+                )
+            {
+                let _ = desktop.set_mode(mode);
+                cx.notify();
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        let _ = (mode, cx);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn navigate_shortcut(
+        &mut self,
+        page: Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if window.has_active_dialog(cx) || window.has_active_sheet(cx) {
+            return false;
+        }
+        self.navigate_to(page);
+        if !self.subscription_busy && self.subscription_rename.is_some() {
+            self.cancel_rename(window, cx);
+        }
+        cx.notify();
+        true
     }
 
     fn navigate_to(&mut self, page: Page) {
@@ -2913,504 +3095,6 @@ impl Paw {
             )
         }
     }
-
-    fn settings(&self, wide: bool, cx: &mut Context<Self>) -> Div {
-        let palette = self.content_palette();
-        let saved_language = self.preferences.language();
-        let can_save_language = self.preferences.has_persistent_file();
-        let language_name = |language| match language {
-            LanguagePreference::System => self.locale.message(Message::LanguageSystem),
-            LanguagePreference::En => "English",
-            LanguagePreference::ZhCn => "简体中文",
-        };
-        let language = settings_card(
-            palette,
-            self.locale.message(Message::Language),
-            "icons/globe.svg",
-        )
-        .child(
-            div()
-                .mx_4()
-                .py_3()
-                .border_t_1()
-                .border_color(rgb(palette.line))
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!(
-                            "{}: {}",
-                            self.locale.message(Message::SavedLanguage),
-                            language_name(saved_language),
-                        )),
-                )
-                .child(
-                    div()
-                        .id("language-options")
-                        .role(Role::Group)
-                        .aria_label(self.locale.message(Message::SavedLanguage))
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .p_1()
-                        .rounded_lg()
-                        .bg(rgb(palette.canvas))
-                        .children(
-                            [
-                                LanguagePreference::System,
-                                LanguagePreference::En,
-                                LanguagePreference::ZhCn,
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, choice)| {
-                                let selected = choice == saved_language;
-                                subscription_button(
-                                    ("language-choice", index),
-                                    language_name(choice),
-                                    selected && can_save_language,
-                                    cx,
-                                )
-                                .px_3()
-                                .py_1()
-                                .track_focus(&self.language_choice_focus[index])
-                                .selected(selected)
-                                .toggled(selected)
-                                .disabled(!can_save_language)
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.language_choice_focus[index].focus(window, cx);
-                                        if this.preferences.has_persistent_file()
-                                            && this.preferences.language() != choice
-                                        {
-                                            this.language_save_failed =
-                                                this.preferences.set_language(choice).is_err();
-                                        }
-                                        cx.notify();
-                                    },
-                                ))
-                            }),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(palette.muted))
-                        .child(format!(
-                            "{}: {}",
-                            self.locale.message(Message::CurrentLanguage),
-                            match self.locale {
-                                Locale::En => "English",
-                                Locale::ZhCn => "简体中文",
-                            }
-                        )),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(palette.muted))
-                        .child(self.locale.message(Message::LanguageRestart)),
-                )
-                .when(!can_save_language, |el| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(palette.muted))
-                            .child(self.locale.message(Message::LanguageUnavailable)),
-                    )
-                })
-                .when(self.language_save_failed, |el| {
-                    el.child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(palette.error))
-                            .child(self.locale.message(Message::LanguageSaveFailed)),
-                    )
-                }),
-        );
-        let binary = self.binary.as_ref().map_or_else(
-            || self.locale.message(Message::NoExecutableSelected).into(),
-            |p| p.display().to_string(),
-        );
-        let system = settings_card(
-            palette,
-            self.locale.message(Message::System),
-            "icons/settings.svg",
-        )
-        .id("settings-system-card")
-        .test_support()
-        .child(form_row(
-            palette,
-            self.locale.message(Message::TunMode),
-            self.locale.message(Message::TunDescription),
-            chip(
-                self.locale.message(Message::Unavailable),
-                palette.muted,
-                palette.canvas,
-            ),
-        ));
-        #[cfg(any(
-            target_os = "linux",
-            windows,
-            all(target_os = "macos", feature = "macos-proxy-preview")
-        ))]
-        let system = system.child(
-            div()
-                .id("settings-system-proxy")
-                .test_support()
-                // The system proxy review is still a light control group.
-                .bg(rgb(palette.surface))
-                .text_color(rgb(palette.text))
-                .child(self.system_proxy_settings(cx)),
-        );
-        let system = system.child(form_row(
-            palette,
-            self.locale.message(Message::LocalListener),
-            self.locale.message(Message::ListenerDescription),
-            chip(
-                self.locale.message(Message::Loopback),
-                palette.muted,
-                palette.canvas,
-            ),
-        ));
-        let shown_path = binary.clone();
-        let path_detail = div()
-            .id("engine-path-preview")
-            .min_w_0()
-            .truncate()
-            .child(shown_path.clone())
-            .when(self.binary.is_some(), |detail| {
-                detail.tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(shown_path.clone()).build(window, cx)
-                })
-            });
-        let (phase, port) = self.state();
-        let status = self
-            .locale
-            .message(session_affordance::phase_message(phase));
-        let engine = settings_card(
-            palette,
-            self.locale.message(Message::MeowEngine),
-            "icons/server.svg",
-        )
-        .child(settings_value_row(
-            palette,
-            self.locale.message(Message::EngineSession),
-            session_affordance::status_chip(
-                palette,
-                status,
-                session_affordance::phase_color(palette, phase),
-                port.is_some(),
-            ),
-        ))
-        .child(form_row_with_detail(
-            palette,
-            self.locale.message(Message::MeowExecutable),
-            path_detail,
-            if self.can_change_binary() || self.file_picker.waiting(file_picker::Kind::Engine) {
-                subscription_button(
-                    "select-binary",
-                    self.file_picker_caption(file_picker::Kind::Engine, Message::Browse),
-                    false,
-                    cx,
-                )
-                .track_focus(&self.engine_browse_focus)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.engine_browse_focus.focus(window, cx);
-                    this.choose_file(file_picker::Kind::Engine, cx);
-                }))
-                .into_any_element()
-            } else {
-                chip(
-                    self.locale.message(Message::EngineLocked),
-                    palette.muted,
-                    palette.canvas,
-                )
-                .into_any_element()
-            },
-        ))
-        .when_some(
-            self.file_picker_status(file_picker::Kind::Engine),
-            |engine, notice| engine.child(div().px_4().pb_3().child(notice)),
-        )
-        .when(self.binary.is_some(), |engine| {
-            engine.child(
-                div()
-                    .mx_4()
-                    .pb_3()
-                    .child(
-                        subscription_button(
-                            "engine-path-reveal",
-                            if self.show_engine_path {
-                                self.locale.message(Message::HideFullPath)
-                            } else {
-                                self.locale.message(Message::ShowFullPath)
-                            },
-                            false,
-                            cx,
-                        )
-                        .track_focus(&self.engine_reveal_focus)
-                        .aria_expanded(self.show_engine_path)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.engine_reveal_focus.focus(window, cx);
-                            this.show_engine_path = !this.show_engine_path;
-                            cx.notify();
-                        })),
-                    )
-                    .when(self.show_engine_path, |row| {
-                        row.child(
-                            div()
-                                .mt_2()
-                                .min_w_0()
-                                .text_xs()
-                                .text_color(rgb(palette.muted))
-                                .child(binary.clone()),
-                        )
-                        .child(
-                            subscription_button(
-                                "engine-path-copy",
-                                self.locale.message(Message::CopyPath),
-                                false,
-                                cx,
-                            )
-                            .track_focus(&self.engine_copy_focus)
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    this.engine_copy_focus.focus(window, cx);
-                                    notice::copy(
-                                        binary.clone(),
-                                        this.locale,
-                                        Message::EnginePathCopied,
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            )),
-                        )
-                    }),
-            )
-        });
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        let port_field = div()
-            .id("settings-mixed-port")
-            .test_support()
-            .mx_4()
-            .py_3()
-            .border_t_1()
-            .border_color(rgb(palette.line))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.locale.message(Message::MixedProxyPort)),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(palette.muted))
-                    .child(self.locale.message(Message::MixedProxyPortHelp)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().w(px(125.)).child(Input::new(&self.mixed_port_input)))
-                    .child(
-                        subscription_button(
-                            "save-mixed-port",
-                            self.locale.message(Message::MixedProxyPortSave),
-                            false,
-                            cx,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            let value = this.mixed_port_input.read(cx).value();
-                            let result = match value.trim().parse::<std::num::NonZeroU16>() {
-                                Err(_) => Err(Message::MixedProxyPortInvalid),
-                                Ok(port) => match this.preferences.save_mixed_port(port) {
-                                    Err(_) => Err(Message::MixedProxyPortSaveFailed),
-                                    Ok(()) => {
-                                        if !this.preferences.has_mixed_port_override()
-                                            && let Some(desktop) = &this.desktop
-                                        {
-                                            desktop.set_next_mixed_port(port);
-                                        }
-                                        Ok(Message::MixedProxyPortSaved)
-                                    }
-                                },
-                            };
-                            this.mixed_port_notice = Some(notice::report(
-                                "save-mixed-port",
-                                this.locale,
-                                result,
-                                window,
-                                cx,
-                            ));
-                            cx.notify();
-                        })),
-                    ),
-            )
-            .when(self.preferences.has_mixed_port_override(), |row| {
-                row.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(palette.muted))
-                        .child(self.locale.message(Message::MixedProxyPortCli)),
-                )
-            })
-            .when_some(self.mixed_port_notice, |row, notice| {
-                row.child(div().text_xs().child(self.locale.message(notice)))
-            });
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        let (engine, port_shortcut) = if self.settings_port_shortcut {
-            (engine, Some(port_field))
-        } else {
-            (engine.child(port_field), None)
-        };
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-        let port_shortcut: Option<Stateful<Div>> = None;
-        let reduce_motion = self.preferences.reduce_motion();
-        let (tray_status, tray_detail, tray_ready) =
-            crate::tray::settings_messages(cx.try_global::<crate::tray::SettingsSignals>());
-        let app = settings_card(palette, "Meow Paw", "icons/house.svg")
-            .child(self.theme_settings(cx))
-            .child(form_row(
-                palette,
-                self.locale.message(Message::ReduceMotion),
-                self.locale.message(Message::ReduceMotionDescription),
-                gpui_kit::component::switch::Switch::new("reduce-motion")
-                    .accessibility_label(self.locale.message(Message::ReduceMotion))
-                    .checked(reduce_motion)
-                    .on_change(cx.listener(|this, next: &bool, _, cx| {
-                        this.motion_save_failed =
-                            this.preferences.set_reduce_motion(*next).is_err();
-                        if !this.motion_save_failed {
-                            theme::sync_motion(*next, cx);
-                        }
-                        cx.notify();
-                    })),
-            ))
-            .when(self.motion_save_failed, |el| {
-                el.child(
-                    div()
-                        .px_4()
-                        .pb_3()
-                        .text_sm()
-                        .text_color(rgb(palette.error))
-                        .child(self.locale.message(Message::ReduceMotionSaveFailed)),
-                )
-            })
-            .child(form_row(
-                palette,
-                self.locale.message(Message::TrayBehavior),
-                self.locale.message(tray_detail),
-                chip(
-                    self.locale.message(tray_status),
-                    if tray_ready {
-                        palette.accent
-                    } else {
-                        palette.muted
-                    },
-                    if tray_ready {
-                        palette.accent_fill
-                    } else {
-                        palette.canvas
-                    },
-                ),
-            ))
-            .child(settings_value_row(
-                palette,
-                self.locale.message(Message::ApplicationVersion),
-                chip(
-                    format!("{} · {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS),
-                    palette.muted,
-                    palette.canvas,
-                ),
-            ))
-            .child(form_row(
-                palette,
-                self.locale.message(Message::QuitApplication),
-                self.locale.message(Message::QuitDescription),
-                subscription_button("quit-paw", self.locale.message(Message::QuitPaw), false, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.request_quit(cx))),
-            ));
-        let query = self.settings_query.read(cx).value();
-        let visible = settings_search::Visibility::from_query(self.locale, &query);
-        let has_shortcut = port_shortcut.is_some();
-        let engine = visible.engine.then(|| engine.into_any_element());
-        let system = visible.system.then(|| system.into_any_element());
-        let (first, second) = if has_shortcut {
-            (engine, system)
-        } else {
-            (system, engine)
-        };
-        let left = has_shortcut || first.is_some() || second.is_some();
-        let right = visible.language || visible.app;
-        let columns = left && right && wide;
-        let no_matches = !left && !right;
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .when(no_matches, |page| {
-                page.child(
-                    themed_card(palette)
-                        .text_sm()
-                        .text_color(rgb(palette.muted))
-                        .child(self.locale.message(Message::NoMatchingSettings)),
-                )
-            })
-            .when(!no_matches, |page| {
-                page.child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .items_start()
-                        .when(!columns, |layout| layout.flex_col())
-                        .when(left, |layout| {
-                            layout.child(
-                                div()
-                                    .min_w_0()
-                                    .w_full()
-                                    .when(columns, |col| col.flex_1())
-                                    .flex()
-                                    .flex_col()
-                                    .gap_3()
-                                    .children(port_shortcut.map(|field| {
-                                        settings_card(
-                                            palette,
-                                            self.locale.message(Message::MixedProxyPort),
-                                            "icons/server.svg",
-                                        )
-                                        .child(field)
-                                    }))
-                                    .children(first)
-                                    .children(second),
-                            )
-                        })
-                        .when(right, |layout| {
-                            layout.child(
-                                div()
-                                    .min_w_0()
-                                    .w_full()
-                                    .when(columns, |col| col.flex_1())
-                                    .flex()
-                                    .flex_col()
-                                    .gap_3()
-                                    .children(visible.language.then_some(language))
-                                    .children(visible.app.then_some(app)),
-                            )
-                        }),
-                )
-            })
-    }
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -4012,6 +3696,9 @@ impl Paw {
                 &self.probe_url,
                 &self.settings_query,
                 &self.subscription_name,
+                &self.mixed_port_input,
+                &self.default_probe_url_input,
+                &self.default_probe_timeout_input,
             ]
             .iter()
             .any(|input| input.focus_handle(cx).is_focused(window))

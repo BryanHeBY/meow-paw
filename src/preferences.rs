@@ -99,6 +99,12 @@ struct Selections {
     log_oldest_first: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     log_level: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_start_page: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_probe_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    default_probe_timeout_ms: Option<u32>,
 }
 
 #[derive(Default)]
@@ -230,6 +236,10 @@ impl Preferences {
         Some(self.file.as_ref()?.parent()?.to_path_buf())
     }
 
+    pub fn config_dir(&self) -> Option<PathBuf> {
+        Some(self.file.as_ref()?.parent()?.to_path_buf())
+    }
+
     pub fn subscription_dir(&self) -> Option<PathBuf> {
         Some(self.file.as_ref()?.parent()?.join("subscriptions"))
     }
@@ -343,6 +353,75 @@ impl Preferences {
             .map(str::to_owned);
         self.persist(|next| {
             next.log_level = value;
+            Ok(())
+        })
+    }
+
+    pub fn default_start_page(&self) -> Option<&str> {
+        self.selected.default_start_page.as_deref()
+    }
+
+    pub fn set_default_start_page(&mut self, page: Option<&str>) -> io::Result<()> {
+        let value = page
+            .filter(|name| {
+                matches!(
+                    *name,
+                    "proxies"
+                        | "profiles"
+                        | "connections"
+                        | "rules"
+                        | "logs"
+                        | "unlock"
+                        | "settings"
+                )
+            })
+            .map(str::to_owned);
+        self.persist(|next| {
+            next.default_start_page = value;
+            Ok(())
+        })
+    }
+
+    pub fn default_probe_url(&self) -> Option<&str> {
+        self.selected.default_probe_url.as_deref()
+    }
+
+    pub fn set_default_probe_url(&mut self, url: Option<&str>) -> io::Result<()> {
+        let value = match url.map(str::trim).filter(|raw| !raw.is_empty()) {
+            None => None,
+            Some(raw) => {
+                let parsed = meow_paw::app::parse_probe_url(raw).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "Invalid probe URL")
+                })?;
+                Some(parsed.to_string())
+            }
+        };
+        self.persist(|next| {
+            next.default_probe_url = value;
+            Ok(())
+        })
+    }
+
+    pub fn default_probe_timeout_ms(&self) -> u32 {
+        self.selected
+            .default_probe_timeout_ms
+            .unwrap_or(5000)
+            .clamp(500, 15_000)
+    }
+
+    pub fn set_default_probe_timeout_ms(&mut self, ms: Option<u32>) -> io::Result<()> {
+        let value = match ms {
+            None | Some(5000) => None,
+            Some(v) if (500..=15_000).contains(&v) => Some(v),
+            Some(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Timeout must be between 500 and 15000 ms",
+                ));
+            }
+        };
+        self.persist(|next| {
+            next.default_probe_timeout_ms = value;
             Ok(())
         })
     }

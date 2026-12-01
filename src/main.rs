@@ -28,6 +28,7 @@ fn main() {
     }
     let mut profile = None;
     let mut page = view::Page::Overview;
+    let mut explicit_page = false;
     let mut start = None;
     let mut remember = true;
     let mut use_tray = true;
@@ -42,8 +43,11 @@ fn main() {
         match arg.to_str() {
             Some("--profile") => profile = args.next().map(PathBuf::from),
             Some("--page") => {
-                if let Some(name) = args.next() {
-                    page = view::Page::from_name(&name.to_string_lossy()).unwrap_or(page);
+                if let Some(name) = args.next()
+                    && let Some(parsed) = view::Page::from_name(&name.to_string_lossy())
+                {
+                    page = parsed;
+                    explicit_page = true;
                 }
             }
             Some("--locale") => {
@@ -107,6 +111,11 @@ fn main() {
     }
     let (mut prefs, warning) =
         preferences::Preferences::discover(preferences_enabled(remember, capturing));
+    if !explicit_page
+        && let Some(saved_page) = prefs.default_start_page().and_then(view::Page::from_name)
+    {
+        page = saved_page;
+    }
     prefs.set_mixed_port_override(mixed_port);
     let locale = select_locale(
         &prefs,
@@ -161,7 +170,7 @@ fn main() {
         .expect("could not open Meow Paw");
         cx.activate(true);
         if let Some(tray) = tray {
-            retain_when_tray_is_ready(_handle, paw, locale, tray, cx);
+            retain_when_tray_is_ready(_handle, paw, tray, cx);
         }
         #[cfg(feature = "visual-test")]
         if let Some(path) = screenshot {
@@ -323,7 +332,6 @@ fn update_pending_destination(
 fn retain_when_tray_is_ready(
     initial: AnyWindowHandle,
     paw: gpui_kit::Entity<view::Paw>,
-    locale: Locale,
     signals: Arc<tray::Signals>,
     cx: &mut App,
 ) {
@@ -344,13 +352,17 @@ fn retain_when_tray_is_ready(
                 .timer(Duration::from_millis(160))
                 .await;
             cx.update(|cx| {
-                tray::poll_native(cx, &signals, locale);
+                let live_locale = signals.locale();
+                tray::poll_native(cx, &signals, live_locale);
                 let quit = signals.take_quit();
                 let available = signals.ready();
                 // Settings reads the same atomic bit as the native close guard.
                 if observed_tray != Some(available) {
                     observed_tray = Some(available);
                     paw.update(cx, |_, cx| cx.notify());
+                }
+                if !quit && let Some(mode) = signals.take_mode_request() {
+                    paw.update(cx, |view, cx| view.set_mode_from_tray(mode, cx));
                 }
                 let show = signals.take_show();
                 // Quit is independent of the navigation mailbox and wins this
@@ -382,7 +394,7 @@ fn retain_when_tray_is_ready(
                         |cx| {
                             let result =
                                 gpui_kit::open_window(window_options(cx), cx, |window, cx| {
-                                    window.set_window_title(locale.message(Message::AppTitle));
+                                    window.set_window_title(live_locale.message(Message::AppTitle));
                                     view::rebind_window(&paw, window, cx);
                                     install_close_guard(
                                         window,
@@ -407,6 +419,7 @@ fn retain_when_tray_is_ready(
                 if let Some(destination) = pending_destination {
                     let page = match destination {
                         tray::Destination::Proxies => view::Page::Proxies,
+                        tray::Destination::Profiles => view::Page::Profiles,
                         tray::Destination::Settings => view::Page::Settings,
                     };
                     if visible.get().is_some_and(|handle| {

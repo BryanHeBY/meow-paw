@@ -1,5 +1,5 @@
 //! Shell notification icons, backed by a hidden top-level Win32 window.
-use super::{Destination, Signals, paw_pixel};
+use super::{Destination, RoutingMode, Signals, paw_pixel};
 use meow_paw::i18n::Locale;
 use std::{
     cell::Cell,
@@ -22,12 +22,12 @@ use windows_sys::{
                 AppendMenuW, CREATESTRUCTW, CreateIcon, CreatePopupMenu, CreateWindowExW,
                 DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW, EndMenu, FindWindowW,
                 GWLP_USERDATA, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
-                GetWindowLongPtrW, HICON, HMENU, MF_STRING, MSG, PostMessageW, RegisterClassW,
-                RegisterWindowMessageW, SM_MENUDROPALIGNMENT, SetForegroundWindow, SetTimer,
-                SetWindowLongPtrW, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN,
-                TPM_RIGHTBUTTON, TPMPARAMS, TrackPopupMenuEx, TranslateMessage, UnregisterClassW,
-                WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NCCREATE, WM_NULL,
-                WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+                GetWindowLongPtrW, HICON, HMENU, MF_CHECKED, MF_STRING, MSG, PostMessageW,
+                RegisterClassW, RegisterWindowMessageW, SM_MENUDROPALIGNMENT, SetForegroundWindow,
+                SetTimer, SetWindowLongPtrW, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+                TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPMPARAMS, TrackPopupMenuEx, TranslateMessage,
+                UnregisterClassW, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NCCREATE,
+                WM_NULL, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
             },
         },
     },
@@ -41,6 +41,10 @@ const MENU_SHOW: i32 = 1;
 const MENU_QUIT: i32 = 2;
 const MENU_PROXIES: i32 = 3;
 const MENU_SETTINGS: i32 = 4;
+const MENU_PROFILES: i32 = 5;
+const MENU_MODE_RULE: i32 = 6;
+const MENU_MODE_GLOBAL: i32 = 7;
+const MENU_MODE_DIRECT: i32 = 8;
 // The shell can report one mouse selection in both raw and semantic forms.
 // Pair nearby opposite reports, not individual physical gestures; Windows
 // can deliver either form alone. Same-kind and keyboard input stays distinct.
@@ -83,21 +87,65 @@ fn callback_action(version_4: bool, wparam: WPARAM, lparam: LPARAM) -> Option<Ca
 struct PopupMenu(HMENU);
 
 impl PopupMenu {
-    fn new(locale: Locale) -> Option<Self> {
+    fn new(locale: Locale, active_mode: Option<RoutingMode>) -> Option<Self> {
         let handle = unsafe { CreatePopupMenu() };
         if handle.is_null() {
             return None;
         }
         let menu = Self(handle);
-        let (show, proxies, settings, quit) = match locale {
-            Locale::En => (w!("Show"), w!("Proxies"), w!("Settings"), w!("Quit")),
-            Locale::ZhCn => (w!("显示"), w!("代理"), w!("设置"), w!("退出")),
+        let (show, proxies, profiles, settings, rule, global, direct, quit) = match locale {
+            Locale::En => (
+                w!("Show"),
+                w!("Proxies"),
+                w!("Profiles"),
+                w!("Settings"),
+                w!("Mode: Rule"),
+                w!("Mode: Global"),
+                w!("Mode: Direct"),
+                w!("Quit"),
+            ),
+            Locale::ZhCn => (
+                w!("显示"),
+                w!("代理"),
+                w!("配置"),
+                w!("设置"),
+                w!("模式：规则"),
+                w!("模式：全局"),
+                w!("模式：直连"),
+                w!("退出"),
+            ),
+        };
+        let mode_flags = |mode: RoutingMode| {
+            if active_mode == Some(mode) {
+                MF_STRING | MF_CHECKED
+            } else {
+                MF_STRING
+            }
         };
         // Strings are copied into the menu; ownership of the HMENU remains here.
         let populated = unsafe {
             AppendMenuW(menu.0, MF_STRING, MENU_SHOW as usize, show) != 0
                 && AppendMenuW(menu.0, MF_STRING, MENU_PROXIES as usize, proxies) != 0
+                && AppendMenuW(menu.0, MF_STRING, MENU_PROFILES as usize, profiles) != 0
                 && AppendMenuW(menu.0, MF_STRING, MENU_SETTINGS as usize, settings) != 0
+                && AppendMenuW(
+                    menu.0,
+                    mode_flags(RoutingMode::Rule),
+                    MENU_MODE_RULE as usize,
+                    rule,
+                ) != 0
+                && AppendMenuW(
+                    menu.0,
+                    mode_flags(RoutingMode::Global),
+                    MENU_MODE_GLOBAL as usize,
+                    global,
+                ) != 0
+                && AppendMenuW(
+                    menu.0,
+                    mode_flags(RoutingMode::Direct),
+                    MENU_MODE_DIRECT as usize,
+                    direct,
+                ) != 0
                 && AppendMenuW(menu.0, MF_STRING, MENU_QUIT as usize, quit) != 0
         };
         populated.then_some(menu)
@@ -156,7 +204,6 @@ struct TrayState {
     icon: HICON,
     signals: Arc<Signals>,
     taskbar_created: u32,
-    locale: Locale,
     version_4: Cell<bool>,
     retrying: Cell<bool>,
     menu_open: Cell<bool>,
@@ -166,13 +213,12 @@ struct TrayState {
 }
 
 impl TrayState {
-    fn new(signals: Arc<Signals>, locale: Locale, taskbar_created: u32) -> Self {
+    fn new(signals: Arc<Signals>, taskbar_created: u32) -> Self {
         Self {
             shell: Cell::new(null_mut()),
             icon: null_mut(),
             signals,
             taskbar_created,
-            locale,
             version_4: Cell::new(false),
             retrying: Cell::new(false),
             menu_open: Cell::new(false),
@@ -281,7 +327,11 @@ impl TrayState {
         match command {
             Some(MENU_SHOW) => self.signals.show.store(true, Ordering::Release),
             Some(MENU_PROXIES) => self.signals.navigate(Destination::Proxies),
+            Some(MENU_PROFILES) => self.signals.navigate(Destination::Profiles),
             Some(MENU_SETTINGS) => self.signals.navigate(Destination::Settings),
+            Some(MENU_MODE_RULE) => self.signals.request_mode(RoutingMode::Rule),
+            Some(MENU_MODE_GLOBAL) => self.signals.request_mode(RoutingMode::Global),
+            Some(MENU_MODE_DIRECT) => self.signals.request_mode(RoutingMode::Direct),
             Some(MENU_QUIT) => self.signals.quit.store(true, Ordering::Release),
             _ => {}
         }
@@ -289,7 +339,7 @@ impl TrayState {
 
     fn show_menu(&self, window: HWND) {
         self.run_menu(|| {
-            let menu = PopupMenu::new(self.locale)?;
+            let menu = PopupMenu::new(self.signals.locale(), self.signals.active_mode())?;
             let right = unsafe { GetSystemMetrics(SM_MENUDROPALIGNMENT) } != 0;
             let mut anchor = POINT::default();
             // A keyboard request may arrive with the cursor on another display.
@@ -393,7 +443,7 @@ unsafe extern "system" fn window_proc(
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
 }
 
-pub(super) fn start(signals: Arc<Signals>, locale: Locale) {
+pub(super) fn start(signals: Arc<Signals>) {
     let _ = std::thread::Builder::new()
         .name("paw-notification-icon".into())
         .spawn(move || {
@@ -409,7 +459,7 @@ pub(super) fn start(signals: Arc<Signals>, locale: Locale) {
                 return;
             }
             let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-            let mut state = Box::new(TrayState::new(signals, locale, taskbar_created));
+            let mut state = Box::new(TrayState::new(signals, taskbar_created));
             state.icon = {
                 let mut and_mask = [0_u8; 128];
                 let mut pixels = Vec::with_capacity(4096);
@@ -509,7 +559,7 @@ mod tests {
         use PrimaryActivation::*;
         let now = Instant::now();
         for (first, second) in [(MouseButton, MouseSelect), (MouseSelect, MouseButton)] {
-            let state = TrayState::new(Arc::new(Signals::default()), Locale::En, 0);
+            let state = TrayState::new(Arc::new(Signals::default()), 0);
             assert!(state.accept_primary(first, now));
             assert!(state.accept_primary(Keyboard, now));
             assert!(!state.accept_primary(second, now + Duration::from_millis(10)));
@@ -524,7 +574,7 @@ mod tests {
     #[test]
     fn menu_cancel_reopen_and_nested_events_do_not_duplicate_actions() {
         let signals = Arc::new(Signals::default());
-        let state = TrayState::new(signals.clone(), Locale::En, 0);
+        let state = TrayState::new(signals.clone(), 0);
         signals.ready.store(true, Ordering::Release);
         state.run_menu(|| {
             state.run_menu(|| panic!("nested popup must not start"));
@@ -554,7 +604,7 @@ mod tests {
     #[test]
     fn denied_foreground_never_tracks_or_signals_then_allows_reopen() {
         let signals = Arc::new(Signals::default());
-        let state = TrayState::new(signals.clone(), Locale::En, 0);
+        let state = TrayState::new(signals.clone(), 0);
         signals.ready.store(true, Ordering::Release);
         state.run_menu(|| {
             track_if_foreground(false, || false, || panic!("denied menu must not track"))
@@ -573,7 +623,7 @@ mod tests {
     fn commands_returned_after_reentrant_destroy_are_ignored() {
         for command in [MENU_SHOW, MENU_PROXIES, MENU_SETTINGS, MENU_QUIT] {
             let signals = Arc::new(Signals::default());
-            let state = TrayState::new(signals.clone(), Locale::En, 0);
+            let state = TrayState::new(signals.clone(), 0);
             signals.ready.store(true, Ordering::Release);
             let dismissed = Cell::new(false);
             state.run_menu(|| {
@@ -596,7 +646,7 @@ mod tests {
     #[test]
     fn explorer_renewal_dismisses_an_old_modal_only_once_then_allows_reopen() {
         let signals = Arc::new(Signals::default());
-        let state = TrayState::new(signals.clone(), Locale::En, 0);
+        let state = TrayState::new(signals.clone(), 0);
         signals.ready.store(true, Ordering::Release);
         let dismissed = Cell::new(false);
         state.run_menu(|| {
@@ -626,7 +676,7 @@ mod tests {
     #[test]
     fn invalidation_outside_native_tracking_does_not_end_another_menu() {
         let signals = Arc::new(Signals::default());
-        let state = TrayState::new(signals.clone(), Locale::En, 0);
+        let state = TrayState::new(signals.clone(), 0);
         for after_tracking in [false, true] {
             signals.ready.store(true, Ordering::Release);
             state.run_menu(|| {
@@ -663,18 +713,52 @@ mod tests {
     #[test]
     fn native_popup_contains_localized_actions() {
         for (locale, labels) in [
-            (Locale::En, ["Show", "Proxies", "Settings", "Quit"]),
-            (Locale::ZhCn, ["显示", "代理", "设置", "退出"]),
+            (
+                Locale::En,
+                [
+                    "Show",
+                    "Proxies",
+                    "Profiles",
+                    "Settings",
+                    "Mode: Rule",
+                    "Mode: Global",
+                    "Mode: Direct",
+                    "Quit",
+                ],
+            ),
+            (
+                Locale::ZhCn,
+                [
+                    "显示",
+                    "代理",
+                    "配置",
+                    "设置",
+                    "模式：规则",
+                    "模式：全局",
+                    "模式：直连",
+                    "退出",
+                ],
+            ),
         ] {
-            let menu = PopupMenu::new(locale).expect("allocate an unattached Win32 menu");
-            assert_eq!(unsafe { GetMenuItemCount(menu.0) }, 4);
-            for (position, (id, label)) in [MENU_SHOW, MENU_PROXIES, MENU_SETTINGS, MENU_QUIT]
-                .into_iter()
-                .zip(labels)
-                .enumerate()
+            let menu = PopupMenu::new(locale, Some(RoutingMode::Rule))
+                .expect("allocate an unattached Win32 menu");
+            assert_eq!(unsafe { GetMenuItemCount(menu.0) }, 8);
+            for (position, (id, label)) in [
+                MENU_SHOW,
+                MENU_PROXIES,
+                MENU_PROFILES,
+                MENU_SETTINGS,
+                MENU_MODE_RULE,
+                MENU_MODE_GLOBAL,
+                MENU_MODE_DIRECT,
+                MENU_QUIT,
+            ]
+            .into_iter()
+            .zip(labels)
+            .enumerate()
             {
                 assert_eq!(unsafe { GetMenuItemID(menu.0, position as i32) }, id as u32);
-                let mut buffer = [0; 16];
+                let mut buffer = [0; 32];
                 let length = unsafe {
                     GetMenuStringW(
                         menu.0,
