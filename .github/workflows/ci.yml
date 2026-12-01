@@ -76,3 +76,10 @@ jobs:
         if: runner.os == 'macOS'
         timeout-minutes: 4
         run: cargo +stable run --locked --features desktop --example mac_tray_smoke
+
+      - name: Check opt-in macOS proxy compilation and consent guards
+        if: runner.os == 'macOS'
+        run: |
+          cargo +stable check --locked --features desktop,macos-proxy-preview --all-targets
+          # Rejects before AuthorizationCreate; this cannot prompt or write host settings.
+          cargo +stable test --locked --lib --features macos-proxy-preview system_proxy::macos_authorization::

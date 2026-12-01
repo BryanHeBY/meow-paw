@@ -113,3 +113,29 @@ fn network_right() -> Item {
         flags: 0,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn denied_consent_does_not_create_a_native_session() {
+        assert!(matches!(
+            Authorization::request(Consent::NotGranted),
+            Err(ProxyError::ConsentRequired)
+        ));
+    }
+
+    #[test]
+    fn granted_flag_on_background_thread_cannot_prompt_or_dispatch() {
+        let rejected = std::thread::spawn(|| {
+            matches!(
+                Authorization::request(Consent::GrantedByUser),
+                Err(ProxyError::ConsentRequired)
+            )
+        })
+        .join()
+        .unwrap();
+        assert!(rejected);
+    }
+}
