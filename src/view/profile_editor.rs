@@ -246,7 +246,7 @@ mod ui_tests {
     extern crate gpui_kit as gpui;
 
     use super::{Arc, Draft, Editor, Locale, Page, Preferences, TextareaState, open};
-    use gpui_kit::{TestAppContext, test::TestWindowExt};
+    use gpui_kit::{AppContext, TestAppContext, test::TestWindowExt};
 
     #[gpui_kit::test]
     fn local_import_editor_has_explicit_save_and_cancel_does_not_write(cx: &mut TestAppContext) {
