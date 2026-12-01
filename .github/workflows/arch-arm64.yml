@@ -1,29 +1,29 @@
 name: Arch Linux ARM package
-
-on:
-  workflow_dispatch:
-
+on: workflow_dispatch
 permissions:
   contents: read
-
 jobs:
   package:
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'BryanHeBY/meow-paw' && github.ref == 'refs/heads/test/paw-arch-local-8613dab'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 100
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
+          persist-credentials: false
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          ref: 8613dabfe7f1c14b3623081c782dcc7353ab4987
+          path: product
           submodules: recursive
           persist-credentials: false
-
-      - name: Build and test the native aarch64 package
-        run: bash packaging/arch/build-ci.sh
-
-      - name: Upload tested Arch package
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: meow-paw-arch-aarch64
-          path: ${{ runner.temp }}/paw-arch-artifact/
-          if-no-files-found: error
-          compression-level: 0
+      - name: Build and verify exact native package without uploading
+        working-directory: product
+        run: GITHUB_SHA=8613dabfe7f1c14b3623081c782dcc7353ab4987 bash packaging/arch/build-ci.sh
+      - name: Exercise the installed GUI and loopback-only bundled core
+        working-directory: product
+        env:
+          PAW_EXPECTED_SHA: 8613dabfe7f1c14b3623081c782dcc7353ab4987
+          PAW_EXPECTED_CORE: 488124b0c14964e553ef165b678e9092379a9b1e
+          PAW_SMOKE_BUNDLED_CORE: 'true'
+        run: bash "$GITHUB_WORKSPACE/packaging/arch/installed-gui-local-ci.sh"
