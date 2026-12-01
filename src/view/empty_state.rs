@@ -35,6 +35,16 @@ pub(super) fn themed_panel(
     title: &'static str,
     detail: &'static str,
 ) -> Div {
+    themed_panel_with_action(palette, art, title, detail, None)
+}
+
+pub(super) fn themed_panel_with_action(
+    palette: Palette,
+    art: Art,
+    title: &'static str,
+    detail: &'static str,
+    action: Option<AnyElement>,
+) -> Div {
     div()
         .rounded_lg()
         .border_1()
@@ -70,9 +80,12 @@ pub(super) fn themed_panel(
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(typography::primary_value(palette, title))
                 .child(div().text_sm().text_color(rgb(palette.muted)).child(detail)),
         )
+        .when_some(action, |panel, action| {
+            panel.child(div().flex_shrink_0().child(action))
+        })
 }
 
 pub(super) fn clear_search(
@@ -81,10 +94,7 @@ pub(super) fn clear_search(
     input: &Entity<InputState>,
 ) -> SemanticButton {
     let input = input.clone();
-    let label = match locale {
-        Locale::En => "Clear search",
-        Locale::ZhCn => "清除搜索",
-    };
+    let label = locale.message(Message::ClearSearch);
     semantic_secondary_button(palette, "empty-clear-search", label)
         .flex_shrink_0()
         .on_click(move |_, window, cx| {

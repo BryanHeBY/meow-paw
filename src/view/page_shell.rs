@@ -1,10 +1,20 @@
 //! Fixed page actions and filters above an independently scrollable workspace.
 use super::*;
 
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+pub(super) enum BodyMode {
+    #[default]
+    Scrollable,
+    #[allow(dead_code)]
+    FullBleed,
+}
+
 #[derive(Default)]
 pub(super) struct PageTools {
     pub(super) actions: Option<AnyElement>,
     pub(super) toolbar: Option<AnyElement>,
+    pub(super) body_mode: BodyMode,
+    pub(super) scroll_top: Option<AnyElement>,
 }
 
 pub(super) fn header(
@@ -25,14 +35,7 @@ pub(super) fn header(
         .items_center()
         .justify_between()
         .gap_2()
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_xl()
-                .font_weight(FontWeight::BOLD)
-                .child(title),
-        )
+        .child(typography::page_title(title))
         .child(actions)
 }
 
@@ -71,26 +74,40 @@ impl Paw {
     }
 }
 
+pub(super) fn scroll_top_button(
+    visible: bool,
+    locale: Locale,
+    palette: Palette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Option<AnyElement> {
+    if !visible {
+        return None;
+    }
+    let label = locale.message(Message::BackToTop);
+    Some(
+        div()
+            .absolute()
+            .right_3()
+            .bottom_3()
+            .child(themed_secondary_button(palette, "page-scroll-top", label).on_click(on_click))
+            .into_any_element(),
+    )
+}
+
 pub(super) fn scroll_top(
     scroll: &ScrollHandle,
     locale: Locale,
     palette: Palette,
     cx: &mut Context<Paw>,
-) -> Option<Div> {
-    if scroll.offset().y >= px(-120.) {
-        return None;
-    }
-    let label = match locale {
-        Locale::En => "Back to top",
-        Locale::ZhCn => "回到顶部",
-    };
+) -> Option<AnyElement> {
     let scroll = scroll.clone();
-    Some(div().absolute().right_3().bottom_3().child(
-        themed_secondary_button(palette, "page-scroll-top", label).on_click(cx.listener(
-            move |_, _, _, cx| {
-                scroll.set_offset(point(px(0.), px(0.)));
-                cx.notify();
-            },
-        )),
-    ))
+    scroll_top_button(
+        scroll.offset().y < px(-120.),
+        locale,
+        palette,
+        cx.listener(move |_, _, _, cx| {
+            scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        }),
+    )
 }

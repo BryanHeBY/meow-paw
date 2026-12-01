@@ -26,23 +26,20 @@ pub(super) fn status_chip(
     }
 }
 
-pub(super) fn phase_color(palette: Palette, phase: &str, fallback: u32) -> u32 {
-    if palette == LIGHT {
-        fallback
-    } else {
-        match phase {
-            "Needs attention" => palette.error,
-            "Starting" | "Stopping" => palette.accent,
-            _ => palette.muted,
-        }
+pub(super) fn phase_color(palette: Palette, phase: &str) -> u32 {
+    match phase {
+        "Running" => palette.good,
+        "Needs attention" => palette.error,
+        "Starting" | "Stopping" => palette.accent,
+        _ => palette.muted,
     }
 }
 
 impl Paw {
     pub(super) fn session_header_status(&self) -> Div {
-        let (phase, color, port) = self.state();
+        let (phase, port) = self.state();
         let palette = self.chrome_palette();
-        let color = phase_color(palette, phase, color);
+        let color = phase_color(palette, phase);
         status_chip(
             palette,
             format!(

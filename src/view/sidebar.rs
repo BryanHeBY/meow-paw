@@ -27,17 +27,24 @@ enum NavigationAction {
 }
 
 impl Paw {
-    fn change_navigation(&mut self, action: NavigationAction, cx: &mut Context<Self>) {
+    fn change_navigation(
+        &mut self,
+        action: NavigationAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let result = match action {
             NavigationAction::Collapse(value) => self.preferences.set_sidebar_collapsed(value),
             NavigationAction::Move(page, movement) => self.preferences.move_page(page, movement),
             NavigationAction::ResetOrder => self.preferences.reset_navigation_order(),
         };
         if result.is_err() {
-            self.error = Some(
-                self.locale
-                    .message(Message::NavigationSaveFailed)
-                    .to_owned(),
+            notice::report(
+                "navigation",
+                self.locale,
+                Err(Message::NavigationSaveFailed),
+                window,
+                cx,
             );
         }
         cx.notify();
@@ -98,8 +105,8 @@ impl Paw {
             let collapsed = state.preferences.sidebar_collapsed();
             let item = |label, action| {
                 let paw = paw.clone();
-                PopupMenuItem::new(locale.message(label)).on_click(move |_, _, cx| {
-                    let _ = paw.update(cx, |paw, cx| paw.change_navigation(action, cx));
+                PopupMenuItem::new(locale.message(label)).on_click(move |_, window, cx| {
+                    let _ = paw.update(cx, |paw, cx| paw.change_navigation(action, window, cx));
                 })
             };
             menu.item(item(
@@ -302,10 +309,11 @@ impl Paw {
                             .border_t_2()
                             .border_color(rgb(palette.accent))
                     })
-                    .on_drop(cx.listener(move |paw, source: &Page, _, cx| {
+                    .on_drop(cx.listener(move |paw, source: &Page, window, cx| {
                         if *source != page {
                             paw.change_navigation(
                                 NavigationAction::Move(*source, PageMove::To(page)),
+                                window,
                                 cx,
                             );
                         }

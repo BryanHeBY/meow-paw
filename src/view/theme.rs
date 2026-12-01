@@ -167,12 +167,10 @@ impl Paw {
                     ),
             )
             .when(self.dark_preview, |row| {
-                row.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(palette.muted))
-                        .child(self.locale.message(Message::ThemePreviewOverride)),
-                )
+                row.child(typography::caption(
+                    palette,
+                    self.locale.message(Message::ThemePreviewOverride),
+                ))
             })
             .when(self.theme_save_failed, |row| {
                 row.child(

@@ -6,6 +6,20 @@ use gpui_kit::component::{
 use gpui_kit::{App, ClipboardItem, Window};
 use meow_paw::i18n::{Locale, Message};
 
+pub(super) fn push(
+    action: &'static str,
+    kind: NotificationType,
+    message: &'static str,
+    autohide: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let notice = Notification::from((kind, message))
+        .id1::<Paw>(action)
+        .autohide(autohide);
+    window.push_notification(notice, cx);
+}
+
 pub(super) fn copy(
     value: String,
     locale: Locale,
@@ -28,7 +42,6 @@ pub(super) fn report(
         Ok(message) => (NotificationType::Success, message),
         Err(message) => (NotificationType::Error, message),
     };
-    let notice = Notification::from((kind, locale.message(message))).id1::<Paw>(action);
-    window.push_notification(notice, cx);
+    push(action, kind, locale.message(message), true, window, cx);
     message
 }

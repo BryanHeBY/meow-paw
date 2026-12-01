@@ -101,12 +101,8 @@ pub(super) fn card_header(
                     .child(line_icon(icon, palette.accent, 17.)),
             )
             .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(palette.text))
-                    .when(action.is_some(), |label| label.min_w_0().flex_1())
-                    .child(title),
+                typography::card_title(palette, title)
+                    .when(action.is_some(), |label| label.min_w_0().flex_1()),
             )
             .when_some(action, |header, action| {
                 header.child(div().flex_shrink_0().child(action))

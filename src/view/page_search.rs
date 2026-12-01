@@ -87,16 +87,12 @@ impl Search {
 
 pub(super) fn options_menu(paw: &Paw, page: Page, cx: &Context<Paw>) -> AnyElement {
     let locale = paw.locale;
-    let localized = |en, zh| match locale {
-        Locale::En => en,
-        Locale::ZhCn => zh,
-    };
-    let title = localized("Search options", "搜索选项");
+    let title = locale.message(Message::SearchOptions);
     let options = paw.search_options(page);
     let items = [
-        (localized("Match case", "区分大小写"), options.case),
-        (localized("Whole words", "全词匹配"), options.word),
-        (localized("Regular expression", "正则表达式"), options.regex),
+        (locale.message(Message::SearchMatchCase), options.case),
+        (locale.message(Message::SearchWholeWords), options.word),
+        (locale.message(Message::SearchRegex), options.regex),
     ];
     let view = cx.weak_entity();
     Button::new("page-search-options")
@@ -147,10 +143,7 @@ pub(super) fn invalid_message(locale: Locale, palette: Palette) -> Div {
     div()
         .text_sm()
         .text_color(rgb(palette.error))
-        .child(match locale {
-            Locale::En => "Invalid regular expression",
-            Locale::ZhCn => "正则表达式无效",
-        })
+        .child(locale.message(Message::SearchInvalidRegex))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]

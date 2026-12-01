@@ -218,24 +218,25 @@ impl Paw {
         });
         let locale = self.locale;
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .title(locale.message(Message::Providers))
-                .w(px(640.))
-                .bg(rgb(palette.surface))
-                .text_color(rgb(palette.text))
-                .close_button(false)
-                .child(panel.clone())
-                .footer(
-                    div().key_context(PROVIDER_PANEL_CONTEXT).child(
-                        semantic_secondary_button(
-                            palette,
-                            "provider-panel-close",
-                            locale.message(Message::CloseConnection),
-                        )
-                        .track_focus(&close_focus)
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                    ),
-                )
+            dialog::themed(
+                dialog,
+                locale.message(Message::Providers),
+                px(640.),
+                palette,
+            )
+            .close_button(false)
+            .child(panel.clone())
+            .footer(
+                div().key_context(PROVIDER_PANEL_CONTEXT).child(
+                    semantic_secondary_button(
+                        palette,
+                        "provider-panel-close",
+                        locale.message(Message::CloseConnection),
+                    )
+                    .track_focus(&close_focus)
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
+            )
         });
     }
 }

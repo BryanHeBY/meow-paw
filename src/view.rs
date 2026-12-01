@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod appearance;
+mod dialog;
 mod theme;
+mod typography;
 use appearance::{DARK, LIGHT, Palette};
 mod empty_state;
 use empty_state::Art as EmptyArt;
@@ -70,10 +72,6 @@ mod connection_table;
 use connection_order::{
     ConnectionOrder, ConnectionProtocol, matches_connection, matching_connections,
 };
-
-const FAINT: u32 = LIGHT.muted;
-const BLUE: u32 = LIGHT.accent;
-const GREEN: u32 = LIGHT.good;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -1497,14 +1495,14 @@ impl Paw {
         false
     }
 
-    fn state(&self) -> (&'static str, u32, Option<u16>) {
+    fn state(&self) -> (&'static str, Option<u16>) {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             session_phase(&self.snapshot.engine)
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
-            ("Not enabled", FAINT, None)
+            ("Not enabled", None)
         }
     }
 
@@ -2474,43 +2472,44 @@ impl Paw {
                     let locale = this.locale;
                     window.open_dialog(cx, move |dialog, window, _| {
                         let details = error.clone();
-                        dialog
-                            .title(locale.message(Message::OverviewEngineErrorDetails))
-                            .w(px(520.))
-                            .bg(rgb(palette.surface))
-                            .text_color(rgb(palette.text))
-                            .child(
-                                div()
-                                    .id("home-engine-error-text")
-                                    .key_context(HOME_ENGINE_ERROR_CONTEXT)
-                                    .max_h(window.viewport_size().height * 0.45)
-                                    .overflow_y_scroll()
-                                    .text_sm()
-                                    .child(error.clone()),
-                            )
-                            .footer(
-                                div().key_context(HOME_ENGINE_ERROR_CONTEXT).child(
-                                    semantic_secondary_button(
-                                        palette,
-                                        "home-engine-error-copy",
-                                        locale.message(Message::Copy),
-                                    )
-                                    .on_click(
-                                        move |event, window, cx| {
-                                            if matches!(event, ClickEvent::Keyboard(_)) {
-                                                cx.stop_propagation();
-                                            }
-                                            notice::copy(
-                                                details.clone(),
-                                                locale,
-                                                Message::EngineErrorCopied,
-                                                window,
-                                                cx,
-                                            );
-                                        },
-                                    ),
+                        dialog::themed(
+                            dialog,
+                            locale.message(Message::OverviewEngineErrorDetails),
+                            px(520.),
+                            palette,
+                        )
+                        .child(
+                            div()
+                                .id("home-engine-error-text")
+                                .key_context(HOME_ENGINE_ERROR_CONTEXT)
+                                .max_h(window.viewport_size().height * 0.45)
+                                .overflow_y_scroll()
+                                .text_sm()
+                                .child(error.clone()),
+                        )
+                        .footer(
+                            div().key_context(HOME_ENGINE_ERROR_CONTEXT).child(
+                                semantic_secondary_button(
+                                    palette,
+                                    "home-engine-error-copy",
+                                    locale.message(Message::Copy),
+                                )
+                                .on_click(
+                                    move |event, window, cx| {
+                                        if matches!(event, ClickEvent::Keyboard(_)) {
+                                            cx.stop_propagation();
+                                        }
+                                        notice::copy(
+                                            details.clone(),
+                                            locale,
+                                            Message::EngineErrorCopied,
+                                            window,
+                                            cx,
+                                        );
+                                    },
                                 ),
-                            )
+                            ),
+                        )
                     });
                 })),
             )
@@ -2518,7 +2517,7 @@ impl Paw {
 
     fn overview(&self, layout: home_dashboard::Layout, cx: &mut Context<Self>) -> Div {
         let palette = self.content_palette();
-        let (raw_phase, _, port) = self.state();
+        let (raw_phase, port) = self.state();
         let address = port.map_or_else(
             || {
                 self.locale
@@ -2542,7 +2541,7 @@ impl Paw {
         });
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let (running, applying, active) = (
-            self.state().2.is_some(),
+            self.state().1.is_some(),
             self.snapshot.applying_profile.is_some(),
             self.snapshot.profile.as_deref(),
         );
@@ -2617,7 +2616,7 @@ impl Paw {
                         .on_click(cx.listener(move |paw, _, _, cx| {
                             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                             if overview_current_profile(
-                                paw.state().2.is_some(),
+                                paw.state().1.is_some(),
                                 paw.snapshot.applying_profile.is_some(),
                                 paw.snapshot.profile.as_deref(),
                             ) == Some(path.as_path())
@@ -3322,17 +3321,20 @@ impl Paw {
             {
                 page = page.child(
                     div().id("profiles-no-matches").test_support().child(
-                        empty_state::themed_panel(
+                        empty_state::themed_panel_with_action(
                             palette,
                             EmptyArt::NoMatches,
                             self.locale.message(Message::NoMatchingProfiles),
                             self.locale.message(Message::ProfileFilterDetail),
-                        )
-                        .child(empty_state::clear_search(
-                            self.locale,
-                            palette,
-                            &self.profile_filter,
-                        )),
+                            Some(
+                                empty_state::clear_search(
+                                    self.locale,
+                                    palette,
+                                    &self.profile_filter,
+                                )
+                                .into_any_element(),
+                            ),
+                        ),
                     ),
                 );
             }
@@ -3340,12 +3342,12 @@ impl Paw {
                 let next = selected == Some(profile);
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 let active =
-                    self.state().2.is_some() && self.snapshot.profile.as_ref() == Some(profile);
+                    self.state().1.is_some() && self.snapshot.profile.as_ref() == Some(profile);
                 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
                 let active = false;
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 let (live, applying) = (
-                    self.state().2.is_some(),
+                    self.state().1.is_some(),
                     self.snapshot.applying_profile.as_ref(),
                 );
                 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -6437,7 +6439,7 @@ impl Paw {
                     gpui_kit::component::tooltip::Tooltip::new(shown_path.clone()).build(window, cx)
                 })
             });
-        let (phase, color, port) = self.state();
+        let (phase, port) = self.state();
         let status = self
             .locale
             .message(session_affordance::phase_message(phase));
@@ -6452,7 +6454,7 @@ impl Paw {
             session_affordance::status_chip(
                 palette,
                 status,
-                session_affordance::phase_color(palette, phase, color),
+                session_affordance::phase_color(palette, phase),
                 port.is_some(),
             ),
         ))
@@ -7232,11 +7234,58 @@ impl Render for Paw {
             );
         }
         let scroll = self.active_page_scroll().clone();
-        let top_button = page_shell::scroll_top(&scroll, self.locale, chrome, cx);
+        let full_bleed = tools.body_mode == page_shell::BodyMode::FullBleed;
+        let top_button = if full_bleed {
+            tools.scroll_top
+        } else {
+            tools
+                .scroll_top
+                .or_else(|| page_shell::scroll_top(&scroll, self.locale, chrome, cx))
+        };
         let dense = matches!(
             self.page,
             Page::Proxies | Page::Connections | Page::Rules | Page::Logs
         );
+        let content_node = div()
+            .id(("paw-dark-content", usize::from(content == DARK)))
+            .test_support()
+            .when(full_bleed, |node| node.flex_1().min_h_0().flex().flex_col())
+            .child(body);
+        let workspace_pane = pane
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .when(!full_bleed, |pane| {
+                pane.track_scroll(&scroll).overflow_y_scroll()
+            })
+            .when(full_bleed, |pane| pane.flex().flex_col())
+            .p_4()
+            .when(dense, |pane| pane.p_2())
+            .when(
+                self.page == Page::Proxies && !compact_proxy_layout,
+                |pane| {
+                    // The 32 px jump rail already separates the card
+                    // edge from its hit targets. Keep their full size.
+                    pane.pl_3().pr(if proxy_navigator.is_some() {
+                        px(4.)
+                    } else {
+                        px(12.)
+                    })
+                },
+            )
+            .children(self.page_issue_banner(cx))
+            .when_some(self.preference_warning.as_ref(), |pane, warning| {
+                pane.child(
+                    div()
+                        .p_3()
+                        .mb_3()
+                        .rounded_md()
+                        .bg(rgb(content.warn_fill))
+                        .text_color(rgb(content.warn))
+                        .child(warning.clone()),
+                )
+            })
+            .child(content_node);
         div()
             .id(("paw-dark-chrome", usize::from(chrome == DARK)))
             .test_support()
@@ -7276,51 +7325,7 @@ impl Render for Paw {
                                     .min_w_0()
                                     .relative()
                                     .flex()
-                                    .child(
-                                        pane.flex_1()
-                                            .track_scroll(&scroll)
-                                            .min_h_0()
-                                            .min_w_0()
-                                            .overflow_y_scroll()
-                                            .p_4()
-                                            .when(dense, |pane| pane.p_2())
-                                            .when(
-                                                self.page == Page::Proxies && !compact_proxy_layout,
-                                                |pane| {
-                                                    // The 32 px jump rail already separates the card
-                                                    // edge from its hit targets. Keep their full size.
-                                                    pane.pl_3().pr(if proxy_navigator.is_some() {
-                                                        px(4.)
-                                                    } else {
-                                                        px(12.)
-                                                    })
-                                                },
-                                            )
-                                            .children(self.page_issue_banner(cx))
-                                            .when_some(
-                                                self.preference_warning.as_ref(),
-                                                |pane, warning| {
-                                                    pane.child(
-                                                        div()
-                                                            .p_3()
-                                                            .mb_3()
-                                                            .rounded_md()
-                                                            .bg(rgb(content.warn_fill))
-                                                            .text_color(rgb(content.warn))
-                                                            .child(warning.clone()),
-                                                    )
-                                                },
-                                            )
-                                            .child(
-                                                div()
-                                                    .id((
-                                                        "paw-dark-content",
-                                                        usize::from(content == DARK),
-                                                    ))
-                                                    .test_support()
-                                                    .child(body),
-                                            ),
-                                    )
+                                    .child(workspace_pane)
                                     .children(top_button),
                             )
                             .children(proxy_navigator),
@@ -7450,13 +7455,7 @@ fn settings_card(palette: Palette, title: &'static str, icon: &'static str) -> D
                 .items_center()
                 .gap_2()
                 .child(line_icon(icon, palette.muted, 17.))
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(palette.text))
-                        .child(title),
-                ),
+                .child(typography::card_title(palette, title)),
         )
 }
 
@@ -7566,21 +7565,33 @@ fn subscription_button(
     } else {
         LIGHT
     };
-    let (background, foreground, hover) = if primary {
-        (palette.accent, palette.on_accent, palette.accent)
+    let (background, foreground, hover, active): (Hsla, Hsla, Hsla, Hsla) = if primary {
+        let accent = rgb(palette.accent);
+        let text = rgb(palette.text);
+        (
+            accent.into(),
+            rgb(palette.on_accent).into(),
+            accent.blend(text.alpha(0.08)).into(),
+            accent.blend(text.alpha(0.16)).into(),
+        )
     } else {
-        (palette.accent_fill, palette.accent, palette.hover)
+        (
+            rgb(palette.accent_fill).into(),
+            rgb(palette.accent).into(),
+            rgb(palette.hover).into(),
+            rgb(palette.accent_fill).into(),
+        )
     };
     Button::new(id)
         .label(label)
         .custom(
             ButtonCustomVariant::new(cx)
-                .color(rgb(background).into())
-                .foreground(rgb(foreground).into())
-                .hover(rgb(hover).into())
-                .active(rgb(hover).into()),
+                .color(background)
+                .foreground(foreground)
+                .hover(hover)
+                .active(active),
         )
-        .bg(rgb(background))
+        .bg(background)
         .border_1()
         .border_color(rgb(palette.line))
         .rounded_md()
@@ -7754,16 +7765,14 @@ fn telemetry_empty_state(palette: Palette, title: &'static str, detail: &'static
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn session_phase(engine: &meow_paw::app::EngineStatus) -> (&'static str, u32, Option<u16>) {
+fn session_phase(engine: &meow_paw::app::EngineStatus) -> (&'static str, Option<u16>) {
     use meow_paw::app::EngineStatus;
     match engine {
-        EngineStatus::Running { mixed_port } => ("Running", GREEN, Some(*mixed_port)),
-        EngineStatus::Starting => ("Starting", BLUE, None),
-        EngineStatus::Stopping => ("Stopping", BLUE, None),
-        EngineStatus::Error(_) | EngineStatus::MixedPortInUse { .. } => {
-            ("Needs attention", LIGHT.error, None)
-        }
-        EngineStatus::Stopped => ("Stopped", FAINT, None),
+        EngineStatus::Running { mixed_port } => ("Running", Some(*mixed_port)),
+        EngineStatus::Starting => ("Starting", None),
+        EngineStatus::Stopping => ("Stopping", None),
+        EngineStatus::Error(_) | EngineStatus::MixedPortInUse { .. } => ("Needs attention", None),
+        EngineStatus::Stopped => ("Stopped", None),
     }
 }
 
