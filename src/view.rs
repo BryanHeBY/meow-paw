@@ -229,6 +229,17 @@ fn subscription_form_status(
     if busy { Some(pending) } else { notice }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn subscription_mutation_has_stable_session(snapshot: &meow_paw::app::Snapshot) -> bool {
+    use meow_paw::app::EngineStatus;
+    !snapshot.apply_pending()
+        && match snapshot.engine {
+            EngineStatus::Stopped => true,
+            EngineStatus::Running { .. } => snapshot.profile.is_some(),
+            _ => false,
+        }
+}
+
 fn removal_has_profile_reference(
     path: &std::path::Path,
     selected: Option<&std::path::Path>,
@@ -2427,7 +2438,7 @@ impl Paw {
                                 )
                                 .on_click(cx.listener(
                                     move |paw, _, _, cx| {
-                                        #[cfg(any(target_os = "linux", windows))]
+                                        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                                         if overview_current_profile(
                                             paw.state().2.is_some(),
                                             paw.snapshot.applying_profile.is_some(),
@@ -2437,7 +2448,7 @@ impl Paw {
                                         {
                                             paw.refresh_subscription(id, cx);
                                         }
-                                        #[cfg(not(any(target_os = "linux", windows)))]
+                                        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
                                         let _ = (paw, id, &path, cx);
                                     },
                                 )),
@@ -3805,7 +3816,7 @@ impl Paw {
         if let Some(desktop) = &self.desktop {
             let snapshot = desktop.snapshot();
             if self.pending_start_epoch.is_some()
-                || !matches!(snapshot.engine, meow_paw::app::EngineStatus::Stopped)
+                || !subscription_mutation_has_stable_session(&snapshot)
                 || removal_has_profile_reference(
                     path,
                     self.profile.as_deref(),
@@ -3831,7 +3842,7 @@ impl Paw {
         if let Some(desktop) = &self.desktop {
             let snapshot = desktop.snapshot();
             if self.pending_start_epoch.is_some()
-                || !matches!(snapshot.engine, meow_paw::app::EngineStatus::Stopped)
+                || !subscription_mutation_has_stable_session(&snapshot)
                 || removal_has_profile_reference(
                     path,
                     self.profile.as_deref(),
@@ -4072,7 +4083,7 @@ impl Paw {
                 if !self.subscription_paths.contains(&path) {
                     self.subscription_paths.push(path.clone());
                 }
-                self.subscription_metadata.insert(path, metadata);
+                self.subscription_metadata.insert(path.clone(), metadata);
                 self.subscription_notice = Some(Message::SubscriptionSaved);
                 if effect == ImportEditorEffect::Clear {
                     if let Some(window) = window {
@@ -4085,6 +4096,8 @@ impl Paw {
                         self.subscription_url = None;
                     }
                     self.subscription_entry_open = false;
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                    self.start_first_import(path);
                 }
             }
             Err(_) => {
@@ -4094,6 +4107,25 @@ impl Paw {
             }
         }
         cx.notify();
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn start_first_import(&mut self, path: PathBuf) {
+        let Some(desktop) = self.desktop.as_ref() else {
+            return;
+        };
+        let snapshot = desktop.snapshot();
+        if self.profile.is_some()
+            || snapshot.profile.is_some()
+            || !matches!(snapshot.engine, meow_paw::app::EngineStatus::Stopped)
+            || self.profile_apply_intent(&snapshot) != Some(ProfileApplyIntent::Cold(snapshot.probe_epoch))
+        {
+            return;
+        }
+        self.select_local_profile(path.clone());
+        if self.profile.as_ref() == Some(&path) {
+            self.start_profile(path);
+        }
     }
 
     // Recheck a known unreadable managed record without sending any provider request.
@@ -4119,11 +4151,15 @@ impl Paw {
             return;
         };
         let mut store = SubscriptionStore::new(dir);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let target = self
             .desktop
             .as_ref()
             .and_then(|desktop| desktop.subscription_refresh_target(&store.record_path(id)));
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let was_active = self.desktop.as_ref().is_some_and(|desktop| {
+            desktop.snapshot().profile.as_deref() == Some(store.record_path(id).as_path())
+        });
         self.subscription_busy = true;
         self.subscription_busy_message = Message::DownloadingSubscription;
         self.subscription_notice = None;
@@ -4158,7 +4194,7 @@ impl Paw {
                         paw.subscription_metadata
                             .insert(path, Some(saved.metadata()));
                         let notice = Message::SubscriptionRefreshed;
-                        #[cfg(any(target_os = "linux", windows))]
+                        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                         let notice = if let Some(target) = target {
                             if let Some(pending) = paw.desktop.as_ref().and_then(|desktop| {
                                 desktop.apply_refreshed_subscription(target, saved)
@@ -4168,6 +4204,12 @@ impl Paw {
                                 cx.notify();
                                 return Some(pending);
                             }
+                            Message::SubscriptionRefreshedNotApplied
+                        } else if was_active
+                            || paw.desktop.as_ref().is_some_and(|desktop| {
+                                desktop.snapshot().profile.as_deref() == Some(saved.path().as_path())
+                            })
+                        {
                             Message::SubscriptionRefreshedNotApplied
                         } else {
                             notice
@@ -4179,12 +4221,12 @@ impl Paw {
                 paw.subscription_busy = false;
                 paw.subscription_notice = Some(notice);
                 cx.notify();
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 {
                     None
                 }
             });
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             if let Ok(Some(pending)) = admission {
                 use meow_paw::app::SubscriptionRefreshOutcome;
                 let notice = loop {
@@ -4211,7 +4253,7 @@ impl Paw {
                     cx.notify();
                 });
             }
-            #[cfg(not(any(target_os = "linux", windows)))]
+            #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
             let _ = admission;
         })
         .detach();

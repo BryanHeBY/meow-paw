@@ -28,7 +28,7 @@ fn main() {
     }
     let mut profile = None;
     let mut page = view::Page::Overview;
-    let mut start = false;
+    let mut start = None;
     let mut remember = true;
     let mut use_tray = true;
     let mut locale_override = None;
@@ -64,7 +64,8 @@ fn main() {
                     std::process::exit(2);
                 }
             }
-            Some("--start") => start = true,
+            Some("--start") => start = Some(true),
+            Some("--no-start") => start = Some(false),
             Some("--no-tray") => use_tray = false,
             Some("--no-preferences") => remember = false,
             #[cfg(feature = "visual-test")]
@@ -73,7 +74,7 @@ fn main() {
             Some("--fixture-proxies") => proxy_fixture = true,
             _ => {
                 eprintln!(
-                    "Usage: meow-paw [--profile FILE] [--mixed-port PORT] [--start] [--page PAGE] [--locale LOCALE] [--no-preferences] [--no-tray]"
+                    "Usage: meow-paw [--profile FILE] [--mixed-port PORT] [--start | --no-start] [--page PAGE] [--locale LOCALE] [--no-preferences] [--no-tray]"
                 );
                 std::process::exit(2);
             }
@@ -89,7 +90,7 @@ fn main() {
         && (!capturing
             || page != view::Page::Proxies
             || binary.is_some()
-            || start
+            || start == Some(true)
             || profile.is_some())
     {
         eprintln!(
@@ -110,12 +111,14 @@ fn main() {
         locale_override.as_deref(),
         system_locale().as_deref(),
     );
+    let explicit_profile = profile.is_some();
     let (binary, profile) = prefs.resolve(binary, profile);
     let binary = if proxy_fixture {
         None
     } else {
         binary.or_else(bundled_engine)
     };
+    let start = start.unwrap_or_else(|| !capturing && !explicit_profile && binary.is_some() && profile.is_some());
     let app: Application = gpui_kit::application().with_assets(brand::PawAssets);
     app.run(move |cx: &mut App| {
         gpui_kit::init(cx);
