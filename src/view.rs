@@ -25,6 +25,7 @@ mod typography;
 use appearance::{DARK, LIGHT, Palette};
 mod empty_state;
 use empty_state::Art as EmptyArt;
+mod enhance_chain_dialogs;
 mod enhance_dialogs;
 mod file_picker;
 #[cfg(any(target_os = "linux", windows))]

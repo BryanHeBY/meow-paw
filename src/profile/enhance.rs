@@ -6,6 +6,79 @@ use std::collections::BTreeMap;
 
 pub const MAX_MERGE_BYTES: usize = 256 * 1024;
 pub const MAX_CUSTOM_RULES: usize = 512;
+pub const MAX_CUSTOM_PROXIES: usize = 128;
+pub const MAX_CUSTOM_GROUPS: usize = 64;
+pub const MAX_CHAIN_HOPS: usize = 8;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GroupKind {
+    #[default]
+    Select,
+    UrlTest,
+    Fallback,
+    LoadBalance,
+}
+
+impl GroupKind {
+    pub const ALL: [Self; 4] = [
+        Self::Select,
+        Self::UrlTest,
+        Self::Fallback,
+        Self::LoadBalance,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Select => "select",
+            Self::UrlTest => "url-test",
+            Self::Fallback => "fallback",
+            Self::LoadBalance => "load-balance",
+        }
+    }
+
+    pub fn needs_probe_url(self) -> bool {
+        !matches!(self, Self::Select)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomProxy {
+    pub name: String,
+    pub yaml: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomGroup {
+    pub name: String,
+    #[serde(default)]
+    pub kind: GroupKind,
+    #[serde(default)]
+    pub proxies: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval: Option<u32>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProxyChain {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hops: Vec<String>,
+}
+
+impl ProxyChain {
+    pub fn is_empty(&self) -> bool {
+        !self.enabled && self.hops.is_empty()
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING-KEBAB-CASE")]
@@ -103,6 +176,12 @@ pub struct EnhanceConfig {
     pub profile_merges: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_rules: Vec<CustomRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_proxies: Vec<CustomProxy>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_groups: Vec<CustomGroup>,
+    #[serde(default, skip_serializing_if = "ProxyChain::is_empty")]
+    pub proxy_chain: ProxyChain,
 }
 
 impl EnhanceConfig {
@@ -110,6 +189,9 @@ impl EnhanceConfig {
         self.global_merge.trim().is_empty()
             && self.profile_merges.values().all(|v| v.trim().is_empty())
             && self.custom_rules.is_empty()
+            && self.custom_proxies.is_empty()
+            && self.custom_groups.is_empty()
+            && self.proxy_chain.is_empty()
     }
 
     pub fn profile_merge(&self, profile_key: &str) -> &str {
@@ -130,6 +212,9 @@ impl EnhanceConfig {
         !self.global_merge.trim().is_empty()
             || profile_key.is_some_and(|k| !self.profile_merge(k).trim().is_empty())
             || self.custom_rules.iter().any(|r| r.enabled)
+            || self.custom_proxies.iter().any(|p| p.enabled)
+            || self.custom_groups.iter().any(|g| g.enabled)
+            || (self.proxy_chain.enabled && self.proxy_chain.hops.len() >= 2)
     }
 }
 
@@ -386,7 +471,236 @@ pub fn apply_enhancements(
         }
     }
 
-    // Stage 3: Visual Custom Rules
+    // Stage 3a: Custom Proxies
+    let mut added_proxies = 0usize;
+    for proxy in config.custom_proxies.iter().take(MAX_CUSTOM_PROXIES) {
+        if !proxy.enabled {
+            continue;
+        }
+        let name = proxy.name.trim();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            let msg = "Custom proxy name cannot be empty or contain control characters".to_owned();
+            log.push(EnhanceLogEntry {
+                stage: "Custom Proxies",
+                level: LogLevel::Error,
+                message: msg.clone(),
+            });
+            return Err(EnhanceFailure {
+                stage: "Custom Proxies",
+                message: msg,
+                log,
+            });
+        }
+        let mut node_map = parse_merge_mapping(&proxy.yaml).map_err(|err| {
+            let msg = format!("Proxy '{name}': {err}");
+            log.push(EnhanceLogEntry {
+                stage: "Custom Proxies",
+                level: LogLevel::Error,
+                message: msg.clone(),
+            });
+            EnhanceFailure {
+                stage: "Custom Proxies",
+                message: msg,
+                log: log.clone(),
+            }
+        })?;
+        node_map.insert("name".into(), Value::String(name.to_owned()));
+        if !node_map.contains_key("type")
+            || !node_map.contains_key("server")
+            || !node_map.contains_key("port")
+        {
+            let msg = format!("Proxy '{name}' requires type, server, and port fields");
+            log.push(EnhanceLogEntry {
+                stage: "Custom Proxies",
+                level: LogLevel::Error,
+                message: msg.clone(),
+            });
+            return Err(EnhanceFailure {
+                stage: "Custom Proxies",
+                message: msg,
+                log,
+            });
+        }
+        let list = root
+            .entry("proxies".to_owned())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if !list.is_array() {
+            *list = Value::Array(Vec::new());
+        }
+        if let Value::Array(arr) = list {
+            arr.retain(|item| item.get("name").and_then(Value::as_str) != Some(name));
+            arr.push(Value::Object(node_map));
+            added_proxies += 1;
+        }
+    }
+    if added_proxies > 0 {
+        log.push(EnhanceLogEntry {
+            stage: "Custom Proxies",
+            level: LogLevel::Info,
+            message: format!("Applied {added_proxies} custom proxies"),
+        });
+    }
+
+    // Stage 3b: Custom Proxy Groups
+    let mut added_groups = 0usize;
+    for group in config.custom_groups.iter().take(MAX_CUSTOM_GROUPS) {
+        if !group.enabled {
+            continue;
+        }
+        let name = group.name.trim();
+        let members: Vec<Value> = group
+            .proxies
+            .iter()
+            .map(|p| p.trim())
+            .filter(|p| !p.is_empty() && !p.chars().any(char::is_control))
+            .map(|p| Value::String(p.to_owned()))
+            .collect();
+        if name.is_empty() || members.is_empty() {
+            let msg = format!("Group '{name}' requires a name and at least one member");
+            log.push(EnhanceLogEntry {
+                stage: "Custom Groups",
+                level: LogLevel::Error,
+                message: msg.clone(),
+            });
+            return Err(EnhanceFailure {
+                stage: "Custom Groups",
+                message: msg,
+                log,
+            });
+        }
+        let mut group_map = Map::new();
+        group_map.insert("name".into(), Value::String(name.to_owned()));
+        group_map.insert("type".into(), Value::String(group.kind.as_str().to_owned()));
+        group_map.insert("proxies".into(), Value::Array(members));
+        if group.kind.needs_probe_url() {
+            let url = group
+                .url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .unwrap_or("https://www.gstatic.com/generate_204");
+            group_map.insert("url".into(), Value::String(url.to_owned()));
+            group_map.insert(
+                "interval".into(),
+                Value::Number(serde_json::Number::from(group.interval.unwrap_or(300))),
+            );
+        }
+        let list = root
+            .entry("proxy-groups".to_owned())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if !list.is_array() {
+            *list = Value::Array(Vec::new());
+        }
+        if let Value::Array(arr) = list {
+            arr.retain(|item| item.get("name").and_then(Value::as_str) != Some(name));
+            arr.insert(0, Value::Object(group_map));
+            added_groups += 1;
+        }
+    }
+    if added_groups > 0 {
+        log.push(EnhanceLogEntry {
+            stage: "Custom Groups",
+            level: LogLevel::Info,
+            message: format!("Applied {added_groups} custom proxy groups"),
+        });
+    }
+
+    // Stage 3c: Proxy Chain (sequential dialer-proxy wiring)
+    if config.proxy_chain.enabled && config.proxy_chain.hops.len() >= 2 {
+        let hops: Vec<&str> = config
+            .proxy_chain
+            .hops
+            .iter()
+            .take(MAX_CHAIN_HOPS)
+            .map(String::as_str)
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        for hop in &hops {
+            if !seen.insert(*hop) {
+                let msg = format!("Duplicate hop '{hop}' in proxy chain");
+                log.push(EnhanceLogEntry {
+                    stage: "Proxy Chain",
+                    level: LogLevel::Error,
+                    message: msg.clone(),
+                });
+                return Err(EnhanceFailure {
+                    stage: "Proxy Chain",
+                    message: msg,
+                    log,
+                });
+            }
+        }
+        let proxies_arr = root
+            .get_mut("proxies")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| {
+                let msg = "Profile defines no proxies for proxy chain".to_owned();
+                log.push(EnhanceLogEntry {
+                    stage: "Proxy Chain",
+                    level: LogLevel::Error,
+                    message: msg.clone(),
+                });
+                EnhanceFailure {
+                    stage: "Proxy Chain",
+                    message: msg,
+                    log: log.clone(),
+                }
+            })?;
+        for hop in &hops {
+            let exists = proxies_arr
+                .iter()
+                .any(|p| p.get("name").and_then(Value::as_str) == Some(*hop));
+            if !exists {
+                let msg = format!("Chain hop '{hop}' not found in profile proxies");
+                log.push(EnhanceLogEntry {
+                    stage: "Proxy Chain",
+                    level: LogLevel::Error,
+                    message: msg.clone(),
+                });
+                return Err(EnhanceFailure {
+                    stage: "Proxy Chain",
+                    message: msg,
+                    log,
+                });
+            }
+        }
+        for pair in hops.windows(2) {
+            let (prev_hop, next_hop) = (pair[0], pair[1]);
+            if let Some(node) = proxies_arr
+                .iter_mut()
+                .find(|p| p.get("name").and_then(Value::as_str) == Some(next_hop))
+                .and_then(Value::as_object_mut)
+            {
+                node.insert("dialer-proxy".into(), Value::String(prev_hop.to_owned()));
+            }
+        }
+        if let Some(exit_hop) = hops.last() {
+            let mut chain_group = Map::new();
+            chain_group.insert("name".into(), Value::String("Proxy Chain".into()));
+            chain_group.insert("type".into(), Value::String("select".into()));
+            chain_group.insert(
+                "proxies".into(),
+                Value::Array(vec![
+                    Value::String((*exit_hop).to_owned()),
+                    Value::String("DIRECT".into()),
+                ]),
+            );
+            let groups = root
+                .entry("proxy-groups".to_owned())
+                .or_insert_with(|| Value::Array(Vec::new()));
+            if let Value::Array(arr) = groups {
+                arr.retain(|g| g.get("name").and_then(Value::as_str) != Some("Proxy Chain"));
+                arr.insert(0, Value::Object(chain_group));
+            }
+        }
+        log.push(EnhanceLogEntry {
+            stage: "Proxy Chain",
+            level: LogLevel::Info,
+            message: format!("Wired {} hops: {}", hops.len(), hops.join(" -> ")),
+        });
+    }
+
+    // Stage 3d: Visual Custom Rules
     let mut prepend_lines = Vec::new();
     let mut append_lines = Vec::new();
     let mut skipped_rules = 0usize;
@@ -504,6 +818,7 @@ mod tests {
                     enabled: true,
                 },
             ],
+            ..Default::default()
         };
         config.set_profile_merge(
             "/profiles/a.yaml".into(),
@@ -556,5 +871,57 @@ mod tests {
             .unwrap();
         assert_eq!(err.stage, "Validation");
         assert!(err.message.contains("post-up"));
+    }
+
+    #[test]
+    fn custom_proxies_groups_and_multi_hop_chain_wire_dialer_proxy() {
+        let base = Profile::parse(
+            "mode: rule\nproxies:\n  - {name: EntryHK, type: socks5, server: 1.1.1.1, port: 1080}\n  - {name: RelayJP, type: socks5, server: 2.2.2.2, port: 1080}\nrules:\n  - MATCH,DIRECT\n",
+        )
+        .unwrap();
+        let config = EnhanceConfig {
+            custom_proxies: vec![CustomProxy {
+                name: "ExitUS".into(),
+                yaml: "type: socks5\nserver: 3.3.3.3\nport: 1080\npassword: hidden-value\n".into(),
+                enabled: true,
+            }],
+            custom_groups: vec![CustomGroup {
+                name: "Streaming".into(),
+                kind: GroupKind::UrlTest,
+                proxies: vec!["ExitUS".into(), "RelayJP".into()],
+                url: None,
+                interval: Some(180),
+                enabled: true,
+            }],
+            proxy_chain: ProxyChain {
+                enabled: true,
+                hops: vec!["EntryHK".into(), "RelayJP".into(), "ExitUS".into()],
+            },
+            ..Default::default()
+        };
+        let (enhanced, report) = apply_enhancements(&base, None, &config, true).unwrap();
+        let proxies = enhanced.root()["proxies"].as_array().unwrap();
+        let relay = proxies.iter().find(|p| p["name"] == "RelayJP").unwrap();
+        let exit = proxies.iter().find(|p| p["name"] == "ExitUS").unwrap();
+        assert_eq!(relay["dialer-proxy"], "EntryHK");
+        assert_eq!(exit["dialer-proxy"], "RelayJP");
+        assert!(!report.redacted_preview.contains("hidden-value"));
+        let groups = enhanced.root()["proxy-groups"].as_array().unwrap();
+        assert!(groups.iter().any(|g| g["name"] == "Proxy Chain"));
+        assert!(groups.iter().any(|g| g["name"] == "Streaming"));
+
+        // Missing hop must fail cleanly in the Proxy Chain stage.
+        let bad_chain = EnhanceConfig {
+            proxy_chain: ProxyChain {
+                enabled: true,
+                hops: vec!["EntryHK".into(), "MissingNode".into()],
+            },
+            ..Default::default()
+        };
+        let err = apply_enhancements(&base, None, &bad_chain, true)
+            .err()
+            .unwrap();
+        assert_eq!(err.stage, "Proxy Chain");
+        assert!(err.message.contains("MissingNode"));
     }
 }

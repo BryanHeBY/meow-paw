@@ -511,6 +511,22 @@ impl Paw {
         .on_click(cx.listener(|paw, _, window, cx| {
             paw.open_rules_editor_dialog(Vec::new(), Message::EnhanceRulesEditor, window, cx);
         }));
+        let nodes_groups_btn = themed_secondary_button(
+            chrome,
+            "profiles-nodes-groups-editor",
+            self.locale.message(Message::EnhanceProxiesGroupsEditor),
+        )
+        .on_click(cx.listener(|paw, _, window, cx| {
+            paw.open_proxies_groups_editor_dialog(window, cx);
+        }));
+        let proxy_chain_btn = themed_secondary_button(
+            chrome,
+            "profiles-proxy-chain",
+            self.locale.message(Message::EnhanceProxyChain),
+        )
+        .on_click(cx.listener(|paw, _, window, cx| {
+            paw.open_proxy_chain_dialog(window, cx);
+        }));
         tools.actions = Some(
             div()
                 .flex()
@@ -519,6 +535,8 @@ impl Paw {
                 .gap_2()
                 .child(global_merge_btn)
                 .child(rules_editor_btn)
+                .child(nodes_groups_btn)
+                .child(proxy_chain_btn)
                 .child(proxy_toggle)
                 .child(select_toggle)
                 .into_any_element(),
