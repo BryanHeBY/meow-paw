@@ -342,4 +342,8 @@ fn unsafe_path(meta: &fs::Metadata) -> bool {
 }
 
 #[cfg(test)]
+mod macos_policy;
+#[cfg(all(test, target_os = "macos"))]
+mod macos_read_only;
+#[cfg(test)]
 mod tests;
