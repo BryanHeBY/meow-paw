@@ -30,6 +30,40 @@ class XClientMessage(c.Structure):
     ]
 
 
+class WindowPixels:
+    """Sample client pixels in the private 24-bit Xvfb display."""
+
+    def __enter__(self):
+        self.x = c.CDLL("libX11.so.6")
+        ptr, integer, unsigned, xid = c.c_void_p, c.c_int, c.c_uint, c.c_ulong
+        for name, restype, args in (
+            ("XOpenDisplay", ptr, (c.c_char_p,)),
+            ("XCloseDisplay", integer, (ptr,)),
+            ("XGetImage", ptr, (ptr, xid, integer, integer, unsigned, unsigned, xid, integer)),
+            ("XGetPixel", xid, (ptr, integer, integer)),
+            ("XDestroyImage", integer, (ptr,)),
+        ):
+            fn = getattr(self.x, name)
+            fn.restype, fn.argtypes = restype, args
+        self.display = self.x.XOpenDisplay(None)
+        assert self.display
+        return self
+
+    def __exit__(self, *_exc):
+        self.x.XCloseDisplay(self.display)
+
+    def sample(self, window, left, top, width, height, step):
+        image = self.x.XGetImage(self.display, window, left, top, width, height, -1, 2)
+        assert image, "could not sample the owned native client"
+        try:
+            return [
+                self.x.XGetPixel(image, x, y) & 0xFFFFFF
+                for y in range(0, height, step) for x in range(0, width, step)
+            ]
+        finally:
+            self.x.XDestroyImage(image)
+
+
 def wm_close(window):
     x = c.CDLL("libX11.so.6")
     x.XOpenDisplay.restype = c.c_void_p

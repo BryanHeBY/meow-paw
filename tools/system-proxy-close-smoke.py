@@ -8,7 +8,7 @@ import subprocess as sp
 import tempfile
 import time
 
-from x11_smoke import eventually, one_window, running_ports, stop, wm_close
+from x11_smoke import WindowPixels, eventually, one_window, running_ports, stop, wm_close
 
 
 def fixture(binary: Path, meow: Path):
@@ -65,7 +65,7 @@ def fixture(binary: Path, meow: Path):
             # requiring scrolling. Use the native 1120x738 English coordinates.
             sp.run(["xdotool", "windowsize", "--sync", str(win), "1120", "738"], check=True)
             time.sleep(.8)
-            sp.run(["xdotool", "mousemove", "--window", str(win), "437", "377",
+            sp.run(["xdotool", "mousemove", "--window", str(win), "437", "356",
                     "click", "1"], check=True)
             eventually(lambda: read().get("mode") == "'manual'", "explicit enable", 18)
             expected = read()
@@ -77,7 +77,16 @@ def fixture(binary: Path, meow: Path):
             changed = {**expected, "http/port": "3128"}
             state.write_text(json.dumps(changed))
             wm_close(win)
-            time.sleep(2)
+            # The worker may still be checking the fake desktop. A second close
+            # during that check is intentionally ignored. Wait for the rendered
+            # red conflict banner above the System card before retrying.
+            with WindowPixels() as pixels:
+                def conflict_shown():
+                    samples = pixels.sample(win, 230, 79, 840, 32, 8)
+                    red = sum((p >> 16) > max((p >> 8) & 255, p & 255) + 12 for p in samples)
+                    return red > len(samples) // 2
+
+                eventually(conflict_shown, "Settings reports external proxy change", 18)
             assert app.poll() is None, "native close abandoned the live proxy"
             assert one_window(app) == win, "recovery controls disappeared"
             assert running_ports(app) == ports, "owned listener did not survive conflict"

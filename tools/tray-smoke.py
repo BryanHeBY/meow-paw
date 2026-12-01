@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Run inside dbus-run-session and Xvfb; all inspected PIDs are test-owned."""
-import ctypes as c
 import hashlib
 import os
 from pathlib import Path
@@ -9,7 +8,7 @@ import subprocess as sp
 import tempfile
 import time
 
-from x11_smoke import activate, child_ids, eventually, item_ready, one_window, output, running_ports, stop, windows, wm_close
+from x11_smoke import WindowPixels, activate, child_ids, eventually, item_ready, one_window, output, running_ports, stop, windows, wm_close
 
 
 def fixture_port():
@@ -119,42 +118,11 @@ with tempfile.TemporaryDirectory(prefix="paw-tray-menu-") as directory:
         stop(watcher)
 
 
-class PagePixels:
-    """Compare a page's settled client content, not its window title/decorations."""
-
-    def __enter__(self):
-        self.x = c.CDLL("libX11.so.6")
-        ptr, integer, unsigned, xid = c.c_void_p, c.c_int, c.c_uint, c.c_ulong
-        for name, restype, args in (
-            ("XOpenDisplay", ptr, (c.c_char_p,)),
-            ("XCloseDisplay", integer, (ptr,)),
-            ("XGetImage", ptr, (ptr, xid, integer, integer, unsigned, unsigned, xid, integer)),
-            ("XGetPixel", xid, (ptr, integer, integer)),
-            ("XDestroyImage", integer, (ptr,)),
-        ):
-            fn = getattr(self.x, name)
-            fn.restype, fn.argtypes = restype, args
-        self.display = self.x.XOpenDisplay(None)
-        assert self.display
-        return self
-
-    def __exit__(self, *_exc):
-        self.x.XCloseDisplay(self.display)
-
+class PagePixels(WindowPixels):
     def fingerprint(self, window):
-        # Ignore the changing tray/sidebar badge and the async branding icon
-        # above the empty-state text. Observe the rendered main panel of the
-        # actual same-version direct route at the same fixed viewport.
-        width, height = 750, 335
-        image = self.x.XGetImage(self.display, window, 226, 166, width, height, -1, 2)
-        assert image, "could not sample the owned native client"
-        try:
-            pixels = [
-                self.x.XGetPixel(image, x, y) & 0xFFFFFF
-                for y in range(0, height, 3) for x in range(0, width, 3)
-            ]
-        finally:
-            self.x.XDestroyImage(image)
+        # Include the empty Proxies card directly below the fixed header. Start
+        # past its icon and exclude the independently updating sidebar.
+        pixels = self.sample(window, 270, 78, 710, 360, 3)
         if len(set(pixels)) <= 12:
             return None  # No stable rendered content yet.
         return hashlib.sha256(bytes().join(p.to_bytes(3, "little") for p in pixels)).hexdigest()
