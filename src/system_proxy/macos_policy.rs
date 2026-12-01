@@ -77,6 +77,46 @@ pub(super) fn desired_snapshot(
     Ok(next)
 }
 
+// Authorize only a transition Paw itself could have planned. A route switch
+// rejects activation, but does not strand an owned, now-inactive service.
+pub(super) fn compare_and_replace(
+    from: &Snapshot,
+    to: &Snapshot,
+    current_service: Option<&str>,
+    mut read_locked: impl FnMut(&str) -> Result<Snapshot, ProxyError>,
+    mut write_locked: impl FnMut(&str, &Snapshot) -> Result<(), ProxyError>,
+) -> Result<(), ProxyError> {
+    let service = from
+        .0
+        .first()
+        .and_then(Option::as_deref)
+        .filter(|value| valid_service_id(value))
+        .ok_or(ProxyError::InvalidJournal)?;
+    if to.0.first().and_then(Option::as_deref) != Some(service) {
+        return Err(ProxyError::InvalidJournal);
+    }
+    let is_planned = |original: &Snapshot, managed: &Snapshot| {
+        let port = managed
+            .0
+            .get(3)
+            .and_then(Option::as_deref)
+            .and_then(|s| s.parse::<NonZeroU16>().ok());
+        port.and_then(|p| desired_snapshot(original, p).ok())
+            .as_ref()
+            == Some(managed)
+    };
+    if is_planned(from, to) {
+        if current_service != Some(service) {
+            return Err(ProxyError::Conflict);
+        }
+    } else if !is_planned(to, from) {
+        return Err(ProxyError::InvalidJournal);
+    }
+    if read_locked(service)? != *from {
+        return Err(ProxyError::Conflict);
+    }
+    write_locked(service, to)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +171,49 @@ mod tests {
         assert!(matches!(
             desired_snapshot(&after, port),
             Err(ProxyError::Conflict)
+        ));
+    }
+
+    #[test]
+    fn only_exact_owned_snapshot_can_restore_after_default_service_changes() {
+        let before = snapshot();
+        let after = desired_snapshot(&before, NonZeroU16::new(7890).unwrap()).unwrap();
+        assert!(matches!(
+            compare_and_replace(
+                &before,
+                &after,
+                Some(SECOND),
+                |_| panic!("wrong service"),
+                |_, _| panic!("must not write")
+            ),
+            Err(ProxyError::Conflict),
+        ));
+        compare_and_replace(
+            &after,
+            &before,
+            Some(SECOND),
+            |id| {
+                assert_eq!(id, FIRST);
+                Ok(after.clone())
+            },
+            |id, replacement| {
+                assert_eq!(id, FIRST);
+                assert_eq!(*replacement, before);
+                Ok(())
+            },
+        )
+        .unwrap();
+        let mut foreign = after.clone();
+        foreign.0[2] = Some("elsewhere.example".into());
+        assert!(matches!(
+            compare_and_replace(
+                &after,
+                &before,
+                Some(SECOND),
+                |_| Ok(foreign.clone()),
+                |_, _| panic!("must not overwrite foreign state")
+            ),
+            Err(ProxyError::Conflict),
         ));
     }
 }
