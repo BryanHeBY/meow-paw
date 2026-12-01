@@ -233,10 +233,60 @@ impl Sample {
         // Keep the last good inventory on a transient controller failure.
         retain_inventory(snapshot, inventory);
         snapshot.connection_history.record(connections.as_ref());
+        snapshot.connection_rates = Arc::new(
+            match (
+                snapshot.connection_sample_at,
+                snapshot.connections.as_deref(),
+                connections.as_deref(),
+            ) {
+                (Some(previous_at), Some(previous), Some(current)) => {
+                    connection_rates(previous, current, at.saturating_duration_since(previous_at))
+                }
+                _ => Vec::new(),
+            },
+        );
+        snapshot.connection_sample_at = connections.as_ref().map(|_| at);
         snapshot.connections = connections;
         snapshot.traffic = traffic;
         snapshot.revision = snapshot.revision.wrapping_add(1);
     }
+}
+
+fn connection_rates(
+    previous: &[Connection],
+    current: &[Connection],
+    elapsed: Duration,
+) -> Vec<Option<u64>> {
+    use std::collections::HashMap;
+
+    let elapsed_nanos = elapsed.as_nanos();
+    if elapsed_nanos == 0 {
+        return Vec::new();
+    }
+    // IDs are UUIDs in Meow. A different or unknown start is not sufficient
+    // continuity to turn the current cumulative counter into a live rate.
+    let mut prior = HashMap::with_capacity(previous.len());
+    for row in previous {
+        if let Some(start) = row.start.as_deref() {
+            prior
+                .entry((row.id.as_str(), start))
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(row));
+        }
+    }
+    current
+        .iter()
+        .map(|row| {
+            let old = prior
+                .get(&(row.id.as_str(), row.start.as_deref()?))
+                .copied()
+                .flatten()?;
+            let upload = u128::from(row.upload?.checked_sub(old.upload?)?);
+            let download = u128::from(row.download?.checked_sub(old.download?)?);
+            let bytes_per_second = (upload + download) * 1_000_000_000 / elapsed_nanos;
+            Some(u64::try_from(bytes_per_second).unwrap_or(u64::MAX))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -245,6 +295,39 @@ mod tests {
     use crate::app::{ApplyReservation, EngineStatus, finish_apply};
     use crate::engine::controller::{Proxy, RoutingMode};
     use std::path::PathBuf;
+
+    #[test]
+    fn live_connection_rates_ignore_new_unattributed_reset_and_duplicate_receipts() {
+        let row = |id: &str, start: Option<&str>, upload, download| Connection {
+            id: id.into(),
+            start: start.map(str::to_owned),
+            upload,
+            download,
+            ..Default::default()
+        };
+        let previous = [
+            row("valid", Some("a"), Some(20), Some(40)),
+            row("new-start", Some("a"), Some(20), Some(40)),
+            row("reset", Some("a"), Some(20), Some(40)),
+            row("missing", None, Some(20), Some(40)),
+            row("duplicate", Some("a"), Some(20), Some(40)),
+            row("duplicate", Some("a"), Some(20), Some(40)),
+            row("still", Some("a"), Some(20), Some(40)),
+        ];
+        let current = [
+            row("valid", Some("a"), Some(30), Some(50)),
+            row("new-start", Some("b"), Some(43), Some(52)),
+            row("reset", Some("a"), Some(10), Some(50)),
+            row("missing", None, Some(40), Some(50)),
+            row("duplicate", Some("a"), Some(40), Some(50)),
+            row("still", Some("a"), Some(20), Some(40)),
+        ];
+        assert_eq!(
+            connection_rates(&previous, &current, Duration::from_millis(250)),
+            [Some(80), None, None, None, None, Some(0)],
+        );
+        assert!(connection_rates(&previous, &current, Duration::ZERO).is_empty());
+    }
 
     #[test]
     fn confirmed_subscription_apply_automatically_reads_and_publishes_groups() {

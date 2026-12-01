@@ -56,14 +56,16 @@ pub(super) enum ConnectionOrder {
     Original,
     Destination,
     TotalData,
+    LiveRate,
 }
 
 impl ConnectionOrder {
-    pub(super) fn next(self) -> Self {
+    pub(super) fn next(self, history: bool) -> Self {
         match self {
             Self::Original => Self::Destination,
             Self::Destination => Self::TotalData,
-            Self::TotalData => Self::Original,
+            Self::TotalData if !history => Self::LiveRate,
+            Self::TotalData | Self::LiveRate => Self::Original,
         }
     }
 
@@ -72,6 +74,7 @@ impl ConnectionOrder {
             Self::Original => Message::ConnectionSortOriginal,
             Self::Destination => Message::ConnectionSortDestination,
             Self::TotalData => Message::ConnectionSortTotalData,
+            Self::LiveRate => Message::ConnectionSortLiveRate,
         }
     }
 }
@@ -136,7 +139,7 @@ pub(super) fn matching_connections<'a>(
         })
         .collect();
     match order {
-        ConnectionOrder::Original => {}
+        ConnectionOrder::Original | ConnectionOrder::LiveRate => {}
         ConnectionOrder::Destination => rows.sort_by_cached_key(|row| {
             let has_destination = !row.connection.metadata.host.is_empty()
                 || !row.connection.metadata.destination_ip.is_empty();
@@ -148,6 +151,13 @@ pub(super) fn matching_connections<'a>(
         }),
     }
     rows
+}
+
+pub(super) fn sort_live_rates(rows: &mut [ConnectionListRow<'_>], rates: &[Option<u64>]) {
+    rows.sort_unstable_by_key(|row| {
+        let rate = rates.get(row.index).copied().flatten();
+        (rate.is_none(), Reverse(rate), row.index)
+    });
 }
 
 fn total_bytes(c: &Connection) -> Option<u128> {
@@ -204,6 +214,35 @@ mod tests {
         assert!(std::ptr::eq(filtered[1].connection, &sample[2]));
         assert_eq!(filtered[1].connection.id, "duplicate");
         assert_eq!(filtered[1].destination, "ALPHA");
+    }
+
+    #[test]
+    fn live_rate_sort_keeps_unknown_last_and_uses_original_row_index_after_filtering() {
+        let sample = [
+            row("1", "match", Some(5), Some(5)),
+            row("2", "excluded", Some(5), Some(5)),
+            row("3", "match", Some(5), Some(5)),
+            row("4", "match", Some(5), Some(5)),
+        ];
+        let mut rows = matching_connections(
+            sample.iter(),
+            "match",
+            ConnectionOrder::LiveRate,
+            ConnectionProtocol::All,
+        );
+        sort_live_rates(&mut rows, &[Some(0), Some(100), None, Some(5)]);
+        assert_eq!(
+            rows.iter().map(|row| row.index).collect::<Vec<_>>(),
+            [3, 0, 2]
+        );
+        assert_eq!(
+            ConnectionOrder::TotalData.next(false),
+            ConnectionOrder::LiveRate
+        );
+        assert_eq!(
+            ConnectionOrder::TotalData.next(true),
+            ConnectionOrder::Original
+        );
     }
 
     #[test]

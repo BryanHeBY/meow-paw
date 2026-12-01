@@ -2167,7 +2167,6 @@ impl Paw {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(level_filters)
                     .child(
                         div()
                             .id("logs-filter-field")
@@ -2175,7 +2174,8 @@ impl Paw {
                             .flex_1()
                             .min_w(px(132.))
                             .child(Input::new(&self.log_filter).cleanable(true)),
-                    ),
+                    )
+                    .child(level_filters),
             );
             if entries.is_empty() && (paused || guidance.is_none()) {
                 return panel.child(empty_state(
@@ -2250,8 +2250,8 @@ impl Paw {
                         .flex()
                         .items_start()
                         .when(stacked, |row| row.flex_col().gap_1())
-                        .when(!stacked, |row| row.gap_3())
-                        .py_2()
+                        .when(!stacked, |row| row.gap_2())
+                        .py_1()
                         .border_b_1()
                         .border_color(rgb(LINE))
                         .child(metadata)
@@ -2260,6 +2260,13 @@ impl Paw {
             )));
         }
         let _ = (viewport, cx);
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if active_telemetry(&self.snapshot) {
+            return empty_state(
+                self.locale.message(Message::WaitingForLogs),
+                self.locale.message(Message::WaitingForLogsDetail),
+            );
+        }
         empty_state(
             self.locale
                 .message(self.telemetry_status_title(Message::NoRunningSession)),
@@ -5351,6 +5358,9 @@ impl Paw {
                     this.connection_detail_return = None;
                 }
                 this.closed_connections_open = true;
+                if this.connection_order == ConnectionOrder::LiveRate {
+                    this.connection_order = ConnectionOrder::TotalData;
+                }
                 cx.notify();
             }));
             let toolbar = div()
@@ -5383,12 +5393,15 @@ impl Paw {
             };
             let value = self.connection_filter.read(cx).value();
             let query = value.trim().to_lowercase();
-            let results = matching_connections(
+            let mut results = matching_connections(
                 rows.iter().map(|(_, row)| *row),
                 &query,
                 self.connection_order,
                 self.connection_protocol,
             );
+            if self.connection_order == ConnectionOrder::LiveRate && !self.closed_connections_open {
+                connection_order::sort_live_rates(&mut results, &self.snapshot.connection_rates);
+            }
             let filtered_count = (!query.is_empty()
                 || self.connection_protocol != ConnectionProtocol::All)
                 .then(|| {
@@ -5411,7 +5424,7 @@ impl Paw {
                     cx.stop_propagation();
                 }
                 this.connection_order_focus.focus(window, cx);
-                this.connection_order = this.connection_order.next();
+                this.connection_order = this.connection_order.next(this.closed_connections_open);
                 cx.notify();
             }));
             let protocol = semantic_secondary_button(
@@ -5548,7 +5561,13 @@ impl Paw {
                                 connection_table::value(&destination).font_weight(FontWeight::MEDIUM),
                                 connection_table::value(&route),
                                 connection_table::value(&c.rule),
-                                layout.transfers(index, c),
+                                layout.transfers(
+                                    index,
+                                    c,
+                                    (self.connection_order == ConnectionOrder::LiveRate).then(|| {
+                                        self.snapshot.connection_rates.get(index).copied().flatten()
+                                    }),
+                                ),
                             ],
                             actions.into_any_element(),
                             self.closed_connections_open,
@@ -8053,12 +8072,12 @@ fn connection_empty_messages(closed: bool, total: usize) -> (Message, Message) {
 fn rule_row(line: Div, kind: Div, payload: Div, policy: Div) -> Div {
     div()
         .flex()
-        .gap_3()
+        .gap_2()
         .px_3()
-        .py_2()
+        .py_1()
         .items_center()
         .text_sm()
-        .child(line.w(px(60.)).flex_shrink_0())
+        .child(line.w(px(48.)).flex_shrink_0().text_right())
         .child(kind.w(px(140.)).min_w_0().flex_shrink(1.))
         .child(payload.flex_1().min_w_0())
         .child(policy.w(px(112.)).min_w_0().flex_shrink(1.))

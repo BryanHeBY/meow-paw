@@ -310,6 +310,7 @@ pub enum Message {
     ConnectionSortOriginal,
     ConnectionSortDestination,
     ConnectionSortTotalData,
+    ConnectionSortLiveRate,
     StartToViewConnections,
     DestinationColumn,
     ConnectionTransfersColumn,
@@ -923,6 +924,7 @@ fn english(key: Message) -> &'static str {
         Message::ConnectionSortOriginal => "Sort: Original order",
         Message::ConnectionSortDestination => "Sort: Destination",
         Message::ConnectionSortTotalData => "Sort: Most data",
+        Message::ConnectionSortLiveRate => "Sort: Live rate",
         Message::StartToViewConnections => {
             "Apply a profile in Profiles to monitor its live connections."
         }
@@ -1319,6 +1321,7 @@ fn chinese(key: Message) -> &'static str {
         Message::ConnectionSortOriginal => "排序：原始顺序",
         Message::ConnectionSortDestination => "排序：目标地址",
         Message::ConnectionSortTotalData => "排序：流量从高到低",
+        Message::ConnectionSortLiveRate => "排序：实时速率",
         Message::StartToViewConnections => "在配置页应用配置后，即可监控实时连接。",
         Message::DestinationColumn => "目标地址",
         Message::ConnectionTransfersColumn => "已传输",

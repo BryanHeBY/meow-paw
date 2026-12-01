@@ -554,6 +554,9 @@ pub struct Snapshot {
     pub traffic: Option<Traffic>,
     pub traffic_history: TrafficHistory,
     pub connections: Option<Arc<Vec<Connection>>>,
+    connection_sample_at: Option<Instant>,
+    /// Rates correspond by row index to the current connections receipt.
+    pub connection_rates: Arc<Vec<Option<u64>>>,
     pub close_matching: Option<CloseMatchingProgress>,
     close_matching_serial: u64,
     pub connection_history: ConnectionHistory,
@@ -2344,6 +2347,8 @@ fn route_selection_current(
 }
 
 fn clear_connection_history(snapshot: &mut Snapshot) {
+    snapshot.connection_sample_at = None;
+    snapshot.connection_rates = Arc::default();
     close_matching::expire(snapshot);
     snapshot.connection_history = ConnectionHistory {
         generation: snapshot.probe_epoch,

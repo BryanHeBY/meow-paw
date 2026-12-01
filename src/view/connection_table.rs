@@ -3,7 +3,7 @@ use super::*;
 use gpui_kit::base::TestTextExt;
 use meow_paw::engine::controller::Connection;
 
-const GAP: f32 = 12.;
+const GAP: f32 = 8.;
 const TRANSFER_WIDTH: f32 = 118.;
 const COMPACT_TRANSFER_WIDTH: f32 = 152.;
 const TWO_LINE_BELOW: f32 = 960.;
@@ -53,7 +53,7 @@ impl Layout {
         row_base()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_1()
             .child(
                 div()
                     .flex()
@@ -85,7 +85,12 @@ impl Layout {
             )
     }
 
-    pub(super) fn transfers(&self, index: usize, connection: &Connection) -> Div {
+    pub(super) fn transfers(
+        &self,
+        index: usize,
+        connection: &Connection,
+        live_rate: Option<Option<u64>>,
+    ) -> Div {
         let direction = |key, arrow, value: Option<u64>, ink| {
             let shown = value.map(bytes).unwrap_or_else(|| "—".to_owned());
             let text = SharedString::from(format!("{arrow} {shown}"));
@@ -98,9 +103,16 @@ impl Layout {
                 .text_color(rgb(if value.is_some() { ink } else { FAINT }))
                 .child(text.clone().test_text(text))
         };
+        if let Some(rate) = live_rate {
+            return div()
+                .text_xs()
+                .text_right()
+                .child(rate.map_or_else(|| "—".to_owned(), |rate| format!("{}/s", bytes(rate))));
+        }
         div()
             .flex()
-            .when(self.wide, |row| row.flex_col().gap(px(1.)))
+            .justify_end()
+            .when(self.wide, |row| row.flex_col().items_end().gap(px(1.)))
             .when(!self.wide, |row| row.flex_wrap().gap(px(5.)))
             .child(direction(
                 "connection-row-download",
@@ -119,8 +131,8 @@ impl Layout {
 
 fn row_base() -> Div {
     div()
-        .px_4()
-        .py_2()
+        .px_3()
+        .py_1()
         .border_b_1()
         .border_color(rgb(LINE))
         .text_sm()
@@ -149,7 +161,7 @@ fn desktop_tracks(
         .child(weighted(destination, 2.))
         .child(weighted(route.text_color(rgb(FAINT)), 2.))
         .child(weighted(rule.text_color(rgb(FAINT)), 1.))
-        .child(transfers.w(px(TRANSFER_WIDTH)).flex_shrink_0())
+        .child(transfers.w(px(TRANSFER_WIDTH)).flex_shrink_0().text_right())
         .child(actions_slot(actions, closed))
 }
 
