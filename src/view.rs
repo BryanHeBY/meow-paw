@@ -240,6 +240,21 @@ fn subscription_mutation_has_stable_session(snapshot: &meow_paw::app::Snapshot) 
         }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn first_import_start_result(
+    path: &std::path::Path,
+    snapshot: &meow_paw::app::Snapshot,
+) -> Option<Message> {
+    use meow_paw::app::EngineStatus;
+    match &snapshot.engine {
+        EngineStatus::Starting => None,
+        EngineStatus::Running { .. } if snapshot.profile.as_deref() == Some(path) => {
+            Some(Message::SubscriptionImportRunning)
+        }
+        _ => Some(Message::SubscriptionImportNotRunning),
+    }
+}
+
 fn removal_has_profile_reference(
     path: &std::path::Path,
     selected: Option<&std::path::Path>,
@@ -627,6 +642,8 @@ pub struct Paw {
     subscription_removal_focus: FocusHandle,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pending_start_epoch: Option<u64>,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    first_import_start: Option<PathBuf>,
     subscription_name: Entity<InputState>,
     subscription_notice: Option<Message>,
     subscription_entry_open: bool,
@@ -1073,6 +1090,8 @@ pub fn open(
             subscription_removal_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             pending_start_epoch: None,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            first_import_start: None,
             subscription_name,
             subscription_notice,
             subscription_entry_open: false,
@@ -1291,6 +1310,14 @@ impl Paw {
                 self.pending_start_epoch = None;
             }
             if self.snapshot.revision != snap.revision {
+                if let Some(path) = self.first_import_start.as_deref()
+                    && let Some(notice) = first_import_start_result(path, &snap)
+                {
+                    self.first_import_start = None;
+                    if self.subscription_notice == Some(Message::SubscriptionImportStarting) {
+                        self.subscription_notice = Some(notice);
+                    }
+                }
                 #[cfg(any(target_os = "linux", windows))]
                 {
                     if !matches!(&snap.engine, meow_paw::app::EngineStatus::Running { .. }) {
@@ -4124,7 +4151,11 @@ impl Paw {
         }
         self.select_local_profile(path.clone());
         if self.profile.as_ref() == Some(&path) {
-            self.start_profile(path);
+            self.start_profile(path.clone());
+            if self.pending_start_epoch.is_some() {
+                self.first_import_start = Some(path);
+                self.subscription_notice = Some(Message::SubscriptionImportStarting);
+            }
         }
     }
 

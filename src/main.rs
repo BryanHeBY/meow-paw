@@ -118,7 +118,7 @@ fn main() {
     } else {
         binary.or_else(bundled_engine)
     };
-    let start = start.unwrap_or_else(|| !capturing && !explicit_profile && binary.is_some() && profile.is_some());
+    let start = should_start_engine(start, capturing, explicit_profile, binary.is_some(), profile.is_some());
     let app: Application = gpui_kit::application().with_assets(brand::PawAssets);
     app.run(move |cx: &mut App| {
         gpui_kit::init(cx);
@@ -174,6 +174,30 @@ fn main() {
             .detach();
         }
     });
+}
+
+/// A remembered selection resumes at normal startup; explicit preview files
+/// are inert unless requested, and the command line can always opt out.
+fn should_start_engine(
+    start_override: Option<bool>,
+    capturing: bool,
+    explicit_profile: bool,
+    has_binary: bool,
+    has_profile: bool,
+) -> bool {
+    start_override.unwrap_or(!capturing && !explicit_profile && has_binary && has_profile)
+}
+
+#[cfg(test)]
+#[test]
+fn startup_resumes_only_remembered_profiles_unless_requested() {
+    assert!(should_start_engine(None, false, false, true, true));
+    assert!(!should_start_engine(Some(false), false, false, true, true));
+    assert!(!should_start_engine(None, false, true, true, true));
+    assert!(!should_start_engine(None, true, false, true, true));
+    assert!(!should_start_engine(None, false, false, false, true));
+    assert!(!should_start_engine(None, false, false, true, false));
+    assert!(should_start_engine(Some(true), true, true, true, true));
 }
 
 fn preferences_enabled(remember: bool, capturing: bool) -> bool {
