@@ -341,6 +341,7 @@ fn retain_when_tray_is_ready(
                 .timer(Duration::from_millis(160))
                 .await;
             cx.update(|cx| {
+                tray::poll_native(cx, &signals, locale);
                 let quit = signals.take_quit();
                 let available = signals.ready();
                 // Settings reads the same atomic bit as the native close guard.

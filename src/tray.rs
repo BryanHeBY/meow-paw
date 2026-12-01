@@ -8,6 +8,8 @@ use std::sync::{
 pub struct Signals {
     ready: AtomicBool,
     show: AtomicBool,
+    #[cfg(target_os = "macos")]
+    native_started: AtomicBool,
     page: AtomicU8,
     quit: AtomicBool,
 }
@@ -35,7 +37,7 @@ pub enum Destination {
 }
 
 impl Signals {
-    #[cfg(any(test, target_os = "linux", windows))]
+    #[cfg(any(test, target_os = "linux", target_os = "macos", windows))]
     fn navigate(&self, destination: Destination) {
         self.page.store(
             match destination {
@@ -51,6 +53,25 @@ impl Signals {
             1 => Some(Destination::Proxies),
             2 => Some(Destination::Settings),
             _ => None,
+        }
+    }
+}
+
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Clone, Copy)]
+enum MenuAction {
+    Show,
+    Navigate(Destination),
+    Quit,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl Signals {
+    fn menu_action(&self, action: MenuAction) {
+        match action {
+            MenuAction::Show => self.show.store(true, Ordering::Release),
+            MenuAction::Navigate(page) => self.navigate(page),
+            MenuAction::Quit => self.quit.store(true, Ordering::Release),
         }
     }
 }
@@ -90,6 +111,21 @@ pub fn start(locale: meow_paw::i18n::Locale) -> Arc<Signals> {
 
 #[cfg(any(target_os = "linux", windows))]
 use crate::brand::tray_pixel as paw_pixel;
+
+#[cfg(target_os = "macos")]
+#[path = "tray/macos.rs"]
+mod macos;
+
+pub(crate) fn poll_native(
+    cx: &mut gpui_kit::App,
+    signals: &Arc<Signals>,
+    locale: meow_paw::i18n::Locale,
+) {
+    #[cfg(target_os = "macos")]
+    macos::poll(cx, signals, locale);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (cx, signals, locale);
+}
 
 #[cfg(windows)]
 mod windows;
@@ -287,4 +323,23 @@ mod settings_tests {
             )
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn native_menu_reopen_navigation_and_quit_are_delivered_independently() {
+    let signals = Signals::default();
+    signals.menu_action(MenuAction::Navigate(Destination::Settings));
+    signals.menu_action(MenuAction::Show);
+    signals.menu_action(MenuAction::Quit);
+    assert!(
+        !signals.ready(),
+        "a queued event does not prove native tray creation"
+    );
+    assert!(signals.take_quit());
+    assert!(signals.take_show());
+    assert_eq!(signals.take_destination(), Some(Destination::Settings));
+    assert!(!signals.take_quit());
+    assert!(!signals.take_show());
+    assert_eq!(signals.take_destination(), None);
 }
