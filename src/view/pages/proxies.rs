@@ -173,7 +173,10 @@ impl Paw {
             let pattern = self.search_pattern(Page::Proxies, &value);
             let mut count = 0;
             let mut group_anchors = Vec::new();
+            let scroll_top_px = f32::from(-self.proxy_group_scroll.offset().y).max(0.0);
+            let mut cursor_y = 0.0_f32;
             let mut sticky_group: Option<(String, String, Option<String>)> = None;
+            let mut first_open_group: Option<(String, String, Option<String>)> = None;
             let columns = self
                 .preferences
                 .proxy_columns()
@@ -281,12 +284,33 @@ impl Paw {
                         .now
                         .as_deref()
                         .filter(|selected| members.iter().any(|(_, member)| member == selected));
-                    if open && sticky_group.is_none() {
-                        sticky_group = Some((
+                    let group_start_y = cursor_y;
+                    let card_rows = if open {
+                        members.len().div_ceil(columns.max(1)) as f32
+                    } else {
+                        0.0
+                    };
+                    let row_h = if compact_single {
+                        44.0
+                    } else if hide_details {
+                        54.0
+                    } else {
+                        78.0
+                    };
+                    let group_height = 68.0 + card_rows * row_h + if open { 20.0 } else { 0.0 };
+                    cursor_y += group_height;
+                    if open {
+                        let candidate = (
                             name.clone(),
                             group.now.clone().unwrap_or_else(|| "—".into()),
                             visible_selection.map(str::to_owned),
-                        ));
+                        );
+                        if first_open_group.is_none() {
+                            first_open_group = Some(candidate.clone());
+                        }
+                        if group_start_y <= scroll_top_px + 24.0 {
+                            sticky_group = Some(candidate);
+                        }
                     }
                     let route_anchor = visible_selection.and_then(|selected| {
                         let wanted = &locate_route.as_ref()?.selection;
@@ -545,7 +569,7 @@ impl Paw {
                                 .child(proxy_tool_slot("url", name, url_label, url_button))
                                 .child(proxy_tool_slot("details", name, detail_label, detail_button))
                                 .child(proxy_tool_slot("filter", name, filter_label, filter_button))
-                                .child(div().h(px(26.)).w(px(30.)).flex().items_center().justify_center()
+                                .child(div().h(px(26.)).min_w(px(30.)).flex_shrink_0().flex().items_center().justify_center()
                                     .child(div().rounded_full().bg(rgb(palette.accent_fill)).px_2().py_1()
                                         .text_xs().text_color(rgb(palette.accent))
                                         .child(if group_filter.is_empty() {
@@ -1031,7 +1055,7 @@ impl Paw {
                 .children(jump_menu),
             );
             let sticky_bar = (self.proxy_group_scroll.offset().y < px(-80.))
-                .then_some(sticky_group)
+                .then_some(sticky_group.or(first_open_group))
                 .flatten()
                 .map(|(group_name, active_now, locate_member)| {
                     let locate_label =

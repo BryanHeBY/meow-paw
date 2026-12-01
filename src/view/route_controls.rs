@@ -210,7 +210,35 @@ mod macos {
                     .group_probe
                     .as_ref()
                     .is_some_and(|group| group.active);
+            let any_expanded = groups
+                .iter()
+                .any(|(name, _)| preferences.get(*name).is_some_and(|pref| pref.expanded));
             let mut cards = div().flex().flex_col().gap_2().mt_2();
+            if any_expanded {
+                let test_destination = match locale {
+                    Locale::En => "Test sends one request via the route to this HTTPS URL",
+                    Locale::ZhCn => "点击测速后，经该线路向这个 HTTPS 地址发出请求",
+                };
+                cards = cards.child(
+                    div()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(rgb(palette.line))
+                        .bg(rgb(palette.surface))
+                        .py_2()
+                        .px_3()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(palette.muted))
+                                .child(test_destination),
+                        )
+                        .child(Input::new(&self.probe_url)),
+                );
+            }
             for (name, group) in groups {
                 let authority = GroupAuthority {
                     profile: profile.clone(),
@@ -346,18 +374,6 @@ mod macos {
                                 },
                             ));
                     }
-                    let test_destination = match locale {
-                        Locale::En => "Test sends one request via the route to this HTTPS URL",
-                        Locale::ZhCn => "点击测速后，经该线路向这个 HTTPS 地址发出请求",
-                    };
-                    section = section
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(palette.muted))
-                                .child(test_destination),
-                        )
-                        .child(Input::new(&self.probe_url));
                     let can_select = group.kind.eq_ignore_ascii_case("selector")
                         && !self.quit_pending()
                         && self.desktop.is_some();

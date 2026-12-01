@@ -27,7 +27,7 @@ struct ProfileMenuTarget {
     profile: PathBuf,
     all_order: Vec<PathBuf>,
     subscription: Option<SubscriptionId>,
-    confirmed_active: bool,
+    can_remove: bool,
     next: bool,
     unreadable: bool,
 }
@@ -44,7 +44,7 @@ impl Paw {
             profile,
             all_order,
             subscription,
-            confirmed_active,
+            can_remove,
             next,
             unreadable,
         } = target;
@@ -155,7 +155,7 @@ impl Paw {
                     ),
                 );
             }
-            if !confirmed_active {
+            if can_remove {
                 let paw = paw.clone();
                 let path = profile.clone();
                 let label = locale.message(if subscription.is_some() {
@@ -168,9 +168,20 @@ impl Paw {
                         let _ = paw.update(cx, |paw, cx| {
                             if subscription.is_some() {
                                 paw.prepare_subscription_removal(path.clone(), window, cx);
-                            } else if paw.preferences.forget_profile(&path).is_ok() {
-                                if paw.profile.as_ref() == Some(&path) {
-                                    paw.profile = None;
+                            } else {
+                                match paw.preferences.forget_profile(&path) {
+                                    Ok(()) => {
+                                        if paw.revealed_local_profile_path.as_ref() == Some(&path) {
+                                            paw.revealed_local_profile_path = None;
+                                        }
+                                        if paw.profile.as_ref() == Some(&path) {
+                                            paw.profile = None;
+                                            #[cfg(any(target_os = "linux", windows))]
+                                            paw.log_review.reset_pause();
+                                        }
+                                        paw.error = None;
+                                    }
+                                    Err(error) => paw.error = Some(error.to_string()),
                                 }
                                 cx.notify();
                             }
@@ -198,10 +209,19 @@ impl Paw {
                 continue;
             }
             if let Some((mut store, id)) = self.subscription_for(&path) {
-                let _ = self.preferences.detach_inactive_profile(&path);
-                if self.profile.as_deref() == Some(path.as_path()) {
+                let was_selected = self.profile.as_deref() == Some(path.as_path());
+                let detached = if was_selected {
+                    self.preferences.forget_profile(&path).is_ok()
+                } else {
+                    self.preferences.detach_inactive_profile(&path).is_ok()
+                        || !self.preferences.profiles().contains(&path)
+                };
+                if !detached {
                     skipped += 1;
                     continue;
+                }
+                if was_selected {
+                    self.profile = None;
                 }
                 if let Ok(snapshot) = store.prepare_removal(id)
                     && self
@@ -218,6 +238,9 @@ impl Paw {
                     skipped += 1;
                 }
             } else if self.preferences.forget_profile(&path).is_ok() {
+                if self.revealed_local_profile_path.as_ref() == Some(&path) {
+                    self.revealed_local_profile_path = None;
+                }
                 if self.profile.as_ref() == Some(&path) {
                     self.profile = None;
                 }
@@ -978,12 +1001,13 @@ impl Paw {
                 let drop_order = ordered_paths.clone();
                 let drag_label = name.clone();
                 let toggle_select_path = profile.clone();
+                let can_remove = !confirmed_active && !active && applying.is_none();
                 let menu_builder = self.profile_context_menu(
                     ProfileMenuTarget {
                         profile: profile.clone(),
                         all_order: ordered_paths.clone(),
                         subscription,
-                        confirmed_active,
+                        can_remove,
                         next,
                         unreadable,
                     },
@@ -1002,7 +1026,7 @@ impl Paw {
                         profile: profile.clone(),
                         all_order: ordered_paths.clone(),
                         subscription,
-                        confirmed_active,
+                        can_remove,
                         next,
                         unreadable,
                     },
@@ -1078,10 +1102,26 @@ impl Paw {
                                 .truncate()
                                 .child(SharedString::from(name.clone()).test_text(name.clone())),
                         )
-                        .when(subscription.is_none(), |row| row.child(
-                            self.local_profile_path_toggle(profile.as_path(), &name, path_expanded, cx),
-                        ))
-                        .child(div().flex_shrink_0().child(more_button)),
+                        .when(subscription.is_none(), |row| {
+                            row.child(
+                                div()
+                                    .id(action_id("profile-path-toggle-wrap"))
+                                    .on_click(|_, _, cx| cx.stop_propagation())
+                                    .child(self.local_profile_path_toggle(
+                                        profile.as_path(),
+                                        &name,
+                                        path_expanded,
+                                        cx,
+                                    )),
+                            )
+                        })
+                        .child(
+                            div()
+                                .id(action_id("profile-more-wrap"))
+                                .flex_shrink_0()
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(more_button),
+                        ),
                     )
                     .child(
                         div()
@@ -1310,9 +1350,18 @@ impl Paw {
                                 .child(self.locale.message(Message::LiveApplyWarning)),
                         )
                     })
-                    .children(apply_action)
+                    .when_some(apply_action, |card, btn| {
+                        card.child(
+                            div()
+                                .id(action_id("profile-apply-wrap"))
+                                .on_click(|_, _, cx| cx.stop_propagation())
+                                .child(btn),
+                        )
+                    })
                     .child(
                         div()
+                            .id(action_id("profile-actions-wrap"))
+                            .on_click(|_, _, cx| cx.stop_propagation())
                             .flex()
                             .flex_wrap()
                             .items_center()

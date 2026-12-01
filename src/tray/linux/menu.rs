@@ -211,6 +211,12 @@ impl Menu {
             Err(zbus::fdo::Error::InvalidArgs("Unknown menu item".into()))
         }
     }
+    #[zbus(signal)]
+    pub(in crate::tray) async fn layout_updated(
+        emitter: &zbus::object_server::SignalEmitter<'_>,
+        revision: u32,
+        parent: i32,
+    ) -> zbus::Result<()>;
     fn about_to_show_group(&self, ids: Vec<i32>) -> (Vec<i32>, Vec<i32>) {
         (
             ids.iter().copied().filter(|id| *id == 0).collect(),

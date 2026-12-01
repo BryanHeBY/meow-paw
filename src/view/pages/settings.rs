@@ -74,7 +74,12 @@ impl Paw {
         cx: &mut Context<Self>,
     ) {
         if self.preferences.has_persistent_file() && self.preferences.language() != choice {
-            self.language_save_failed = self.preferences.set_language(choice).is_err();
+            if self.preferences.set_language(choice).is_err() {
+                self.language_save_failed = true;
+                cx.notify();
+                return;
+            }
+            self.language_save_failed = false;
         } else {
             self.language_save_failed = false;
         }
@@ -87,6 +92,31 @@ impl Paw {
         self.settings_query.update(cx, |input, cx| {
             input.set_placeholder(next_locale.message(Message::SearchSettings), window, cx);
         });
+        let filter_label = next_locale.message(Message::Filter);
+        self.rule_filter.update(cx, |input, cx| {
+            input.set_placeholder(filter_label, window, cx);
+        });
+        self.connection_filter.update(cx, |input, cx| {
+            input.set_placeholder(filter_label, window, cx);
+        });
+        self.log_filter.update(cx, |input, cx| {
+            input.set_placeholder(filter_label, window, cx);
+        });
+        self.default_probe_timeout_input.update(cx, |input, cx| {
+            input.set_placeholder("5000", window, cx);
+        });
+        #[cfg(any(target_os = "linux", windows))]
+        for tools in self.group_route_tools.values() {
+            if let Some(filter_input) = tools.filter.as_ref() {
+                filter_input.input.update(cx, |input, cx| {
+                    input.set_placeholder(
+                        next_locale.message(Message::ProxyFilterPlaceholder),
+                        window,
+                        cx,
+                    );
+                });
+            }
+        }
         cx.notify();
     }
 

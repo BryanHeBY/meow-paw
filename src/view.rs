@@ -1135,11 +1135,19 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
     };
     let default_probe_url_input = {
         let value = paw.read(cx).default_probe_url_input.read(cx).value();
-        cx.new(|cx| InputState::new(window, cx).default_value(value))
+        cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(route_controls::DEFAULT_PROBE_URL)
+                .default_value(value)
+        })
     };
     let default_probe_timeout_input = {
         let value = paw.read(cx).default_probe_timeout_input.read(cx).value();
-        cx.new(|cx| InputState::new(window, cx).default_value(value))
+        cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("5000")
+                .default_value(value)
+        })
     };
     let query = paw.read(cx).subscription_name.read(cx).value();
     let subscription_name = cx.new(|cx| InputState::new(window, cx).default_value(query));
@@ -1181,6 +1189,11 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
         {
             state._page_filter_shortcut =
                 register_page_filter_shortcut(cx.weak_entity(), window, cx);
+        }
+        state.profile_editor.rebind_window(window, cx);
+        #[cfg(target_os = "macos")]
+        {
+            state.mac_route_filter = None;
         }
         state.bind_window_theme(window, cx);
         state.subscription_window = window.window_handle();

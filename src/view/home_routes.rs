@@ -481,6 +481,7 @@ impl Paw {
                         .label(active_group_owned.clone())
                         .disabled(visible_groups.len() <= 1)
                         .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                            let menu = menu.max_h(px(280.)).max_w(px(320.)).scrollable(true);
                             visible_groups.iter().fold(menu, |menu, (group, now)| {
                                 let view = view.clone();
                                 let group_name = group.clone();
@@ -537,6 +538,7 @@ impl Paw {
                         .label(current_member_owned.clone())
                         .disabled(!selectable || members.is_empty())
                         .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                            let menu = menu.max_h(px(280.)).max_w(px(320.)).scrollable(true);
                             members.iter().fold(menu, |menu, (_, member, ms)| {
                                 let view = view.clone();
                                 let group = target_group.clone();
@@ -549,17 +551,21 @@ impl Paw {
                                 menu.item(PopupMenuItem::new(item_label).checked(checked).on_click(
                                     move |_, window, cx| {
                                         let _ = view.update(cx, |paw, cx| {
-                                            if let Some(desktop) = &paw.desktop
-                                                && desktop
-                                                    .select(
-                                                        epoch,
-                                                        selector_revision,
-                                                        mode,
-                                                        group.clone(),
-                                                        next_member.clone(),
-                                                    )
-                                                    .is_err()
-                                            {
+                                            let failed = paw.quit_pending()
+                                                || paw.desktop.as_ref().is_none_or(|desktop| {
+                                                    mode_receipt(&desktop.snapshot())
+                                                        != Some((epoch, selector_revision, mode))
+                                                        || desktop
+                                                            .select(
+                                                                epoch,
+                                                                selector_revision,
+                                                                mode,
+                                                                group.clone(),
+                                                                next_member.clone(),
+                                                            )
+                                                            .is_err()
+                                                });
+                                            if failed {
                                                 notice::report(
                                                     "home-route-select",
                                                     paw.locale,
@@ -657,9 +663,12 @@ impl Paw {
                 );
                 if let Some(leaf) = probe_leaf {
                     let probe_label = self.locale.message(Message::HomeTestActiveNode);
+                    let probe_busy = self.snapshot.probe_busy
+                        || self.snapshot.group_probe.as_ref().is_some_and(|g| g.active);
                     row = row.child(
                         SemanticButton::new("home-route-probe")
                             .accessibility_label(probe_label)
+                            .disabled(probe_busy)
                             .rounded_md()
                             .p_1()
                             .border_1()

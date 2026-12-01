@@ -130,11 +130,15 @@ impl Paw {
         )
         .track_focus(&self.proxy_search_focus)
         .aria_expanded(search_open)
-        .on_click(cx.listener(|paw, event, window, cx| {
+        .on_click(cx.listener(move |paw, event, window, cx| {
             if matches!(event, ClickEvent::Keyboard(_)) {
                 cx.stop_propagation();
             }
-            paw.open_proxy_search(window, cx);
+            if search_open {
+                paw.close_proxy_search(window, cx);
+            } else {
+                paw.open_proxy_search(window, cx);
+            }
         }));
         let probe_hint = localized_proxy_tool(self.locale, "Latency test settings", "延迟测试设置");
         let probe = proxy_tool_button(

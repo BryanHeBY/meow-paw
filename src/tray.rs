@@ -353,7 +353,19 @@ mod linux {
             "org.freedesktop.DBus",
         )?;
         let mut previous = None;
+        let mut last_menu_rev = signals.menu_revision();
         loop {
+            let current_menu_rev = signals.menu_revision();
+            if current_menu_rev != last_menu_rev {
+                last_menu_rev = current_menu_rev;
+                if let Ok(iface) = bus.object_server().interface::<_, menu::Menu>(MENU_PATH) {
+                    let _ = zbus::block_on(menu::Menu::layout_updated(
+                        iface.signal_emitter(),
+                        current_menu_rev,
+                        0,
+                    ));
+                }
+            }
             // Query by owner to detect host/watcher disappearance or restart,
             // without a stale proxy property cache. Re-register after a restart.
             let owner = dbus.call::<_, _, String>("GetNameOwner", &(WATCHER,)).ok();

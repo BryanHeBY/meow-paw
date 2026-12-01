@@ -11,6 +11,15 @@ pub(super) struct State {
     editor: Option<Editor>,
 }
 
+impl State {
+    pub(super) fn rebind_window(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(editor) = self.editor.as_mut() {
+            let value = editor.textarea.read(cx).value().to_string();
+            editor.textarea = cx.new(|cx| TextareaState::new(window, cx).default_value(value));
+        }
+    }
+}
+
 struct Editor {
     draft: Arc<Draft>,
     textarea: Entity<TextareaState>,
