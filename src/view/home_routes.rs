@@ -1,4 +1,4 @@
-//! Home's route previews are navigation, never controller commands.
+//! Home's route previews and current route actions.
 use super::*;
 #[cfg(any(target_os = "linux", windows))]
 use home_dashboard::ModeReceipt;
@@ -229,6 +229,8 @@ impl Paw {
                         cx.notify();
                     }
                 }));
+        #[cfg(target_os = "macos")]
+        let live_actions = self.macos_proxy_routes(cx);
         home_dashboard::card_header(
             "home-route-card",
             Page::Proxies.icon(),
@@ -250,7 +252,16 @@ impl Paw {
                         .font_weight(FontWeight::MEDIUM)
                         .child(self.locale.message(detail)),
                 )
-                .child(div().mt_1().text_xs().text_color(rgb(FAINT)).child(preview)),
+                .child(div().mt_1().text_xs().text_color(rgb(FAINT)).child(preview))
+                .when_some(
+                    {
+                        #[cfg(target_os = "macos")]
+                        { live_actions }
+                        #[cfg(not(target_os = "macos"))]
+                        { None::<Div> }
+                    },
+                    |body, actions| body.child(actions),
+                ),
         )
     }
 }

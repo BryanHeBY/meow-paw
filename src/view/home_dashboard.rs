@@ -132,7 +132,7 @@ impl Paw {
             Page::Rules.icon(),
             self.locale.message(Message::OverviewProxyMode),
         );
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             let receipt = self
                 .desktop
@@ -193,7 +193,10 @@ impl Paw {
                             && let Some(desktop) = &this.desktop
                             && mode_receipt(&desktop.snapshot()) == Some(receipt)
                         {
-                            this.error = desktop.set_mode(mode).err().map(|err| err.to_string());
+                            this.error = desktop
+                                .set_owned_mode(receipt.0, receipt.1, mode)
+                                .err()
+                                .map(|err| err.to_string());
                             cx.notify();
                         }
                     }))
@@ -220,7 +223,7 @@ impl Paw {
                     ),
             )
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             let _ = cx;
             panel.child(

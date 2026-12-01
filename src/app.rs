@@ -942,6 +942,7 @@ enum Command {
         member: String,
     },
     SetMode(RoutingMode),
+    SetOwnedMode { epoch: u64, selector_revision: u64, requested: RoutingMode },
     ReadRules,
     ReadRuleProviders,
     RefreshProviders {
@@ -1075,6 +1076,11 @@ impl Desktop {
     pub fn set_mode(&self, mode: RoutingMode) -> io::Result<()> {
         self.invalidate_group_probe();
         self.send(Command::SetMode(mode))
+    }
+
+    /// Mode controls name the exact observed session and selector version.
+    pub fn set_owned_mode(&self, epoch: u64, selector_revision: u64, requested: RoutingMode) -> io::Result<()> {
+        self.send(Command::SetOwnedMode { epoch, selector_revision, requested })
     }
 
     pub fn probe_proxy(&self, epoch: u64, target: ProxyProbeTarget, value: &str) -> io::Result<()> {
@@ -1697,7 +1703,7 @@ fn run(
                 member,
             }) => {
                 if let Some(active) = &session {
-                    dispatch_route_selection(
+                    let submitted = dispatch_route_selection(
                         snapshot,
                         generation,
                         epoch,
@@ -1706,6 +1712,19 @@ fn run(
                         cancelled,
                         || active.controller.select(&group, &member),
                     );
+                    if submitted {
+                        let selected = active.controller.inventory().ok();
+                        let mut s = snapshot.lock().expect("snapshot poisoned");
+                        if route_selection_current(&s, generation, epoch, selector_revision, mode, cancelled()) {
+                        let matched = selected.as_ref().and_then(|i| i.groups.get(&group))
+                            .and_then(|g| g.now.as_deref()) == Some(member.as_str());
+                        retain_inventory(&mut s, selected.map(Arc::new));
+                        if !matched {
+                            s.action_error = Some("Meow did not confirm the requested route".into());
+                        }
+                            s.revision = s.revision.wrapping_add(1);
+                        }
+                    }
                     telemetry.invalidate();
                 }
             }
@@ -1720,6 +1739,15 @@ fn run(
                             None
                         };
                         (actual, result.err().map(|e| e.to_string()))
+                    });
+                    telemetry.invalidate();
+                }
+            }
+            Ok(Command::SetOwnedMode { epoch, selector_revision, requested }) => {
+                if let Some(active) = &session {
+                    dispatch_owned_mode(snapshot, generation, epoch, selector_revision, requested, cancelled, || {
+                        active.controller.set_mode(requested)?;
+                        active.controller.mode()
                     });
                     telemetry.invalidate();
                 }
@@ -2166,6 +2194,53 @@ fn dispatch_mode_change(
     });
 }
 
+fn dispatch_owned_mode(
+    snapshot: &Mutex<Snapshot>,
+    generation: u64,
+    epoch: u64,
+    selector_revision: u64,
+    requested: RoutingMode,
+    cancelled: impl Fn() -> bool,
+    set_and_read_back: impl FnOnce() -> Result<RoutingMode, ControllerError>,
+) {
+    let matches = |s: &Snapshot| {
+        !cancelled()
+            && epoch == generation
+            && s.probe_epoch == epoch
+            && s.selector_revision == selector_revision
+            && matches!(s.engine, EngineStatus::Running { .. })
+            && !s.apply_pending()
+    };
+    {
+        let mut s = snapshot.lock().expect("snapshot poisoned");
+        if !matches(&s) || s.inventory_stale || s.mode.is_none() {
+            return;
+        }
+        s.inventory_stale = true;
+        s.group_probe = None;
+        s.action_error = None;
+        s.revision = s.revision.wrapping_add(1);
+    }
+    let result = set_and_read_back();
+    let mut s = snapshot.lock().expect("snapshot poisoned");
+    if !matches(&s) {
+        return;
+    }
+    match result {
+        Ok(actual) => {
+            set_confirmed_mode(&mut s, Some(actual));
+            if actual != requested {
+                s.action_error = Some("Meow did not confirm the requested routing mode".into());
+            }
+        }
+        Err(error) => {
+            // Keep the last confirmed selection unless a later read proves it changed.
+            s.action_error = Some(error.to_string());
+        }
+    }
+    s.revision = s.revision.wrapping_add(1);
+}
+
 // Admission is serialized with stop, quit and apply reservations. The owner
 // worker retains the same session until the admitted controller call finishes;
 // later reservations are handled before another queued command runs.
@@ -2177,7 +2252,7 @@ fn dispatch_route_selection(
     mode: RoutingMode,
     cancelled: impl Fn() -> bool,
     select: impl FnOnce() -> Result<(), ControllerError>,
-) {
+) -> bool {
     let admitted = {
         let s = snapshot.lock().expect("snapshot poisoned");
         route_selection_current(&s, generation, epoch, selector_revision, mode, cancelled())
@@ -2199,9 +2274,12 @@ fn dispatch_route_selection(
         && (!admitted
             || route_selection_current(&s, generation, epoch, selector_revision, mode, false))
     {
+        let confirmed_for_readback = admitted && error.is_none();
         s.action_error = error;
         s.revision = s.revision.wrapping_add(1);
+        return confirmed_for_readback;
     }
+    false
 }
 
 fn route_selection_current(
@@ -2608,6 +2686,32 @@ mod tests {
             }
             _ => panic!("expected route command"),
         }
+    }
+
+    #[test]
+    fn mode_switch_requires_current_receipt_and_readback() {
+        let (desktop, receiver) = apply_test_desktop(8);
+        desktop.snapshot.lock().unwrap().mode = Some(RoutingMode::Rule);
+        desktop.set_owned_mode(6, 0, RoutingMode::Global).unwrap();
+        let mut calls = 0;
+        let mut run = |reported| {
+            let Command::SetOwnedMode { epoch, selector_revision, requested } = receiver.recv().unwrap() else {
+                panic!("expected a fenced mode request");
+            };
+            dispatch_owned_mode(&desktop.snapshot, 7, epoch, selector_revision, requested, || false, || {
+                calls += 1;
+                reported
+            });
+        };
+        run(Ok(RoutingMode::Global));
+        assert_eq!(desktop.snapshot().mode, Some(RoutingMode::Rule));
+        desktop.set_owned_mode(7, 0, RoutingMode::Global).unwrap();
+        run(Ok(RoutingMode::Direct));
+        assert_eq!(calls, 1);
+        let current = desktop.snapshot();
+        assert_eq!(current.mode, Some(RoutingMode::Direct));
+        assert_eq!(current.selector_revision, 1);
+        assert!(current.action_error.is_some());
     }
 
     #[test]

@@ -21,6 +21,7 @@ use std::time::Duration;
 mod file_picker;
 mod home_dashboard;
 mod home_routes;
+mod route_controls;
 mod local_yaml_import;
 mod profiles_layout;
 #[cfg(any(target_os = "linux", windows))]
@@ -763,6 +764,8 @@ pub struct Paw {
     proxy_probe_settings_open: bool,
     #[cfg(any(target_os = "linux", windows))]
     locate_route: Option<home_routes::LocateRoute>,
+    #[cfg(target_os = "macos")]
+    open_mac_route_group: Option<(u64, String)>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     snapshot: meow_paw::app::Snapshot,
 }
@@ -1008,7 +1011,9 @@ pub fn open(
         cx.new(|cx| InputState::new(window, cx).placeholder(locale.message(Message::Filter)));
     let log_filter =
         cx.new(|cx| InputState::new(window, cx).placeholder(locale.message(Message::Filter)));
-    let probe_url = cx.new(|cx| InputState::new(window, cx));
+    let probe_url = cx.new(|cx| {
+        InputState::new(window, cx).default_value(route_controls::DEFAULT_PROBE_URL)
+    });
     let subscription_url = cx.new(|cx| InputState::new(window, cx));
     let subscription_name = cx.new(|cx| InputState::new(window, cx));
     #[cfg(any(target_os = "linux", windows))]
@@ -1075,6 +1080,8 @@ pub fn open(
             proxy_probe_settings_open: false,
             #[cfg(any(target_os = "linux", windows))]
             locate_route: None,
+            #[cfg(target_os = "macos")]
+            open_mac_route_group: None,
             error: None,
             copied_listener: None,
             show_engine_path: false,
@@ -1531,12 +1538,12 @@ impl Paw {
     }
 
     fn proxy_header(&self, cx: &mut Context<Self>) -> Div {
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let _ = cx;
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             use meow_paw::engine::controller::RoutingMode;
-            if let Some(active) = self.snapshot.mode {
+            if let Some(receipt @ (_, _, active)) = home_dashboard::mode_receipt(&self.snapshot) {
                 return div()
                     .flex()
                     .rounded_md()
@@ -1594,12 +1601,13 @@ impl Paw {
                                         if matches!(event, ClickEvent::Keyboard(_)) {
                                             cx.stop_propagation();
                                         }
-                                        if this.snapshot.mode != Some(mode) {
-                                            this.error = this
-                                                .desktop
-                                                .as_ref()
-                                                .and_then(|d| d.set_mode(mode).err())
-                                                .map(|e| e.to_string());
+                                        if active != mode
+                                            && !this.quit_pending()
+                                            && let Some(desktop) = &this.desktop
+                                            && home_dashboard::mode_receipt(&desktop.snapshot()) == Some(receipt)
+                                        {
+                                            this.error = desktop.set_owned_mode(receipt.0, receipt.1, mode)
+                                                .err().map(|e| e.to_string());
                                             cx.notify();
                                         }
                                     }))
@@ -5240,7 +5248,7 @@ impl Paw {
             };
         }
         #[cfg(target_os = "macos")]
-        if let Some(page) = self.macos_proxy_inventory() {
+        if let Some(page) = self.macos_proxy_routes(cx) {
             return page;
         }
         let _ = (window, cx, navigator, header_tools);
@@ -5259,51 +5267,6 @@ impl Paw {
         empty_state(
             self.locale.message(Message::NoProxyGroups),
             self.locale.message(Message::StartToViewGroups),
-        )
-    }
-
-    #[cfg(target_os = "macos")]
-    fn macos_proxy_inventory(&self) -> Option<Div> {
-        if self.snapshot.apply_pending()
-            || self.snapshot.inventory_stale
-            || !matches!(
-                self.snapshot.engine,
-                meow_paw::app::EngineStatus::Running { .. }
-            )
-        {
-            return None;
-        }
-        let inventory = self.snapshot.inventory.as_deref()?;
-        let groups = mode_groups(inventory, self.snapshot.mode);
-        if groups.is_empty() {
-            return None;
-        }
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .children(groups.into_iter().map(|(name, group)| {
-                    card()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(div().font_weight(FontWeight::BOLD).child(name.clone()))
-                                .child(chip(group.kind.clone(), BLUE, SOFT_BLUE)),
-                        )
-                        .when_some(group.now.as_ref(), |row, current| {
-                            row.child(
-                                div()
-                                    .mt_2()
-                                    .text_sm()
-                                    .text_color(rgb(FAINT))
-                                    .child(current.clone()),
-                            )
-                        })
-                })),
         )
     }
 
@@ -7601,7 +7564,7 @@ fn route_columns(width: Pixels) -> usize {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn unique_route_members(names: &[String]) -> Vec<(usize, &str)> {
     let mut seen = std::collections::HashSet::new();
     names
