@@ -173,9 +173,19 @@ Along with the namespace and X11 tools above, the fixtures need a C compiler,
 libX11 headers, and, for the picker only, `pkg-config` and GIO headers. This does
 not establish native Wayland, Windows, system-proxy, or TUN behavior.
 
-### Opt-in dark appearance preview
+### Desktop appearance and navigation
 
-Launch with `meow-paw --dark-preview` to try dark navigation, Home,
-Settings, Proxies, Connections, and Logs. Other pages and some
-platform-specific controls continue using light panels. This launch flag does not save a
-preference or change the system appearance.
+Under Settings, choose System, Light, or Dark. System follows desktop appearance
+changes while Paw is running. The selected theme applies to all eight pages and
+to native controls. Launching with `--dark-preview` overrides the saved choice
+for that session.
+
+Use the sidebar menu to collapse the navigation, restore its automatic width,
+or rearrange pages. Paw remembers the order and width preference. The traffic
+graph shows recent upload and download samples while the engine is running.
+
+Search stays visible while you scroll through profiles, rules, connections, and
+logs. Use Ctrl+F (Command+F on macOS) to focus the current page's search when
+available. Open the search options to match case, match whole words, or use a
+regular expression. On Linux and Windows these options also apply to the global
+proxy search.
