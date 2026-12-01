@@ -45,7 +45,11 @@ mod macos {
                 )
                 .accessibility_label(format!("{choose} · {name}"))
                 .child(line_icon(
-                    if expanded { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" },
+                    if expanded {
+                        "icons/chevron-down.svg"
+                    } else {
+                        "icons/chevron-right.svg"
+                    },
                     BLUE,
                     12.,
                 ))
@@ -84,14 +88,25 @@ mod macos {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .child(div().font_weight(FontWeight::BOLD).truncate().child(name.clone()))
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::BOLD)
+                                            .truncate()
+                                            .child(name.clone()),
+                                    )
                                     .child(
                                         div()
                                             .flex()
                                             .items_center()
                                             .gap_2()
                                             .child(chip(group.kind.clone(), BLUE, SOFT_BLUE))
-                                            .child(div().truncate().text_xs().text_color(rgb(FAINT)).child(current)),
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .text_color(rgb(FAINT))
+                                                    .child(current),
+                                            ),
                                     ),
                             )
                             .child(
@@ -175,18 +190,29 @@ mod macos {
                             (Some(ProxyProbeStatus::Measured(ms)), _) => format!("{ms} ms"),
                             (Some(ProxyProbeStatus::Running), Locale::ZhCn) => "测速中…".into(),
                             (Some(ProxyProbeStatus::Running), _) => "Testing…".into(),
-                            (Some(ProxyProbeStatus::Unavailable), Locale::ZhCn) => "超时或不可用".into(),
-                            (Some(ProxyProbeStatus::Unavailable), _) => "Timed out or unavailable".into(),
+                            (Some(ProxyProbeStatus::Unavailable), Locale::ZhCn) => {
+                                "超时或不可用".into()
+                            }
+                            (Some(ProxyProbeStatus::Unavailable), _) => {
+                                "Timed out or unavailable".into()
+                            }
                             (None, Locale::ZhCn) if target.is_none() => "不支持单节点测速".into(),
                             (None, _) if target.is_none() => "Individual test unavailable".into(),
                             (None, Locale::ZhCn) => "未测速".into(),
                             (None, _) => "Not tested".into(),
                         };
-                        let mut events = div().flex().flex_wrap().items_center().gap_2()
+                        let mut events = div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
                             .child(div().text_xs().text_color(rgb(FAINT)).child(status));
                         if let Some(target) = target {
                             let rendered_url = probe_input.clone();
-                            let label = match locale { Locale::ZhCn => "测速", _ => "Test" };
+                            let label = match locale {
+                                Locale::ZhCn => "测速",
+                                _ => "Test",
+                            };
                             let test = semantic_secondary_button(
                                 SharedString::from(format!("{id}:test")),
                                 label,
