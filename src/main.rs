@@ -118,7 +118,13 @@ fn main() {
     } else {
         binary.or_else(bundled_engine)
     };
-    let start = should_start_engine(start, capturing, explicit_profile, binary.is_some(), profile.is_some());
+    let start = should_start_engine(
+        start,
+        capturing,
+        explicit_profile,
+        binary.is_some(),
+        profile.is_some(),
+    );
     let app: Application = gpui_kit::application().with_assets(brand::PawAssets);
     app.run(move |cx: &mut App| {
         gpui_kit::init(cx);

@@ -871,7 +871,9 @@ fn english(key: Message) -> &'static str {
         Message::SubscriptionSaved => "Subscription saved. Select Use or Apply live when ready.",
         Message::SubscriptionImportStarting => "Subscription saved. Starting Meow…",
         Message::SubscriptionImportRunning => "Subscription saved and running.",
-        Message::SubscriptionImportNotRunning => "Subscription saved, but Meow did not start. Apply it from Profiles when ready.",
+        Message::SubscriptionImportNotRunning => {
+            "Subscription saved, but Meow did not start. Apply it from Profiles when ready."
+        }
         Message::SubscriptionRefreshed => "Subscription refreshed and saved.",
         Message::ApplyingRefreshedSubscription => "Subscription saved. Applying to Meow…",
         Message::SubscriptionRefreshedAndApplied => "Subscription refreshed and applied.",

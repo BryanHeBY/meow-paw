@@ -26,7 +26,6 @@ fn form_status_shows_pending_then_error_and_clears_on_retry() {
     assert_eq!(subscription_form_status(false, pending, None), None);
 }
 
-
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[test]
 fn subscription_mutation_requires_an_idle_or_known_running_session() {
@@ -51,7 +50,13 @@ fn first_import_success_is_not_reported_for_a_different_profile() {
     assert_eq!(super::first_import_start_result(path, &snapshot), None);
     snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
     snapshot.profile = Some("other.json".into());
-    assert_eq!(super::first_import_start_result(path, &snapshot), Some(Message::SubscriptionImportNotRunning));
+    assert_eq!(
+        super::first_import_start_result(path, &snapshot),
+        Some(Message::SubscriptionImportNotRunning)
+    );
     snapshot.profile = Some(path.into());
-    assert_eq!(super::first_import_start_result(path, &snapshot), Some(Message::SubscriptionImportRunning));
+    assert_eq!(
+        super::first_import_start_result(path, &snapshot),
+        Some(Message::SubscriptionImportRunning)
+    );
 }

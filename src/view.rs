@@ -2466,7 +2466,11 @@ impl Paw {
                                 )
                                 .on_click(cx.listener(
                                     move |paw, _, _, cx| {
-                                        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                                        #[cfg(any(
+                                            target_os = "linux",
+                                            target_os = "macos",
+                                            windows
+                                        ))]
                                         if overview_current_profile(
                                             paw.state().2.is_some(),
                                             paw.snapshot.applying_profile.is_some(),
@@ -2476,7 +2480,11 @@ impl Paw {
                                         {
                                             paw.refresh_subscription(id, cx);
                                         }
-                                        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+                                        #[cfg(not(any(
+                                            target_os = "linux",
+                                            target_os = "macos",
+                                            windows
+                                        )))]
                                         let _ = (paw, id, &path, cx);
                                     },
                                 )),
@@ -4146,7 +4154,8 @@ impl Paw {
         if self.profile.is_some()
             || snapshot.profile.is_some()
             || !matches!(snapshot.engine, meow_paw::app::EngineStatus::Stopped)
-            || self.profile_apply_intent(&snapshot) != Some(ProfileApplyIntent::Cold(snapshot.probe_epoch))
+            || self.profile_apply_intent(&snapshot)
+                != Some(ProfileApplyIntent::Cold(snapshot.probe_epoch))
         {
             return;
         }
@@ -4239,7 +4248,8 @@ impl Paw {
                             Message::SubscriptionRefreshedNotApplied
                         } else if was_active
                             || paw.desktop.as_ref().is_some_and(|desktop| {
-                                desktop.snapshot().profile.as_deref() == Some(saved.path().as_path())
+                                desktop.snapshot().profile.as_deref()
+                                    == Some(saved.path().as_path())
                             })
                         {
                             Message::SubscriptionRefreshedNotApplied
