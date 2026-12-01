@@ -30,11 +30,20 @@ impl Art {
 }
 
 pub(super) fn panel(art: Art, title: &'static str, detail: &'static str) -> Div {
+    themed_panel(LIGHT, art, title, detail)
+}
+
+pub(super) fn themed_panel(
+    palette: Palette,
+    art: Art,
+    title: &'static str,
+    detail: &'static str,
+) -> Div {
     div()
         .rounded_lg()
         .border_1()
-        .border_color(rgb(LINE))
-        .bg(rgb(SURFACE))
+        .border_color(rgb(palette.line))
+        .bg(rgb(palette.surface))
         .px_3()
         .py_3()
         .flex()
@@ -47,11 +56,11 @@ pub(super) fn panel(art: Art, title: &'static str, detail: &'static str) -> Div 
                 .flex_shrink_0()
                 .size(px(28.))
                 .rounded_md()
-                .bg(rgb(BG))
+                .bg(rgb(palette.canvas))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(line_icon(art.asset(), FAINT, 17.)),
+                .child(line_icon(art.asset(), palette.muted, 17.)),
         )
         .child(
             div()
@@ -61,7 +70,7 @@ pub(super) fn panel(art: Art, title: &'static str, detail: &'static str) -> Div 
                 .flex_col()
                 .gap_1()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(div().text_sm().text_color(rgb(FAINT)).child(detail)),
+                .child(div().text_sm().text_color(rgb(palette.muted)).child(detail)),
         )
 }
 

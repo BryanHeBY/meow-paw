@@ -159,7 +159,7 @@ not establish native Wayland, Windows, system-proxy, or TUN behavior.
 
 ### Opt-in dark appearance preview
 
-Launch with `meow-paw --dark-preview` to try the dark navigation, Home and
-Settings. Other pages and a few platform-specific controls still use their
-light panels for readable controls. This launch flag does not save a
+Launch with `meow-paw --dark-preview` to try dark navigation, Home,
+Settings, Proxies, Connections, and Logs. Other pages and some
+platform-specific controls continue using light panels. This launch flag does not save a
 preference or change the system appearance.

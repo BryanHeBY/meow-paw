@@ -338,3 +338,58 @@ fn opt_in_dark_preview_keeps_navigation_and_content_coherent(cx: &mut TestAppCon
         assert_eq!(paw.read(cx).content_palette().canvas, LIGHT.canvas);
     });
 }
+
+#[gpui_kit::test]
+fn dark_preview_keeps_active_proxy_and_telemetry_controls_reachable(cx: &mut TestAppContext) {
+    use meow_paw::{app::EngineStatus, engine::controller::Connection};
+    use std::sync::Arc;
+    extern crate gpui_kit as fixture_gpui;
+
+    cx.update(gpui_kit::init);
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Proxies, Locale::En),
+            false,
+            (crate::preferences::Preferences::default(), None),
+            window,
+            cx,
+        );
+        super::super::seed_proxy_fixture(&paw, cx);
+        paw.update(cx, |paw, cx| {
+            paw.set_dark_preview(true, cx);
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
+            paw.snapshot.connections = Some(Arc::new(vec![Connection {
+                id: "fixture".into(),
+                download: Some(1024),
+                ..Connection::default()
+            }]));
+        });
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    ui.simulate_resize(fixture_gpui::size(px(1008.), px(738.)));
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        assert!(window.try_find(("paw-dark-content", 1_usize)).is_some());
+        let node = window.find(fixture_gpui::SharedString::from("proxy:Daily Proxy:0"));
+        assert_eq!(node.role(), Some(fixture_gpui::Role::Button));
+        window.click(("paw-nav", Page::Connections as usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("paw-dark-content", 1_usize)).is_some());
+        assert!(
+            window
+                .try_find(("connection-row-download", 0_usize))
+                .is_some()
+        );
+        window.click(("paw-nav", Page::Logs as usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("paw-dark-content", 1_usize)).is_some());
+        assert!(
+            window
+                .try_find(("empty-state-art", super::super::EmptyArt::Waiting as usize))
+                .is_some()
+        );
+    });
+}

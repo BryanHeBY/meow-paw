@@ -628,13 +628,17 @@ fn log_match_ranges(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn highlighted_log_text(text: String, ranges: Vec<std::ops::Range<usize>>) -> StyledText {
-    StyledText::new(text).with_highlights(ranges.into_iter().map(|range| {
+fn highlighted_log_text(
+    palette: Palette,
+    text: String,
+    ranges: Vec<std::ops::Range<usize>>,
+) -> StyledText {
+    StyledText::new(text).with_highlights(ranges.into_iter().map(move |range| {
         (
             range,
             HighlightStyle {
-                color: Some(rgb(BLUE).into()),
-                background_color: Some(rgb(SOFT_BLUE).into()),
+                color: Some(rgb(palette.accent).into()),
+                background_color: Some(rgb(palette.accent_fill).into()),
                 ..Default::default()
             },
         )
@@ -1348,7 +1352,9 @@ impl Paw {
 
     fn content_palette(&self) -> Palette {
         match self.page {
-            Page::Overview | Page::Settings => self.chrome_palette(),
+            Page::Overview | Page::Settings | Page::Proxies | Page::Connections | Page::Logs => {
+                self.chrome_palette()
+            }
             _ => LIGHT,
         }
     }
@@ -1783,9 +1789,11 @@ impl Paw {
     }
 
     fn telemetry_placeholder(&self, title: Message, detail: Message) -> Div {
+        let palette = self.content_palette();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let (title, detail) = telemetry_status_copy(&self.snapshot).unwrap_or((title, detail));
-        empty_state_panel(
+        empty_state::themed_panel(
+            palette,
             match title {
                 Message::Applying | Message::OverviewStarting | Message::Stopping => {
                     EmptyArt::Waiting
@@ -2156,6 +2164,7 @@ impl Paw {
     }
 
     fn logs(&self, viewport: Pixels, cx: &mut Context<Self>) -> Div {
+        let palette = self.content_palette();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot)
             && let Some(history) = self.snapshot.logs.as_ref()
@@ -2254,8 +2263,8 @@ impl Paw {
                         .gap_2()
                         .child(chip(
                             self.locale.visible_log_count(visible.len(), entries.len()),
-                            BLUE,
-                            SOFT_BLUE,
+                            palette.accent,
+                            palette.accent_fill,
                         ))
                         .child(pause)
                         .child(order)
@@ -2265,12 +2274,12 @@ impl Paw {
                     panel.child(
                         div()
                             .text_sm()
-                            .text_color(rgb(FAINT))
+                            .text_color(rgb(palette.muted))
                             .child(self.locale.message(Message::LogsPausedCaption)),
                     )
                 })
                 .when_some(guidance, |panel, (title, detail)| {
-                    panel.child(telemetry_empty_state(title, detail))
+                    panel.child(telemetry_empty_state(palette, title, detail))
                 })
                 .when(
                     history.state() == meow_paw::app::LogStreamState::Unavailable,
@@ -2315,7 +2324,8 @@ impl Paw {
                     .child(level_filters),
             );
             if entries.is_empty() && (paused || guidance.is_none()) {
-                return panel.child(empty_state_panel(
+                return panel.child(empty_state::themed_panel(
+                    palette,
                     if paused {
                         EmptyArt::NoTelemetry
                     } else {
@@ -2337,7 +2347,8 @@ impl Paw {
                 return panel;
             }
             if visible.is_empty() {
-                return panel.child(empty_state_panel(
+                return panel.child(empty_state::themed_panel(
+                    palette,
                     EmptyArt::NoMatches,
                     self.locale.message(Message::NoMatchingLogs),
                     self.locale.message(Message::LogFilterDetail),
@@ -2345,12 +2356,18 @@ impl Paw {
             }
             let stacked = stack_log_entry_metadata(viewport);
             let query = query.trim().to_lowercase();
-            return panel.child(card().children(visible.into_iter().enumerate().map(
-                |(index, entry)| {
+            return panel.child(themed_card(palette).children(
+                visible.into_iter().enumerate().map(|(index, entry)| {
                     let color = match entry.level.as_str() {
-                        "error" => 0xa83a33,
-                        "warn" => STREAM_UP,
-                        _ => BLUE,
+                        "error" => {
+                            if palette == LIGHT {
+                                0xa83a33
+                            } else {
+                                palette.error
+                            }
+                        }
+                        "warn" => palette.up,
+                        _ => palette.accent,
                     };
                     let [time_matches, level_matches, message_matches] =
                         log_match_ranges(entry, &query);
@@ -2366,8 +2383,12 @@ impl Paw {
                             div()
                                 .when(!stacked, |time| time.w(px(70.)))
                                 .text_sm()
-                                .text_color(rgb(FAINT))
-                                .child(highlighted_log_text(entry.time.clone(), time_matches)),
+                                .text_color(rgb(palette.muted))
+                                .child(highlighted_log_text(
+                                    palette,
+                                    entry.time.clone(),
+                                    time_matches,
+                                )),
                         )
                         .child(
                             div()
@@ -2378,8 +2399,12 @@ impl Paw {
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(color))
-                                .bg(rgb(BG))
-                                .child(highlighted_log_text(entry.level.clone(), level_matches)),
+                                .bg(rgb(palette.canvas))
+                                .child(highlighted_log_text(
+                                    palette,
+                                    entry.level.clone(),
+                                    level_matches,
+                                )),
                         );
                     let message = div()
                         .id(("log-entry-message", index))
@@ -2388,7 +2413,11 @@ impl Paw {
                         .when(stacked, |message| message.w_full())
                         .when(!stacked, |message| message.flex_1())
                         .text_sm()
-                        .child(highlighted_log_text(entry.message.clone(), message_matches));
+                        .child(highlighted_log_text(
+                            palette,
+                            entry.message.clone(),
+                            message_matches,
+                        ));
                     div()
                         .flex()
                         .items_start()
@@ -2396,16 +2425,17 @@ impl Paw {
                         .when(!stacked, |row| row.gap_2())
                         .py_1()
                         .border_b_1()
-                        .border_color(rgb(LINE))
+                        .border_color(rgb(palette.line))
                         .child(metadata)
                         .child(message)
-                },
-            )));
+                }),
+            ));
         }
         let _ = (viewport, cx);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot) {
-            return empty_state_panel(
+            return empty_state::themed_panel(
+                palette,
                 EmptyArt::Waiting,
                 self.locale.message(Message::WaitingForLogs),
                 self.locale.message(Message::WaitingForLogsDetail),
@@ -4716,6 +4746,7 @@ impl Paw {
         navigator: &mut Option<Div>,
         header_tools: &mut Option<Div>,
     ) -> Div {
+        let palette = self.content_palette();
         #[cfg(any(target_os = "linux", windows))]
         let locate_route = self.take_route_locator(cx);
         #[cfg(any(target_os = "linux", windows))]
@@ -4972,8 +5003,8 @@ impl Paw {
                     let heading = div()
                         .rounded_lg()
                         .border_1()
-                        .border_color(rgb(LINE))
-                        .bg(rgb(SURFACE))
+                        .border_color(rgb(palette.line))
+                        .bg(rgb(palette.surface))
                         .px_3()
                         .py_2()
                         .id(SharedString::from(format!("group:{name}")))
@@ -4985,7 +5016,7 @@ impl Paw {
                         .gap_2()
                         .when(expandable && query.is_empty(), |row| {
                             row.cursor_pointer()
-                                .hover(|style| style.bg(rgb(0xf6f9ff)))
+                                .hover(move |style| style.bg(rgb(if palette == LIGHT { 0xf6f9ff } else { palette.accent_fill })))
                                 .on_click(cx.listener(move |paw, _, _, cx| {
                                     paw.toggle_proxy_group(&toggle);
                                     cx.notify();
@@ -4998,8 +5029,8 @@ impl Paw {
                                 .child(div().font_weight(FontWeight::BOLD).truncate().child(name.clone()))
                                 .child(
                                     div().flex().items_center().gap_2().min_w_0()
-                                        .child(route_type_badge(&group.kind))
-                                        .child(div().min_w_0().truncate().text_xs().text_color(rgb(FAINT))
+                                        .child(route_type_badge(palette, &group.kind))
+                                        .child(div().min_w_0().truncate().text_xs().text_color(rgb(palette.muted))
                                             .child(group.now.clone().unwrap_or_else(|| localized_proxy_tool(self.locale, "No active route", "没有当前线路").into()))),
                                 ),
                         )
@@ -5012,8 +5043,8 @@ impl Paw {
                                 .child(proxy_tool_slot("details", name, detail_label, detail_button))
                                 .child(proxy_tool_slot("filter", name, filter_label, filter_button))
                                 .child(div().h(px(26.)).w(px(30.)).flex().items_center().justify_center()
-                                    .child(div().rounded_full().bg(rgb(SOFT_BLUE)).px_2().py_1()
-                                        .text_xs().text_color(rgb(BLUE))
+                                    .child(div().rounded_full().bg(rgb(palette.accent_fill)).px_2().py_1()
+                                        .text_xs().text_color(rgb(palette.accent))
                                         .child(if group_filter.is_empty() {
                                             route_count.to_string()
                                         } else {
@@ -5027,7 +5058,7 @@ impl Paw {
                         let field = tools.open?;
                         let state = tools.input(field)?;
                         Some(div().flex().items_center().gap_2()
-                            .child(div().flex_shrink_0().text_xs().text_color(rgb(FAINT)).child(field.label(self.locale)))
+                            .child(div().flex_shrink_0().text_xs().text_color(rgb(palette.muted)).child(field.label(self.locale)))
                             .child(div().flex_1().min_w_0().child(Input::new(&state.input).cleanable(true))))
                     });
                     let mutable = !self.snapshot.inventory_stale
@@ -5049,7 +5080,7 @@ impl Paw {
                                             .px_3()
                                             .py_2()
                                             .text_sm()
-                                            .text_color(rgb(FAINT))
+                                            .text_color(rgb(palette.muted))
                                             .child(self.locale.message(Message::NoCandidateRoutes)),
                                     );
                                 }
@@ -5072,7 +5103,7 @@ impl Paw {
                                                 )
                                             })
                                             .count();
-                                        let summary = div().text_xs().text_color(rgb(FAINT)).child(
+                                        let summary = div().text_xs().text_color(rgb(palette.muted)).child(
                                             format!(
                                                 "{done}/{} · {}",
                                                 g.results.rows().len(),
@@ -5115,7 +5146,7 @@ impl Paw {
                                                     .justify_between()
                                                     .gap_1()
                                                     .text_xs()
-                                                    .text_color(rgb(FAINT))
+                                                    .text_color(rgb(palette.muted))
                                                     .child(target.name.clone())
                                                     .child(text)
                                             },
@@ -5125,7 +5156,7 @@ impl Paw {
                                     .flex()
                                     .flex_col()
                                     .gap_2()
-                                    .when(comparison.is_some(), |rows| rows.child(comparison_panel))
+                                    .when(comparison.is_some(), |rows| rows.child(light_control_panel(palette, comparison_panel)))
                                     .children(members.chunks(columns).map(|pair| {
                                         let row = div().flex().gap_2().children(pair.iter().map(
                                             |&(index, member)| {
@@ -5207,11 +5238,17 @@ impl Paw {
                                                     .items_center()
                                                     .justify_between()
                                                     .gap_2()
-                                                    .focus_visible(|style| style.bg(rgb(0xd8e7ff)))
+                                                    .focus_visible(move |style| {
+                                                        if palette == LIGHT {
+                                                            style.bg(rgb(0xd8e7ff))
+                                                        } else {
+                                                            style.bg(rgb(palette.accent_fill)).border_1().border_color(rgb(palette.focus))
+                                                        }
+                                                    })
                                                     .when(mutable && !selected, |button| {
                                                         button
                                                             .cursor_pointer()
-                                                            .hover(|style| style.bg(rgb(0xf0f5ff)))
+                                                            .hover(move |style| style.bg(rgb(if palette == LIGHT { 0xf0f5ff } else { palette.accent_fill })))
                                                             .on_click(cx.listener(
                                                                 move |this, _, _, cx| {
                                                                     this.error = this
@@ -5244,7 +5281,7 @@ impl Paw {
                                                                             "proxy-selected-mark:{name}:{index}"
                                                                         )))
                                                                         .test_support().flex_shrink_0()
-                                                                        .child(line_icon("icons/circle-check.svg", BLUE, 12.)),
+                                                                        .child(line_icon("icons/circle-check.svg", palette.accent, 12.)),
                                                                     ))
                                                                     .child(div().min_w_0().text_sm().truncate()
                                                                         .child(member.to_owned())),
@@ -5252,10 +5289,10 @@ impl Paw {
                                                             .when_some(details.filter(|_| !hide_details), |detail, details| {
                                                                 detail.child(div().mt(px(3.)).flex().items_center().gap_1().min_w_0()
                                                                     .when_some(details.current, |row, current| {
-                                                                        row.child(div().min_w_0().truncate().text_xs().text_color(rgb(FAINT)).child(current.to_owned()))
+                                                                        row.child(div().min_w_0().truncate().text_xs().text_color(rgb(palette.muted)).child(current.to_owned()))
                                                                     })
-                                                                    .child(route_type_badge(details.kind))
-                                                                    .when(details.udp, |row| row.child(route_type_badge("UDP"))))
+                                                                    .child(route_type_badge(palette, details.kind))
+                                                                    .when(details.udp, |row| row.child(route_type_badge(palette, "UDP"))))
                                                             }),
                                                     )
                                                     .when_some(indicator, |el, (text, source, measured_ms)| {
@@ -5281,7 +5318,7 @@ impl Paw {
                                                                 .min_w_0()
                                                                 .truncate()
                                                                 .text_xs()
-                                                                .text_color(rgb(proxy_feedback_color(measured_ms)))
+                                                                .text_color(rgb(if palette == LIGHT { proxy_feedback_color(measured_ms) } else { match measured_ms { Some(1..=249) => palette.good, Some(250..=399) => palette.accent, Some(400..) => palette.up, _ => palette.muted } }))
                                                                 .child(text),
                                                         )
                                                     });
@@ -5300,14 +5337,14 @@ impl Paw {
                                                     .border_1()
                                                     .border_l(px(3.))
                                                     .border_color(rgb(if selected {
-                                                        BLUE
+                                                        palette.accent
                                                     } else {
-                                                        LINE
+                                                        palette.line
                                                     }))
                                                     .bg(rgb(if selected {
-                                                        SOFT_BLUE
+                                                        palette.accent_fill
                                                     } else {
-                                                        SURFACE
+                                                        palette.surface
                                                     }))
                                                     .when(selected, |card| {
                                                         card.anchor_scroll(route_anchor.clone())
@@ -5395,11 +5432,11 @@ impl Paw {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(FAINT))
+                        .text_color(rgb(palette.muted))
                         .child(self.locale.message(Message::LatencyTestDescription)),
                 )
                 .child(Input::new(&self.probe_url).cleanable(true))
-                .child(div().text_xs().text_color(rgb(FAINT)).child(match self.locale {
+                .child(div().text_xs().text_color(rgb(palette.muted)).child(match self.locale {
                     Locale::En => "Comparison is opt-in and tests each eligible node once; unknown or ambiguous nodes are omitted. Node health probes may change an automatic route’s effective choice.",
                     Locale::ZhCn => "比较需手动启动，每个符合条件的节点测试一次；未知或有歧义的节点会被跳过。节点健康检测可能改变自动路由的实际选择。",
                 }))
@@ -5435,13 +5472,13 @@ impl Paw {
                     page.child(self.proxy_search_row(count, !query.is_empty(), cx))
                 })
                 .when_some(self.snapshot.refreshing_provider.as_ref(), |page, name| {
-                    page.child(div().text_sm().text_color(rgb(FAINT)).child(format!(
+                    page.child(div().text_sm().text_color(rgb(palette.muted)).child(format!(
                         "{} {name}",
                         self.locale.message(Message::ProviderRefreshing),
                     )))
                 })
                 .when(self.snapshot.inventory_stale || inventory.provider_error.is_some(), |page| {
-                    page.child(div().text_sm().text_color(rgb(FAINT)).child(
+                    page.child(div().text_sm().text_color(rgb(palette.muted)).child(
                         match (self.snapshot.inventory_stale, self.locale) {
                             (true, Locale::En) => "Route and provider data may be stale; route selection, node tests and provider refresh are disabled.",
                             (true, Locale::ZhCn) => "路线和提供者数据可能已过期；路线选择、节点测试和提供者刷新已停用。",
@@ -5452,9 +5489,15 @@ impl Paw {
                 })
                 .when(self.proxy_probe_settings_open, |page| page.child(probe_settings()));
             return if self.snapshot.apply_pending() {
-                page.child(proxy_apply_pending(self.locale))
+                page.child(light_control_panel(
+                    palette,
+                    proxy_apply_pending(self.locale),
+                ))
             } else if proxy_direct_active(&self.snapshot) {
-                page.child(direct_proxy_explanation(self.locale))
+                page.child(light_control_panel(
+                    palette,
+                    direct_proxy_explanation(self.locale),
+                ))
             } else if groups.is_empty()
                 && self.snapshot.mode == Some(meow_paw::engine::controller::RoutingMode::Direct)
             {
@@ -5471,13 +5514,15 @@ impl Paw {
                         Message::ProxyRoutesWaitingDetail,
                     )
                 };
-                page.child(empty_state_panel(
+                page.child(empty_state::themed_panel(
+                    palette,
                     art,
                     self.locale.message(title),
                     self.locale.message(detail),
                 ))
             } else if groups.is_empty() {
-                page.child(empty_state_panel(
+                page.child(empty_state::themed_panel(
+                    palette,
                     EmptyArt::NoMatches,
                     self.locale.message(Message::NoMatchingGroups),
                     self.locale.message(Message::TryAnotherRoute),
@@ -5488,20 +5533,21 @@ impl Paw {
         }
         #[cfg(target_os = "macos")]
         if let Some(page) = self.macos_proxy_routes(cx) {
-            return page;
+            return light_control_panel(palette, page);
         }
         let _ = (window, cx, navigator, header_tools);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if self.snapshot.apply_pending() {
-            return proxy_apply_pending(self.locale);
+            return light_control_panel(palette, proxy_apply_pending(self.locale));
         }
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if proxy_direct_active(&self.snapshot) {
-            return direct_proxy_explanation(self.locale);
+            return light_control_panel(palette, direct_proxy_explanation(self.locale));
         }
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some((title, detail)) = proxy_missing_inventory_messages(&self.snapshot) {
-            return empty_state_panel(
+            return empty_state::themed_panel(
+                palette,
                 if title == Message::ProxyRoutesWaiting {
                     EmptyArt::Waiting
                 } else {
@@ -5511,7 +5557,8 @@ impl Paw {
                 self.locale.message(detail),
             );
         }
-        empty_state_panel(
+        empty_state::themed_panel(
+            palette,
             EmptyArt::NoRoutes,
             self.locale.message(Message::NoProxyGroups),
             self.locale.message(Message::StartToViewGroups),
@@ -5561,6 +5608,7 @@ impl Paw {
     }
 
     fn connections(&self, viewport: Pixels, cx: &mut Context<Self>) -> Div {
+        let palette = self.content_palette();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot) {
             let active_label = self.locale.message(Message::ActiveTab);
@@ -5630,12 +5678,15 @@ impl Paw {
             } else if let Some(list) = &self.snapshot.connections {
                 list.iter().map(|row| (None, row)).collect()
             } else {
-                return page.child(toolbar.child(tabs)).child(empty_state_panel(
-                    EmptyArt::Unavailable,
-                    self.locale.message(Message::LiveConnectionsUnavailable),
-                    self.locale
-                        .message(Message::LiveConnectionsUnavailableDetail),
-                ));
+                return page
+                    .child(toolbar.child(tabs))
+                    .child(empty_state::themed_panel(
+                        palette,
+                        EmptyArt::Unavailable,
+                        self.locale.message(Message::LiveConnectionsUnavailable),
+                        self.locale
+                            .message(Message::LiveConnectionsUnavailableDetail),
+                    ));
             };
             let value = self.connection_filter.read(cx).value();
             let query = value.trim().to_lowercase();
@@ -5709,7 +5760,7 @@ impl Paw {
                 .items_center()
                 .gap_2()
                 .when_some(filtered_count, |toolbar, count| {
-                    toolbar.child(chip(count, BLUE, SOFT_BLUE))
+                    toolbar.child(chip(count, palette.accent, palette.accent_fill))
                 })
                 .child(protocol)
                 .child(order);
@@ -5721,7 +5772,7 @@ impl Paw {
                         && self.connection_protocol != ConnectionProtocol::All
                         && !self.closed_connections_open,
                     |toolbar| {
-                        toolbar.child(div().text_xs().text_color(rgb(FAINT)).child(
+                        toolbar.child(div().text_xs().text_color(rgb(palette.muted)).child(
                             match self.locale {
                                 Locale::En => {
                                     "Enter a search to review closing matching connections."
@@ -5732,7 +5783,7 @@ impl Paw {
                     },
                 )
                 .children(self.matching_close_action(&query, &results, cx));
-            let layout = connection_table::Layout::for_viewport(viewport);
+            let layout = connection_table::Layout::for_viewport(viewport).with_palette(palette);
             let selected_index = self.connection_detail.as_ref().and_then(|selection| {
                 detail_row_index(selection, &self.snapshot, self.closed_connections_open)
             });
@@ -5745,7 +5796,8 @@ impl Paw {
             let table = if results.is_empty() {
                 let (title, detail) =
                     connection_empty_messages(self.closed_connections_open, rows.len());
-                empty_state_panel(
+                empty_state::themed_panel(
+                    palette,
                     if rows.is_empty() {
                         EmptyArt::NoTelemetry
                     } else {
@@ -5755,7 +5807,7 @@ impl Paw {
                     self.locale.message(detail),
                 )
             } else {
-                card()
+                themed_card(palette)
                     .p_0()
                     .children(layout.header(self.locale, self.closed_connections_open))
                     .children(results.into_iter().map(|row| {
@@ -5842,23 +5894,26 @@ impl Paw {
                                     cx.notify();
                                 },
                             ));
-                            item = item.child(connection_detail_area(
+                            item = item.child(light_control_panel(palette, connection_detail_area(
                                 c,
                                 &destination,
                                 &route,
                                 self.closed_connections_open,
                                 self.locale,
                                 close,
-                            ));
+                            )));
                         }
                         item
                     }))
             };
             return page
                 .child(toolbar)
-                .children(self.matching_close_panel(cx))
+                .children(
+                    self.matching_close_panel(cx)
+                        .map(|panel| light_control_panel(palette, div().child(panel))),
+                )
                 .when(self.closed_connections_open, |page| {
-                    page.child(div().text_sm().text_color(rgb(FAINT)).child(
+                    page.child(div().text_sm().text_color(rgb(palette.muted)).child(
                         self.locale.closed_connection_history_detail(
                             meow_paw::app::CLOSED_CONNECTION_LIMIT,
                         ),
@@ -7254,7 +7309,11 @@ impl Render for Paw {
                                                     self.dark_preview
                                                         && matches!(
                                                             self.page,
-                                                            Page::Overview | Page::Settings
+                                                            Page::Overview
+                                                                | Page::Settings
+                                                                | Page::Proxies
+                                                                | Page::Connections
+                                                                | Page::Logs
                                                         ),
                                                 ),
                                             ))
@@ -7333,6 +7392,23 @@ fn profile_card_border(confirmed_running: bool, applying: bool, next_start: bool
         BLUE
     } else {
         LINE
+    }
+}
+
+// Reuse the same card geometry while replacing semantic colors explicitly.
+fn themed_card(palette: Palette) -> Div {
+    card()
+        .border_color(rgb(palette.line))
+        .bg(rgb(palette.surface))
+        .text_color(rgb(palette.text))
+}
+
+// Unmigrated platform-specific editors retain their proven light contrast.
+fn light_control_panel(palette: Palette, panel: Div) -> Div {
+    if palette == LIGHT {
+        panel
+    } else {
+        panel.bg(rgb(LIGHT.surface)).text_color(rgb(LIGHT.text))
     }
 }
 
@@ -7659,15 +7735,15 @@ fn rule_empty_copy(total: usize) -> (Message, Message) {
     }
 }
 
-fn telemetry_empty_state(title: &'static str, detail: &'static str) -> Div {
-    card()
+fn telemetry_empty_state(palette: Palette, title: &'static str, detail: &'static str) -> Div {
+    themed_card(palette)
         .flex()
         .flex_col()
         .gap_1()
         .px_3()
         .py_3()
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-        .child(div().text_sm().text_color(rgb(FAINT)).child(detail))
+        .child(div().text_sm().text_color(rgb(palette.muted)).child(detail))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -8044,18 +8120,18 @@ fn route_grid_track() -> Div {
 }
 
 #[cfg(any(target_os = "linux", windows))]
-fn route_type_badge(kind: &str) -> Div {
+fn route_type_badge(palette: Palette, kind: &str) -> Div {
     div().flex().child(
         div()
             .min_w_0()
             .truncate()
             .rounded_sm()
             .border_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(palette.line))
             .px_1()
             .text_size(px(10.))
             .line_height(px(14.))
-            .text_color(rgb(FAINT))
+            .text_color(rgb(palette.muted))
             .child(kind.to_owned()),
     )
 }

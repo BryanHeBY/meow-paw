@@ -10,13 +10,20 @@ const TWO_LINE_BELOW: f32 = 960.;
 
 pub(super) struct Layout {
     wide: bool,
+    palette: Palette,
 }
 
 impl Layout {
     pub(super) fn for_viewport(viewport: Pixels) -> Self {
         Self {
             wide: viewport >= px(TWO_LINE_BELOW),
+            palette: LIGHT,
         }
+    }
+
+    pub(super) fn with_palette(mut self, palette: Palette) -> Self {
+        self.palette = palette;
+        self
     }
 
     pub(super) fn header(&self, locale: Locale, closed: bool) -> Option<Div> {
@@ -27,9 +34,11 @@ impl Layout {
                 Message::RuleColumn,
                 Message::ConnectionTransfersColumn,
             ]
-            .map(|message| section_label(locale.message(message)));
-            row_base().bg(rgb(CHROME)).child(
-                desktop_tracks(cells, div().into_any_element(), closed)
+            .map(|message| {
+                section_label(locale.message(message)).text_color(rgb(self.palette.muted))
+            });
+            row_base(self.palette).bg(rgb(self.palette.chrome)).child(
+                desktop_tracks(self.palette, cells, div().into_any_element(), closed)
                     .id("connections-column-headings")
                     .test_support(),
             )
@@ -44,13 +53,18 @@ impl Layout {
         locale: Locale,
     ) -> Div {
         if self.wide {
-            return row_base().child(desktop_tracks(cells, actions, closed));
+            return row_base(self.palette).child(desktop_tracks(
+                self.palette,
+                cells,
+                actions,
+                closed,
+            ));
         }
 
         let [destination, route, rule, transfers] = cells;
         // Keep the actionable first line separate at narrow sizes. All
         // original columns remain visible on the compact second line.
-        row_base()
+        row_base(self.palette)
             .flex()
             .flex_col()
             .gap_1()
@@ -67,15 +81,16 @@ impl Layout {
                     .flex()
                     .gap(px(GAP))
                     .child(weighted(
-                        compact_field(locale.message(Message::RouteColumn), route),
+                        compact_field(self.palette, locale.message(Message::RouteColumn), route),
                         2.,
                     ))
                     .child(weighted(
-                        compact_field(locale.message(Message::RuleColumn), rule),
+                        compact_field(self.palette, locale.message(Message::RuleColumn), rule),
                         1.,
                     ))
                     .child(
                         compact_field(
+                            self.palette,
                             locale.message(Message::ConnectionTransfersColumn),
                             transfers,
                         )
@@ -100,7 +115,11 @@ impl Layout {
                 .text_xs()
                 .min_w_0()
                 .truncate()
-                .text_color(rgb(if value.is_some() { ink } else { FAINT }))
+                .text_color(rgb(if value.is_some() {
+                    ink
+                } else {
+                    self.palette.muted
+                }))
                 .child(text.clone().test_text(text))
         };
         if let Some(rate) = live_rate {
@@ -118,23 +137,23 @@ impl Layout {
                 "connection-row-download",
                 "↓",
                 connection.download,
-                STREAM_DOWN,
+                self.palette.down,
             ))
             .child(direction(
                 "connection-row-upload",
                 "↑",
                 connection.upload,
-                STREAM_UP,
+                self.palette.up,
             ))
     }
 }
 
-fn row_base() -> Div {
+fn row_base(palette: Palette) -> Div {
     div()
         .px_3()
         .py_1()
         .border_b_1()
-        .border_color(rgb(LINE))
+        .border_color(rgb(palette.line))
         .text_sm()
 }
 
@@ -150,6 +169,7 @@ fn actions_slot(actions: AnyElement, closed: bool) -> Div {
 }
 
 fn desktop_tracks(
+    palette: Palette,
     [destination, route, rule, transfers]: [Div; 4],
     actions: AnyElement,
     closed: bool,
@@ -159,18 +179,18 @@ fn desktop_tracks(
         .gap(px(GAP))
         .items_center()
         .child(weighted(destination, 2.))
-        .child(weighted(route.text_color(rgb(FAINT)), 2.))
-        .child(weighted(rule.text_color(rgb(FAINT)), 1.))
+        .child(weighted(route.text_color(rgb(palette.muted)), 2.))
+        .child(weighted(rule.text_color(rgb(palette.muted)), 1.))
         .child(transfers.w(px(TRANSFER_WIDTH)).flex_shrink_0().text_right())
         .child(actions_slot(actions, closed))
 }
 
-fn compact_field(title: &'static str, content: Div) -> Div {
+fn compact_field(palette: Palette, title: &'static str, content: Div) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(px(2.))
-        .text_color(rgb(FAINT))
+        .text_color(rgb(palette.muted))
         .child(div().text_xs().truncate().child(title))
         .child(content)
 }
