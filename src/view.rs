@@ -1310,7 +1310,8 @@ impl Paw {
                 self.pending_start_epoch = None;
             }
             if self.snapshot.revision != snap.revision {
-                if let Some(path) = self.first_import_start.as_deref()
+                if self.pending_start_epoch.is_none()
+                    && let Some(path) = self.first_import_start.as_deref()
                     && let Some(notice) = first_import_start_result(path, &snap)
                 {
                     self.first_import_start = None;
