@@ -102,6 +102,21 @@ pub struct Traffic {
     pub down_total: u64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct MemoryUsage {
+    pub inuse: u64,
+    #[serde(default)]
+    pub oslimit: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct CoreVersion {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub meta: bool,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Connection {
     pub id: String,
@@ -529,10 +544,12 @@ impl Controller {
         read_log_frames(&mut reader, &mut sink, &cancelled)
     }
 
-    pub fn traffic(&self) -> Result<Traffic, ControllerError> {
-        // This endpoint is an open NDJSON stream in Meow 0.29; do not
-        // read the whole body to EOF to sample one frame.
-        let url = self.endpoint(&["traffic"]);
+    fn sample_ndjson_frame<T: DeserializeOwned>(
+        &self,
+        parts: &[&str],
+    ) -> Result<T, ControllerError> {
+        // Streaming telemetry endpoints stay open; read only the first frame.
+        let url = self.endpoint(parts);
         let mut request = self.agent.get(url.as_str());
         if !self.secret.is_empty() {
             request = request.header("Authorization", format!("Bearer {}", self.secret));
@@ -547,6 +564,28 @@ impl Controller {
             .read_until(b'\n', &mut frame)
             .map_err(|_| ControllerError::Unreachable)?;
         serde_json::from_slice(&frame).map_err(|_| ControllerError::InvalidResponse)
+    }
+
+    pub fn traffic(&self) -> Result<Traffic, ControllerError> {
+        self.sample_ndjson_frame(&["traffic"])
+    }
+
+    pub fn memory(&self) -> Result<MemoryUsage, ControllerError> {
+        self.sample_ndjson_frame(&["memory"])
+    }
+
+    pub fn version(&self) -> Result<CoreVersion, ControllerError> {
+        let mut info: CoreVersion = self.get(self.endpoint(&["version"]))?;
+        let trimmed = info.version.trim();
+        if trimmed.is_empty()
+            || trimmed.chars().count() > 64
+            || trimmed.chars().any(char::is_control)
+        {
+            info.version.clear();
+        } else {
+            info.version = trimmed.to_owned();
+        }
+        Ok(info)
     }
 
     pub fn close_connection(&self, id: &str) -> Result<(), ControllerError> {
@@ -1056,6 +1095,37 @@ mod tests {
             .unwrap(),
             42
         );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn reads_memory_frame_and_sanitized_core_version() {
+        let (c, worker) = fixture(vec![
+            ("GET /memory HTTP/", "{\"inuse\":12582912,\"oslimit\":0}\n"),
+            (
+                "GET /version HTTP/",
+                r#"{"version":" meow 0.29.1 ","meta":true}"#,
+            ),
+            (
+                "GET /version HTTP/",
+                r#"{"version":"bad\nversion","meta":false}"#,
+            ),
+        ]);
+        assert_eq!(
+            c.memory().unwrap(),
+            MemoryUsage {
+                inuse: 12_582_912,
+                oslimit: 0,
+            }
+        );
+        assert_eq!(
+            c.version().unwrap(),
+            CoreVersion {
+                version: "meow 0.29.1".into(),
+                meta: true,
+            }
+        );
+        assert_eq!(c.version().unwrap().version, "");
         worker.join().unwrap();
     }
 }

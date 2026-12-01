@@ -426,10 +426,13 @@ impl Paw {
         let palette = self.content_palette();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot) {
-            use meow_paw::app::TRAFFIC_WINDOW_SECS;
-            let samples: Vec<_> = self.snapshot.traffic_history.recent().collect();
+            const DEFAULT_WINDOW_SECS: usize = 40;
+            let samples = self
+                .snapshot
+                .traffic_history
+                .recent_window(DEFAULT_WINDOW_SECS);
             if let Some((peak, bars)) = traffic_bars(&samples, height) {
-                let pad = TRAFFIC_WINDOW_SECS.saturating_sub(bars.len());
+                let pad = DEFAULT_WINDOW_SECS.saturating_sub(bars.len());
                 let columns = std::iter::repeat_n(None, pad).chain(bars).map(|sample| {
                     let column = div().flex_1().flex().items_end().gap(px(1.)).h_full();
                     match sample {
@@ -470,7 +473,7 @@ impl Paw {
                             .text_color(rgb(palette.muted))
                             .child(
                                 self.locale
-                                    .traffic_chart_history(TRAFFIC_WINDOW_SECS.saturating_sub(1)),
+                                    .traffic_chart_history(DEFAULT_WINDOW_SECS.saturating_sub(1)),
                             )
                             .child(
                                 self.locale
@@ -485,6 +488,16 @@ impl Paw {
             .text_xs()
             .text_color(rgb(palette.muted))
             .child(self.locale.message(Message::TrafficNoSamples))
+    }
+
+    pub(in crate::view) fn memory_usage_text(&self) -> Option<String> {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if active_telemetry(&self.snapshot)
+            && let Some(memory) = self.snapshot.memory
+        {
+            return Some(bytes(memory.inuse));
+        }
+        None
     }
 
     pub(in crate::view) fn traffic(&self) -> (String, String, String) {

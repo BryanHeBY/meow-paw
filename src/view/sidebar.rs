@@ -145,17 +145,21 @@ impl Paw {
     fn sidebar_graph(&self, palette: Palette) -> Option<AnyElement> {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
+            const SIDEBAR_WINDOW_SECS: usize = 40;
             if !active_telemetry(&self.snapshot) {
                 return None;
             }
-            let samples: Vec<_> = self.snapshot.traffic_history.recent().collect();
+            let samples = self
+                .snapshot
+                .traffic_history
+                .recent_window(SIDEBAR_WINDOW_SECS);
             let peak = samples
                 .iter()
                 .flatten()
                 .map(|s| s.up.max(s.down))
                 .max()?
                 .max(1);
-            let window_size = meow_paw::app::TRAFFIC_WINDOW_SECS;
+            let window_size = SIDEBAR_WINDOW_SECS;
             let graph = canvas(
                 |_, _, _| (),
                 move |bounds, _, window, _| {
@@ -253,7 +257,16 @@ impl Paw {
                             self.locale.message(Message::Download),
                             down,
                             palette.down,
-                        )),
+                        ))
+                        .when_some(self.memory_usage_text(), |panel, memory| {
+                            panel.child(sidebar_rate(
+                                palette,
+                                "icons/gauge.svg",
+                                self.locale.message(Message::Memory),
+                                memory,
+                                palette.muted,
+                            ))
+                        }),
                 )
             })
     }

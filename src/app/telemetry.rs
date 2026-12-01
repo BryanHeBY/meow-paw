@@ -1,7 +1,7 @@
 //! Read-only polling must not delay the controller owner or its Stop path.
 
 use super::{Snapshot, TrafficRate, retain_inventory};
-use crate::engine::controller::{Connection, Controller, Inventory, Traffic};
+use crate::engine::controller::{Connection, Controller, Inventory, MemoryUsage, Traffic};
 use std::{
     io,
     sync::{
@@ -175,6 +175,7 @@ struct Sample {
     inventory: Option<Arc<Inventory>>,
     connections: Option<Arc<Vec<Connection>>>,
     traffic: Option<Traffic>,
+    memory: Option<MemoryUsage>,
 }
 
 impl Sample {
@@ -184,6 +185,7 @@ impl Sample {
             || controller.inventory().ok().map(Arc::new),
             || controller.connections().ok().map(Arc::new),
             || controller.traffic().ok(),
+            || controller.memory().ok(),
         )
     }
 
@@ -192,6 +194,7 @@ impl Sample {
         inventory: impl FnOnce() -> Option<Arc<Inventory>>,
         connections: impl FnOnce() -> Option<Arc<Vec<Connection>>>,
         traffic: impl FnOnce() -> Option<Traffic>,
+        memory: impl FnOnce() -> Option<MemoryUsage>,
     ) -> Option<Self> {
         let valid = || !invalidated.load(Ordering::Acquire);
         if !valid() {
@@ -206,11 +209,16 @@ impl Sample {
             return None;
         }
         let traffic = traffic();
+        if !valid() {
+            return None;
+        }
+        let memory = memory();
         valid().then(|| Self {
             at: Instant::now(),
             inventory,
             connections,
             traffic,
+            memory,
         })
     }
 
@@ -220,9 +228,11 @@ impl Sample {
             inventory,
             connections,
             traffic,
+            memory,
         } = self;
         snapshot.last_update =
-            (inventory.is_some() || connections.is_some() || traffic.is_some()).then_some(at);
+            (inventory.is_some() || connections.is_some() || traffic.is_some() || memory.is_some())
+                .then_some(at);
         snapshot.traffic_history.record(
             at,
             traffic.as_ref().map(|t| TrafficRate {
@@ -248,6 +258,7 @@ impl Sample {
         snapshot.connection_sample_at = connections.as_ref().map(|_| at);
         snapshot.connections = connections;
         snapshot.traffic = traffic;
+        snapshot.memory = memory;
         snapshot.revision = snapshot.revision.wrapping_add(1);
     }
 }
@@ -389,6 +400,7 @@ mod tests {
                     .insert("new group".into(), Proxy::default());
                 Some(Arc::new(inventory))
             },
+            || None,
             || None,
             || None,
         );

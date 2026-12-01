@@ -66,7 +66,7 @@ fn start_failure(error: &io::Error) -> EngineStatus {
     }
 }
 
-pub const TRAFFIC_WINDOW_SECS: usize = 40;
+pub const TRAFFIC_WINDOW_SECS: usize = 600;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TrafficRate {
@@ -85,6 +85,12 @@ pub struct TrafficHistory {
 impl TrafficHistory {
     pub fn recent(&self) -> impl ExactSizeIterator<Item = Option<TrafficRate>> + '_ {
         self.entries.iter().copied()
+    }
+
+    pub fn recent_window(&self, seconds: usize) -> Vec<Option<TrafficRate>> {
+        let len = self.entries.len();
+        let start = len.saturating_sub(seconds);
+        self.entries.iter().skip(start).copied().collect()
     }
 
     fn record(&mut self, now: Instant, traffic: Option<TrafficRate>) {
@@ -553,6 +559,9 @@ pub struct Snapshot {
     pub rule_provider_refresh: RuleProviderRefresh,
     pub logs: Option<LogHistory>,
     pub traffic: Option<Traffic>,
+    pub memory: Option<crate::engine::controller::MemoryUsage>,
+    pub core_version: Option<String>,
+    pub started_at: Option<Instant>,
     pub traffic_history: TrafficHistory,
     pub connections: Option<Arc<Vec<Connection>>>,
     connection_sample_at: Option<Instant>,
@@ -938,6 +947,7 @@ impl ProfileInput {
 enum Command {
     SystemProxy(ProxyAction),
     Start(ProfileInput),
+    Restart(ProfileInput),
     ApplyProfile(ProfileInput, ApplyReservation),
     ApplyRefreshedSubscription(subscription_refresh::Request),
     Select {
@@ -1064,6 +1074,18 @@ impl Desktop {
         id: SubscriptionId,
     ) -> io::Result<()> {
         self.submit_apply(ProfileInput::Subscription { store, id })
+    }
+
+    pub fn restart_profile(&self, path: PathBuf) -> io::Result<()> {
+        self.send(Command::Restart(ProfileInput::Local(path)))
+    }
+
+    pub fn restart_subscription(
+        &self,
+        store: SubscriptionStore,
+        id: SubscriptionId,
+    ) -> io::Result<()> {
+        self.send(Command::Restart(ProfileInput::Subscription { store, id }))
     }
 
     pub fn select(
@@ -1640,7 +1662,12 @@ fn run(
                         .ok_or_else(|| "Paw's verified mixed listener has no port.".into())
                 });
             }
-            Ok(Command::Start(input)) => {
+            Ok(cmd @ (Command::Start(_) | Command::Restart(_))) => {
+                let (is_restart, input) = match cmd {
+                    Command::Start(input) => (false, input),
+                    Command::Restart(input) => (true, input),
+                    _ => unreachable!(),
+                };
                 let Some(binary) = &binary else {
                     change(snapshot, |s| {
                         s.action_error = Some("Choose a Meow executable before starting.".into())
@@ -1648,14 +1675,28 @@ fn run(
                     continue;
                 };
                 let path = input.key();
-                if session.is_some() {
+                if is_restart {
+                    let blocked = snapshot.lock().expect("snapshot poisoned").apply_pending();
+                    if blocked {
+                        change(snapshot, |s| {
+                            s.action_error = Some("A live profile apply is already pending".into())
+                        });
+                        continue;
+                    }
+                    logs.take();
+                    session.take();
+                    telemetry.invalidate();
+                    generation = generation.wrapping_add(1);
+                    clear_telemetry(snapshot, generation, EngineStatus::Starting);
+                } else if session.is_some() {
                     change(snapshot, |s| {
                         s.action_error =
                             Some("Stop the current profile before starting another".into())
                     });
                     continue;
+                } else {
+                    generation = generation.wrapping_add(1);
                 }
-                generation = generation.wrapping_add(1);
                 change(snapshot, |s| {
                     s.engine = EngineStatus::Starting;
                     s.probe_epoch = generation;
@@ -1663,6 +1704,9 @@ fn run(
                     s.group_probe = None;
                     clear_rule_provider_state(s);
                     clear_connection_history(s);
+                    s.memory = None;
+                    s.core_version = None;
+                    s.started_at = None;
                     s.profile = Some(path.clone());
                     s.diagnostics.clear();
                     s.action_error = None;
@@ -1674,15 +1718,25 @@ fn run(
                 });
                 match result {
                     Ok(active) => {
-                        let mode = if cancelled() {
-                            None
+                        let (mode, core_version) = if cancelled() {
+                            (None, None)
                         } else {
-                            active.controller.mode().ok()
+                            (
+                                active.controller.mode().ok(),
+                                active
+                                    .controller
+                                    .version()
+                                    .ok()
+                                    .map(|info| info.version)
+                                    .filter(|version| !version.is_empty()),
+                            )
                         };
                         let history = LogHistory::default();
                         logs = Some(LogWorker::start(active.controller.clone(), history.clone()));
                         change(snapshot, |s| {
                             s.logs = Some(history);
+                            s.core_version = core_version;
+                            s.started_at = Some(Instant::now());
                             set_confirmed_mode(s, mode);
                             s.engine = EngineStatus::Running {
                                 mixed_port: active.mixed_port,
@@ -2584,6 +2638,9 @@ fn clear_telemetry(snapshot: &Mutex<Snapshot>, generation: u64, engine: EngineSt
         s.connections = None;
         clear_connection_history(s);
         s.traffic = None;
+        s.memory = None;
+        s.core_version = None;
+        s.started_at = None;
         s.traffic_history = TrafficHistory::default();
         s.last_update = None;
     });
@@ -4870,7 +4927,10 @@ mod tests {
             series.recent().collect::<Vec<_>>(),
             vec![Some(rate), None, Some(zero)]
         );
-        series.record(base + Duration::from_secs(200), Some(rate));
+        series.record(
+            base + Duration::from_secs(TRAFFIC_WINDOW_SECS as u64 + 100),
+            Some(rate),
+        );
         let entries = series.recent().collect::<Vec<_>>();
         assert_eq!(entries.len(), TRAFFIC_WINDOW_SECS);
         assert!(
