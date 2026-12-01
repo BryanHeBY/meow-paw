@@ -9101,6 +9101,7 @@ mod tests {
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn telemetry_empty_copy_and_reload_follow_the_owned_session() {
+        use super::{Message, entered_telemetry_session, rule_empty_copy, telemetry_status_copy};
         use meow_paw::app::{EngineStatus, Snapshot};
 
         let stopped = Snapshot::default();
