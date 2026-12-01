@@ -1008,17 +1008,10 @@ fn register_page_filter_shortcut(
                     paw.handle_settings_search_key(key, window, cx)
                 }),
             "escape" if modifiers == Modifiers::default() => paw.update(cx, |paw, cx| {
-                if paw.handle_settings_search_key("escape", window, cx) {
-                    return true;
-                }
+                let handled = paw.handle_settings_search_key("escape", window, cx);
                 #[cfg(any(target_os = "linux", windows))]
-                {
-                    paw.dismiss_proxy_search_shortcut(window, cx)
-                }
-                #[cfg(not(any(target_os = "linux", windows)))]
-                {
-                    false
-                }
+                let handled = handled || paw.dismiss_proxy_search_shortcut(window, cx);
+                handled
             }),
             _ => return,
         };
