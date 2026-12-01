@@ -123,6 +123,11 @@ struct Selections {
         skip_serializing_if = "meow_paw::backup::WebDavConfig::is_empty"
     )]
     webdav: meow_paw::backup::WebDavConfig,
+    #[serde(
+        default,
+        skip_serializing_if = "meow_paw::network_service::NetworkAdvancedPrefs::is_empty"
+    )]
+    network_advanced: meow_paw::network_service::NetworkAdvancedPrefs,
 }
 
 #[derive(Default)]
@@ -522,6 +527,20 @@ impl Preferences {
     pub fn set_webdav(&mut self, config: meow_paw::backup::WebDavConfig) -> io::Result<()> {
         self.persist(|next| {
             next.webdav = config;
+            Ok(())
+        })
+    }
+
+    pub fn network_advanced(&self) -> &meow_paw::network_service::NetworkAdvancedPrefs {
+        &self.selected.network_advanced
+    }
+
+    pub fn set_network_advanced(
+        &mut self,
+        config: meow_paw::network_service::NetworkAdvancedPrefs,
+    ) -> io::Result<()> {
+        self.persist(|next| {
+            next.network_advanced = config;
             Ok(())
         })
     }

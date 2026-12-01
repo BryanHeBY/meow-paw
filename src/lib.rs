@@ -4,6 +4,7 @@ pub mod backup;
 pub mod engine;
 pub mod i18n;
 pub mod lifecycle;
+pub mod network_service;
 pub mod profile;
 pub mod rule_inspection;
 

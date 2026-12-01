@@ -39,6 +39,7 @@ mod home_traffic;
 #[cfg(any(target_os = "linux", windows))]
 use crate::preferences::ProxyOrder;
 mod local_yaml_import;
+mod network_advanced_dialog;
 mod notice;
 mod page_search;
 mod page_shell;

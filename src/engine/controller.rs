@@ -288,6 +288,42 @@ pub struct Controller {
 
 pub(crate) const LOG_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct RuntimeConfig {
+    #[serde(default)]
+    pub mode: Option<RoutingMode>,
+    #[serde(rename = "allow-lan", default)]
+    pub allow_lan: bool,
+    #[serde(default)]
+    pub ipv6: bool,
+    #[serde(rename = "log-level", default)]
+    pub log_level: String,
+    #[serde(rename = "unified-delay", default)]
+    pub unified_delay: bool,
+    #[serde(rename = "tcp-concurrent", default)]
+    pub tcp_concurrent: bool,
+    #[serde(rename = "find-process-mode", default)]
+    pub find_process_mode: String,
+    #[serde(rename = "mixed-port", default)]
+    pub mixed_port: u16,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct RuntimeConfigPatch {
+    #[serde(rename = "allow-lan", skip_serializing_if = "Option::is_none")]
+    pub allow_lan: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ipv6: Option<bool>,
+    #[serde(rename = "log-level", skip_serializing_if = "Option::is_none")]
+    pub log_level: Option<String>,
+    #[serde(rename = "unified-delay", skip_serializing_if = "Option::is_none")]
+    pub unified_delay: Option<bool>,
+    #[serde(rename = "tcp-concurrent", skip_serializing_if = "Option::is_none")]
+    pub tcp_concurrent: Option<bool>,
+    #[serde(rename = "find-process-mode", skip_serializing_if = "Option::is_none")]
+    pub find_process_mode: Option<String>,
+}
+
 impl Controller {
     pub fn new(address: SocketAddr, secret: String) -> Result<Self, ControllerError> {
         if !address.ip().is_loopback() || address.port() == 0 {
@@ -508,6 +544,23 @@ impl Controller {
         let response = request
             .send_json(serde_json::json!({"mode": mode.label().to_ascii_lowercase()}))
             .map_err(http_error)?;
+        if response.status().as_u16() != 204 {
+            return Err(ControllerError::Status(response.status().as_u16()));
+        }
+        Ok(())
+    }
+
+    pub fn runtime_config(&self) -> Result<RuntimeConfig, ControllerError> {
+        self.get::<RuntimeConfig>(self.endpoint(&["configs"]))
+    }
+
+    pub fn patch_runtime_config(&self, patch: &RuntimeConfigPatch) -> Result<(), ControllerError> {
+        let url = self.endpoint(&["configs"]);
+        let mut request = self.agent.patch(url.as_str());
+        if !self.secret.is_empty() {
+            request = request.header("Authorization", format!("Bearer {}", self.secret));
+        }
+        let response = request.send_json(patch).map_err(http_error)?;
         if response.status().as_u16() != 204 {
             return Err(ControllerError::Status(response.status().as_u16()));
         }

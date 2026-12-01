@@ -26,6 +26,7 @@ pub(super) enum SettingTarget {
     SystemProxy,
     LocalListener,
     CopyProxyEnv,
+    NetworkAdvanced,
     EngineSession,
     EngineExecutable,
     MixedProxyPort,
@@ -105,6 +106,19 @@ const CATALOG: &[CatalogEntry] = &[
             Message::CopyProxyEnvDescription,
         ],
         aliases: "env export http_proxy https_proxy all_proxy shell terminal 环境变量 终端 命令 复制",
+    },
+    CatalogEntry {
+        target: SettingTarget::NetworkAdvanced,
+        section: SettingSection::System,
+        label: Message::NetAdvTitle,
+        messages: &[
+            Message::System,
+            Message::NetAdvTitle,
+            Message::NetAdvDescription,
+            Message::NetAdvTabBypassPac,
+            Message::NetAdvTabServiceTun,
+        ],
+        aliases: "pac bypass guard ipv6 lan service tun systemd configs dns 绕过 局域网 特权服务 守护",
     },
     CatalogEntry {
         target: SettingTarget::EngineSession,

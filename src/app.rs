@@ -580,6 +580,7 @@ pub struct Snapshot {
     pub core_version: Option<String>,
     pub started_at: Option<Instant>,
     pub enhanced_active: bool,
+    pub runtime_config: Option<crate::engine::controller::RuntimeConfig>,
     pub traffic_history: TrafficHistory,
     pub connections: Option<Arc<Vec<Connection>>>,
     connection_sample_at: Option<Instant>,
@@ -1027,6 +1028,10 @@ enum Command {
     },
     CloseMatching(CloseMatching),
     RetryLogs(u64, LogHistory),
+    PatchRuntimeConfig {
+        epoch: u64,
+        patch: crate::engine::controller::RuntimeConfigPatch,
+    },
 }
 
 pub struct Desktop {
@@ -1109,6 +1114,14 @@ impl Desktop {
 
     pub fn retry_logs(&self, epoch: u64, history: LogHistory) -> io::Result<()> {
         self.send(Command::RetryLogs(epoch, history))
+    }
+
+    pub fn patch_runtime_config(
+        &self,
+        epoch: u64,
+        patch: crate::engine::controller::RuntimeConfigPatch,
+    ) -> io::Result<()> {
+        self.send(Command::PatchRuntimeConfig { epoch, patch })
     }
 
     pub fn start(&self, path: PathBuf) -> io::Result<()> {
@@ -1797,6 +1810,32 @@ fn run(
                     );
                 }
             }
+            Ok(Command::PatchRuntimeConfig { epoch, patch }) => {
+                if epoch == generation
+                    && !cancelled()
+                    && let Some(active) = session.as_ref()
+                {
+                    match active.controller.patch_runtime_config(&patch) {
+                        Ok(()) => {
+                            let updated = active.controller.runtime_config().ok();
+                            change(snapshot, |s| {
+                                if s.probe_epoch == epoch {
+                                    s.runtime_config = updated;
+                                    s.action_error = None;
+                                }
+                            });
+                        }
+                        Err(_) => {
+                            change(snapshot, |s| {
+                                if s.probe_epoch == epoch {
+                                    s.action_error =
+                                        Some("Could not apply runtime configuration patch.".into());
+                                }
+                            });
+                        }
+                    }
+                }
+            }
             Ok(Command::SystemProxy(action)) => {
                 proxy.handle(action, snapshot, || {
                     if cancelled() {
@@ -1875,17 +1914,23 @@ fn run(
                         });
                 match result {
                     Ok(active) => {
-                        let (mode, core_version) = if cancelled() {
-                            (None, None)
+                        let (mode, core_version, runtime_config) = if cancelled() {
+                            (None, None, None)
                         } else {
+                            let cfg = active.controller.runtime_config().ok();
+                            let mode = cfg
+                                .as_ref()
+                                .and_then(|c| c.mode)
+                                .or_else(|| active.controller.mode().ok());
                             (
-                                active.controller.mode().ok(),
+                                mode,
                                 active
                                     .controller
                                     .version()
                                     .ok()
                                     .map(|info| info.version)
                                     .filter(|version| !version.is_empty()),
+                                cfg,
                             )
                         };
                         let history = LogHistory::default();
@@ -1895,6 +1940,7 @@ fn run(
                             s.core_version = core_version;
                             s.started_at = Some(Instant::now());
                             s.enhanced_active = enhanced_flag;
+                            s.runtime_config = runtime_config;
                             set_confirmed_mode(s, mode);
                             s.engine = EngineStatus::Running {
                                 mixed_port: active.mixed_port,

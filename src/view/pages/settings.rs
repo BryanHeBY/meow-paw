@@ -364,6 +364,23 @@ impl Paw {
                         );
                     })),
                 ),
+            ))
+            .child(highlight_wrap(
+                SettingTarget::NetworkAdvanced,
+                form_row(
+                    palette,
+                    self.locale.message(Message::NetAdvTitle),
+                    self.locale.message(Message::NetAdvDescription),
+                    subscription_button(
+                        "settings-open-net-advanced",
+                        self.locale.message(Message::NetAdvOpenDialog),
+                        false,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_network_advanced_dialog(window, cx);
+                    })),
+                ),
             ));
 
         // 2. ENGINE CARD
