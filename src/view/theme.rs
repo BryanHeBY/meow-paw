@@ -76,7 +76,11 @@ impl Paw {
             theme.border = rgb(p.line).into();
             theme.input = rgb(p.line).into();
             theme.ring = rgb(p.focus).into();
-            theme.primary = rgb(p.accent).into();
+            let accent = rgb(p.accent);
+            let text = rgb(p.text);
+            theme.primary = accent.into();
+            theme.primary_hover = accent.blend(text.alpha(0.08)).into();
+            theme.primary_active = accent.blend(text.alpha(0.16)).into();
             theme.primary_foreground = rgb(p.on_accent).into();
             theme.accent = rgb(p.accent_fill).into();
             theme.accent_foreground = rgb(p.accent).into();
@@ -92,8 +96,12 @@ impl Paw {
             theme.button_foreground = rgb(p.text).into();
             theme.button_hover = rgb(p.hover).into();
             theme.button_active = rgb(p.accent_fill).into();
-            theme.button_primary = rgb(p.accent).into();
-            theme.button_primary_foreground = rgb(p.on_accent).into();
+            theme.button_primary = theme.primary;
+            theme.button_primary_hover = theme.primary_hover;
+            theme.button_primary_active = theme.primary_active;
+            theme.button_primary_foreground = theme.primary_foreground;
+            theme.switch = rgb(p.muted).into();
+            theme.switch_thumb = theme.primary_foreground;
             theme.danger = rgb(p.error).into();
             theme.success = rgb(p.good).into();
             theme.warning = rgb(p.warn).into();
@@ -216,8 +224,27 @@ mod tests {
                 window.click(("theme-choice", index as usize), cx);
                 assert_eq!(paw.read(cx).preferences.theme_mode(), mode);
                 assert!(paw.read(cx).chrome_palette() == palette);
-                assert_eq!(Theme::global(cx).popover, Hsla::from(rgb(palette.surface)));
-                assert_eq!(Theme::global(cx).foreground, Hsla::from(rgb(palette.text)));
+                let theme = Theme::global(cx);
+                assert_eq!(theme.popover, Hsla::from(rgb(palette.surface)));
+                assert_eq!(theme.foreground, Hsla::from(rgb(palette.text)));
+                let accent = rgb(palette.accent);
+                let text = rgb(palette.text);
+                assert_eq!(
+                    theme.tokens.button_primary_active.background,
+                    Hsla::from(accent.blend(text.alpha(0.16))).into()
+                );
+                assert_eq!(
+                    theme.tokens.button_primary_hover.background,
+                    Hsla::from(accent.blend(text.alpha(0.08))).into()
+                );
+                assert_eq!(
+                    theme.tokens.switch.background,
+                    theme.muted_foreground.into()
+                );
+                assert_eq!(
+                    theme.tokens.switch_thumb.background,
+                    theme.primary_foreground.into()
+                );
             }
             paw.update(cx, |paw, cx| paw.set_dark_preview(true, cx));
             assert_eq!(
