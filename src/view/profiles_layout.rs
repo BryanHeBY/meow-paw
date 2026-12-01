@@ -47,7 +47,7 @@ impl Layout {
         let available = (viewport - sidebar.width()).as_f32() - CONTENT_GUTTERS;
         // A narrow window stays single-column even when the navigation rail
         // collapses; widening it must not take a column back away.
-        let columns = if sidebar == SidebarLayout::Icons {
+        let columns = if SidebarLayout::for_viewport(viewport) == SidebarLayout::Icons {
             1
         } else {
             columns::for_content_width(available)

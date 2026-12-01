@@ -9,6 +9,13 @@ pub enum Locale {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message {
     AppTitle,
+    NavigationMenu,
+    CollapseNavigation,
+    AutomaticNavigationWidth,
+    MovePageUp,
+    MovePageDown,
+    RestoreNavigationOrder,
+    NavigationSaveFailed,
     Home,
     Proxies,
     Profiles,
@@ -606,6 +613,13 @@ impl Locale {
 fn english(key: Message) -> &'static str {
     match key {
         Message::AppTitle => "Meow Paw",
+        Message::NavigationMenu => "Navigation options",
+        Message::CollapseNavigation => "Collapse sidebar",
+        Message::AutomaticNavigationWidth => "Use automatic sidebar width",
+        Message::MovePageUp => "Move page up",
+        Message::MovePageDown => "Move page down",
+        Message::RestoreNavigationOrder => "Restore default page order",
+        Message::NavigationSaveFailed => "Could not save navigation preferences.",
         Message::Home => "Home",
         Message::Proxies => "Proxies",
         Message::Profiles => "Profiles",
@@ -1118,6 +1132,13 @@ fn english(key: Message) -> &'static str {
 fn chinese(key: Message) -> &'static str {
     match key {
         Message::AppTitle => "Meow Paw",
+        Message::NavigationMenu => "导航选项",
+        Message::CollapseNavigation => "折叠侧栏",
+        Message::AutomaticNavigationWidth => "自动调整侧栏宽度",
+        Message::MovePageUp => "上移页面",
+        Message::MovePageDown => "下移页面",
+        Message::RestoreNavigationOrder => "恢复默认页面顺序",
+        Message::NavigationSaveFailed => "无法保存导航偏好。",
         Message::Home => "首页",
         Message::Proxies => "代理",
         Message::Profiles => "配置",

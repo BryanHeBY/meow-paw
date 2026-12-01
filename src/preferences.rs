@@ -1,3 +1,5 @@
+mod navigation;
+pub(crate) use navigation::PageMove;
 mod proxy_groups;
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) use proxy_groups::ProxyOrder;
@@ -69,6 +71,10 @@ struct Selections {
     reduce_motion: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     mixed_port: Option<std::num::NonZeroU16>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    sidebar_collapsed: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    navigation_order: Vec<String>,
     #[serde(skip_serializing_if = "proxy_groups::GroupPreferences::is_empty")]
     proxy_groups: proxy_groups::GroupPreferences,
 }

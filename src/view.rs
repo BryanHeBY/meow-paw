@@ -44,6 +44,7 @@ mod route_controls;
 mod rule_provider_refresh;
 mod session_affordance;
 mod settings_search;
+mod sidebar;
 mod sidebar_layout;
 mod subscription_batch;
 mod subscription_schedule;
@@ -91,7 +92,7 @@ pub enum Page {
 }
 
 impl Page {
-    const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Overview,
         Self::Proxies,
         Self::Profiles,
@@ -113,7 +114,7 @@ impl Page {
             .into_iter()
             .find(|p| p.cli_name().eq_ignore_ascii_case(name))
     }
-    fn cli_name(self) -> &'static str {
+    pub(crate) fn cli_name(self) -> &'static str {
         match self {
             Self::Overview => "Home",
             Self::Proxies => "Proxies",
@@ -1534,170 +1535,6 @@ impl Paw {
             }
         }
         self.error.clone()
-    }
-
-    fn sidebar(&self, layout: SidebarLayout, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = self.chrome_palette();
-        let (up, down, _) = self.traffic();
-        let labelled = layout.shows_labels();
-        div()
-            .id("paw-sidebar")
-            .test_support()
-            .w(layout.width())
-            .h_full()
-            .flex_shrink_0()
-            .bg(rgb(palette.chrome))
-            .border_r_1()
-            .border_color(rgb(palette.line))
-            .px(layout.padding())
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .h(px(74.))
-                    .flex_shrink_0()
-                    .px(if labelled { px(6.) } else { px(3.) })
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(paw_badge(if layout == SidebarLayout::Full {
-                        40.
-                    } else {
-                        36.
-                    }))
-                    .when(labelled, |brand| {
-                        brand.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .when(layout == SidebarLayout::Full, |title| title.text_xl())
-                                .when(layout != SidebarLayout::Full, |title| title.text_sm())
-                                .font_weight(FontWeight::BOLD)
-                                .child(self.locale.message(Message::AppTitle)),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .id("paw-nav-list")
-                    .min_h_0()
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .children(Self::pages(self.page, self.locale, layout, palette, cx)),
-            )
-            .when(labelled, |bar| {
-                bar.child(
-                    div()
-                        .mb_2()
-                        .px_2()
-                        .py_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(palette.line))
-                        .bg(rgb(palette.surface))
-                        .text_xs()
-                        .child(sidebar_rate(
-                            palette,
-                            "icons/arrow-up-right.svg",
-                            self.locale.message(Message::Upload),
-                            up,
-                            palette.up,
-                        ))
-                        .child(sidebar_rate(
-                            palette,
-                            "icons/arrow-down-left.svg",
-                            self.locale.message(Message::Download),
-                            down,
-                            palette.down,
-                        )),
-                )
-            })
-    }
-
-    fn pages(
-        active: Page,
-        locale: Locale,
-        layout: SidebarLayout,
-        palette: Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<SemanticButton> {
-        let labelled = layout.shows_labels();
-        Page::ALL
-            .into_iter()
-            .enumerate()
-            .map(|(index, page)| {
-                let on = active == page;
-                let label = locale.message(page.message());
-                SemanticButton::new(("paw-nav", index))
-                    .accessibility_label(label)
-                    .flex()
-                    .items_center()
-                    .justify_start()
-                    .gap(layout.row_icon_gap())
-                    .h(px(48.))
-                    .px(layout.row_padding())
-                    .mb_1()
-                    .when(!labelled, |row| row.justify_center())
-                    .rounded_md()
-                    .cursor_pointer()
-                    .bg(rgb(if on {
-                        palette.accent_fill
-                    } else {
-                        palette.chrome
-                    }))
-                    .text_color(rgb(if on { palette.accent } else { palette.text }))
-                    .hover(move |s| s.bg(rgb(palette.accent_fill)))
-                    .focus_visible(move |s| s.border_2().border_color(rgb(palette.focus)))
-                    .on_click(cx.listener(move |this, event, window, cx| {
-                        if matches!(event, ClickEvent::Keyboard(_)) {
-                            cx.stop_propagation();
-                        }
-                        this.navigate_to(page);
-                        if page != Page::Profiles
-                            && !this.subscription_busy
-                            && this.subscription_rename.is_some()
-                        {
-                            this.cancel_rename(window, cx);
-                        }
-                        if page == Page::Profiles {
-                            this.load_subscription_metadata(cx);
-                        }
-                        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                        if page == Page::Rules {
-                            if this.rule_sets_open {
-                                this.request_rule_sets_once();
-                            } else {
-                                this.read_rules();
-                            }
-                        }
-                        cx.notify();
-                    }))
-                    .child(line_icon(
-                        page.icon(),
-                        if on { palette.accent } else { palette.muted },
-                        18.,
-                    ))
-                    .when(labelled, |row| {
-                        row.child(
-                            div()
-                                .id(("paw-nav-label", index))
-                                .test_support()
-                                .min_w_0()
-                                // Ellipsize width without clipping the macOS font's descenders.
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .line_height(px(22.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(label),
-                        )
-                    })
-                    .when(!labelled, |el| {
-                        el.tooltip(move |window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(label).build(window, cx)
-                        })
-                    })
-            })
-            .collect()
     }
 
     fn proxy_header(&self, cx: &mut Context<Self>) -> Div {
@@ -7168,7 +7005,11 @@ impl Render for Paw {
         self.expire_home_proxy_review();
         let chrome = self.chrome_palette();
         let content = self.content_palette();
-        let sidebar = SidebarLayout::for_viewport(window.viewport_size().width);
+        let sidebar = if self.preferences.sidebar_collapsed() {
+            SidebarLayout::Icons
+        } else {
+            SidebarLayout::for_viewport(window.viewport_size().width)
+        };
         // The Proxies jump rail has its own width requirement, independent of labels.
         let compact_proxy_layout = window.viewport_size().width < px(820.);
         #[cfg(any(target_os = "linux", windows))]

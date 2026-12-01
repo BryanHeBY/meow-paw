@@ -43,17 +43,21 @@ impl SidebarLayout {
     pub(super) fn row_padding(self) -> Pixels {
         px(match self {
             Self::Icons => 0.,
-            Self::Labels => 6.,
-            Self::Full => 10.,
+            Self::Labels => 2.,
+            Self::Full => 6.,
         })
     }
 
     pub(super) fn row_icon_gap(self) -> Pixels {
-        px(if self == Self::Labels { 8. } else { 12. })
+        px(if self == Self::Labels { 6. } else { 10. })
     }
 
     pub(super) fn padding(self) -> Pixels {
-        px(if self == Self::Full { 12. } else { 8. })
+        px(match self {
+            Self::Icons => 8.,
+            Self::Labels => 5.,
+            Self::Full => 12.,
+        })
     }
 }
 
@@ -88,7 +92,7 @@ mod tests {
                     - actual.row_icon_gap()
                     - icon
                     - border;
-                assert_eq!(label_budget, px(121.));
+                assert_eq!(label_budget, px(137.));
             }
             // Even just above each width jump the content remains usable.
             assert!(px(viewport) - actual.width() - px(32.) >= px(500.));
@@ -100,10 +104,57 @@ mod tests {
 mod native_tests {
     use super::super::{Page, open};
     use crate::preferences::Preferences;
-    use gpui_kit::{TestAppContext, px, size, test::TestWindowExt};
+    use gpui_kit::{
+        TestAppContext, px, size,
+        test::{TestEventExt, TestQueryExt, TestWindowExt},
+    };
     use meow_paw::i18n::Locale;
 
     extern crate gpui_kit as gpui;
+
+    #[gpui_kit::test]
+    fn navigation_reorders_without_switching_and_can_return_to_auto_width(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_, ui) = cx.add_window_view(|window, cx| {
+            let paw = open(
+                None,
+                None,
+                (Page::Overview, Locale::En),
+                false,
+                (Preferences::discover(false).0, None),
+                window,
+                cx,
+            );
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        ui.simulate_resize(size(px(1120.), px(738.)));
+        ui.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            let logs = ("paw-nav", Page::Logs as usize);
+            let proxies = ("paw-nav", Page::Proxies as usize);
+            window.drag_to(logs, proxies, cx);
+            assert!(window.find(logs).bounds().origin.y < window.find(proxies).bounds().origin.y);
+            assert!(window.find(("paw-page", Page::Overview as usize)).visible());
+        });
+        for (action, expected_width) in [
+            ("Collapse sidebar", 62.),
+            ("Use automatic sidebar width", 204.),
+        ] {
+            ui.run_until_parked();
+            ui.update(|window, cx| {
+                window.click("sidebar-options", cx);
+                let point = window.find_by_label(action).bounds().center();
+                window.pointer_down(point, gpui_kit::MouseButton::Left, cx);
+                window.pointer_up(point, gpui_kit::MouseButton::Left, cx);
+                window.render_frame(cx);
+                assert_eq!(
+                    window.find("paw-sidebar").bounds().size.width,
+                    px(expected_width)
+                );
+            });
+        }
+    }
 
     #[gpui_kit::test]
     fn narrow_navigation_keeps_labels_and_client_content_separate(cx: &mut TestAppContext) {
