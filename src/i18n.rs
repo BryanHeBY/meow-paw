@@ -248,6 +248,7 @@ pub enum Message {
     ProfileFilterDetail,
     ImportYamlDetail,
     SubscriptionDetail,
+    LocalProfileSource,
     SubscriptionManualOnly,
     SubscriptionLocalInterval,
     SubscriptionProviderInterval,
@@ -846,9 +847,8 @@ fn english(key: Message) -> &'static str {
         Message::SubscriptionManualOnly => "Manual refresh only",
         Message::SubscriptionLocalInterval => "Local override",
         Message::SubscriptionProviderInterval => "Provider suggests",
-        Message::SubscriptionDetail => {
-            "HTTPS subscription · Refresh does not change the running profile"
-        }
+        Message::SubscriptionDetail => "HTTPS subscription",
+        Message::LocalProfileSource => "Local YAML file",
         Message::Running => "Running",
         Message::NextSession => "Next session",
         Message::Applying => "Applying…",
@@ -1257,7 +1257,8 @@ fn chinese(key: Message) -> &'static str {
         Message::SubscriptionManualOnly => "仅手动刷新",
         Message::SubscriptionLocalInterval => "本地覆盖",
         Message::SubscriptionProviderInterval => "提供者建议",
-        Message::SubscriptionDetail => "HTTPS 订阅 · 刷新不会更改正在运行的配置",
+        Message::SubscriptionDetail => "HTTPS 订阅",
+        Message::LocalProfileSource => "本地 YAML 文件",
         Message::Running => "运行中",
         Message::NextSession => "下次会话",
         Message::Applying => "正在应用…",
@@ -2074,8 +2075,8 @@ mod tests {
             ),
             (
                 Message::SubscriptionDetail,
-                "HTTPS subscription · Refresh does not change the running profile",
-                "HTTPS 订阅 · 刷新不会更改正在运行的配置",
+                "HTTPS subscription",
+                "HTTPS 订阅",
             ),
             (Message::Running, "Running", "运行中"),
             (Message::NextSession, "Next session", "下次会话"),

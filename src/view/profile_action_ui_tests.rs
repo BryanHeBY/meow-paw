@@ -150,7 +150,7 @@ fn local_path_disclosure_is_compact_reversible_and_owned_by_exact_profile(cx: &m
             assert!(!path_painted(window, path));
         }
         let collapsed = window.find(left_card.clone()).bounds().size.height;
-        assert!(window.find("profiles-selected-label").visible());
+        assert!(window.try_find("profiles-selected-label").is_none());
         assert!(
             gpui_kit::base::test_support::texts(window)
                 .iter()
@@ -354,10 +354,11 @@ fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mu
                 window.activate_window();
                 window.render_frame(cx);
                 let toolbar = window.find("profiles-toolbar").bounds();
-                let label = window.find("profiles-selected-label").bounds();
+                let actions = window.find("profiles-source-actions").bounds();
                 let filter = window.find("profiles-filter-field").bounds();
-                assert!(label.origin.y < filter.origin.y);
-                assert!(label.origin.x >= toolbar.origin.x);
+                assert!(actions.origin.y <= filter.origin.y);
+                assert!(actions.origin.x >= toolbar.origin.x);
+                assert!(window.try_find("profiles-selected-label").is_none());
                 assert!(
                     filter.origin.x + filter.size.width <= toolbar.origin.x + toolbar.size.width
                 );
@@ -455,14 +456,24 @@ fn profiles_first_viewport_keeps_drop_receiver_and_first_card_visible(cx: &mut T
                 // The notice may wrap differently across fonts/locales. Test
                 // the visible element itself and its position next to a live
                 // action rather than matching whole painted strings.
-                let notice = window.find("profiles-live-apply-warning");
+                let notice = window.find(SharedString::from(format!(
+                    "profiles-live-apply-warning:{path:?}"
+                )));
                 assert!(notice.visible(), "{locale:?} at {width}");
                 let notice = notice.bounds();
                 let reload = window
                     .find(SharedString::from(format!("profile-apply:{path:?}")))
                     .bounds();
                 assert!(notice.size.height > px(0.));
-                assert!(notice.origin.y >= card.origin.y);
+                let source = window
+                    .find(SharedString::from(format!("profile-source:{path:?}")))
+                    .bounds();
+                let status = window
+                    .find(SharedString::from(format!("profile-status:{path:?}")))
+                    .bounds();
+                assert!(source.origin.y >= card.origin.y);
+                assert!(source.origin.y + source.size.height <= status.origin.y);
+                assert!(status.origin.y + status.size.height <= notice.origin.y);
                 assert!(notice.origin.y + notice.size.height <= reload.origin.y);
             });
         }
@@ -472,7 +483,13 @@ fn profiles_first_viewport_keeps_drop_receiver_and_first_card_visible(cx: &mut T
                 paw.snapshot.profile = None;
             });
             window.render_frame(cx);
-            assert!(window.try_find("profiles-live-apply-warning").is_none());
+            assert!(
+                window
+                    .try_find(SharedString::from(format!(
+                        "profiles-live-apply-warning:{path:?}"
+                    )))
+                    .is_none()
+            );
         });
     }
 }

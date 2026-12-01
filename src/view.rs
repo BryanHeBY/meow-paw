@@ -2923,12 +2923,6 @@ impl Paw {
     }
 
     fn profiles(&self, layout: profiles_layout::Layout, cx: &mut Context<Self>) -> Div {
-        use gpui_kit::base::TestTextExt;
-
-        let selected_name: SharedString = self.profile.as_ref().map_or_else(
-            || self.locale.message(Message::NoProfileSelected).into(),
-            |path| self.profiles_display_name(path).into(),
-        );
         let browse = secondary_button(
             "select-profile",
             self.file_picker_caption(file_picker::Kind::Profile, Message::AttachLocalYaml),
@@ -2964,49 +2958,15 @@ impl Paw {
                 cx.notify();
             }))
         });
-        let import = div()
+        let source_actions = div()
             .flex()
             .flex_wrap()
-            .gap_2()
             .items_center()
-            .child(
-                div()
-                    .flex_basis(px(160.))
-                    .flex_grow(1.)
-                    .min_w_0()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .border_1()
-                    .bg(rgb(SURFACE))
-                    .border_color(rgb(LINE))
-                    .text_sm()
-                    .text_color(rgb(INK))
-                    .font_weight(FontWeight::MEDIUM)
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .id("profiles-selected-label")
-                    .test_support()
-                    .child(line_icon(Page::Profiles.icon(), BLUE, 15.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(selected_name.clone().test_text(selected_name)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap_2()
-                    .id("profiles-source-actions")
-                    .child(browse)
-                    .children(add_subscription),
-            );
+            .gap_2()
+            .id("profiles-source-actions")
+            .test_support()
+            .children(add_subscription)
+            .child(browse);
         let filter = div()
             .flex_basis(px(200.))
             .flex_grow(1.)
@@ -3027,16 +2987,16 @@ impl Paw {
         let toolbar = profiles_layout::toolbar()
             .id("profiles-toolbar")
             .test_support()
-            .child(import)
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap_3()
-                    .child(filter)
-                    .children(self.local_yaml_import_panel(cx)),
-            );
+                    .child(source_actions)
+                    .child(filter),
+            )
+            .children(self.local_yaml_import_panel(cx));
         let selected = self.profile.as_ref();
         let mut profiles = self.preferences.profiles().iter().collect::<Vec<_>>();
         if let Some(path) = selected
@@ -3215,7 +3175,7 @@ impl Paw {
                     self.locale.message(Message::ProfileFilterDetail),
                 ));
             }
-            let cards = profiles.into_iter().enumerate().map(|(index, (profile, name))| {
+            let cards = profiles.into_iter().map(|(profile, name)| {
                 let next = selected == Some(profile);
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 let active =
@@ -3258,7 +3218,7 @@ impl Paw {
                             (ProfileApplyIntent::Live(_), true) => Message::Reload,
                             (ProfileApplyIntent::Live(_), false) => Message::ApplyLive,
                         };
-                        subscription_button(action_id("profile-apply"), self.locale.message(action), false, cx)
+                        subscription_button(action_id("profile-apply"), self.locale.message(action), true, cx)
                             .accessibility_label(self.locale.profile_action_label(action, &name))
                             .on_click(cx.listener(move |paw, _, _, cx| {
                                 paw.apply_local_profile(path.clone(), intent);
@@ -3267,11 +3227,7 @@ impl Paw {
                     });
                 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
                 let apply_action: Option<Button> = None;
-                let (cold_apply, live_apply) = if live {
-                    (None, apply_action)
-                } else {
-                    (apply_action, None)
-                };
+                let has_live_action = live && apply_action.is_some();
                 let path_expanded = subscription.is_none()
                     && self.revealed_local_profile_path.as_deref() == Some(profile.as_path());
                 let interval = self
@@ -3318,16 +3274,39 @@ impl Paw {
                             self.local_profile_path_toggle(profile.as_path(), &name, path_expanded, cx),
                         )),
                     )
+                    .child(
+                        div()
+                            .id(action_id("profile-source"))
+                            .test_support()
+                            .text_xs()
+                            .text_color(rgb(FAINT))
+                            .child(self.locale.message(if subscription.is_some() {
+                                Message::SubscriptionDetail
+                            } else {
+                                Message::LocalProfileSource
+                            })),
+                    )
                     .when(path_expanded, |card| card.child(
                         self.local_profile_path_details(profile.as_path(), &name),
                     ))
-                    .when(subscription.is_some(), |card| card.child(
+                    .child(
                         div()
-                            .text_xs()
-                            .text_color(rgb(FAINT))
-                            .truncate()
-                            .child(self.locale.message(Message::SubscriptionDetail)),
-                    ))
+                            .id(action_id("profile-status"))
+                            .test_support()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .when(confirmed_active, |el| {
+                                el.child(chip(self.locale.message(Message::Running), 0x168460, 0xe2f6ec))
+                            })
+                            .when(next, |el| {
+                                el.child(chip(self.locale.message(Message::NextSession), BLUE, SOFT_BLUE))
+                            })
+                            .when(applying == Some(profile), |el| {
+                                el.child(chip(self.locale.message(Message::Applying), BLUE, SOFT_BLUE))
+                            }),
+                    )
                     .when(subscription.is_some(), |card| {
                         card.child(profiles_layout::metadata_row(
                             if unreadable { "icons/search-x.svg" } else { "icons/clock.svg" },
@@ -3482,45 +3461,23 @@ impl Paw {
                             )
                         },
                     )
-                    .when(live && index == 0, |card| {
+                    .when(has_live_action, |card| {
                         card.child(
                             div()
-                                .id("profiles-live-apply-warning")
+                                .id(action_id("profiles-live-apply-warning"))
                                 .test_support()
                                 .text_xs()
                                 .text_color(rgb(FAINT))
                                 .child(self.locale.message(Message::LiveApplyWarning)),
                         )
                     })
+                    .children(apply_action)
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .items_center()
                             .gap_2()
-                            .children(cold_apply)
-                            .when(confirmed_active, |el| {
-                                el.child(chip(
-                                    self.locale.message(Message::Running),
-                                    0x168460,
-                                    0xe2f6ec,
-                                ))
-                            })
-                            .when(next, |el| {
-                                el.child(chip(
-                                    self.locale.message(Message::NextSession),
-                                    BLUE,
-                                    SOFT_BLUE,
-                                ))
-                            })
-                            .when(applying == Some(profile), |el| {
-                                el.child(chip(
-                                    self.locale.message(Message::Applying),
-                                    BLUE,
-                                    SOFT_BLUE,
-                                ))
-                            })
-                            .children(live_apply)
                             .when_some(
                                 subscription.filter(|_| {
                                     !self.subscription_busy
@@ -7219,8 +7176,7 @@ fn profile_action_button(
 ) -> SemanticButton {
     semantic_secondary_button(id, label)
         .accessibility_label(format!("{label}: {profile}"))
-        .px_4()
-        .py_2()
+        .text_xs()
 }
 
 fn semantic_secondary_button(
