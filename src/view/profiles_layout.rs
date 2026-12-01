@@ -46,22 +46,6 @@ pub(super) fn metadata_row(
         .child(div().min_w_0().truncate().child(label.into()))
 }
 
-pub(super) fn usage_meter(palette: Palette, used: u64, total: u64) -> Div {
-    let fraction = (used.min(total) as f64 / total.max(1) as f64) as f32;
-    div()
-        .h(px(4.))
-        .w_full()
-        .rounded_full()
-        .bg(rgb(palette.accent_fill))
-        .child(
-            div()
-                .h_full()
-                .w(relative(fraction))
-                .rounded_full()
-                .bg(rgb(palette.accent)),
-        )
-}
-
 pub(super) struct Layout {
     columns: usize,
 }

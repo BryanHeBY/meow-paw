@@ -108,7 +108,7 @@ impl Preferences {
         }
     }
 
-    fn open(file: PathBuf) -> io::Result<Self> {
+    pub(crate) fn open(file: PathBuf) -> io::Result<Self> {
         let selected = match File::open(&file) {
             Ok(file) => {
                 let mut raw = Vec::new();

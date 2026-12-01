@@ -233,7 +233,7 @@ fn local_path_disclosure_is_compact_reversible_and_owned_by_exact_profile(cx: &m
 #[gpui_kit::test]
 fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mut TestAppContext) {
     use meow_paw::{
-        subscription::Download,
+        subscription::{Download, SubscriptionUserInfo, TrafficUsage},
         subscription_store::{RefreshPolicy, SubscriptionStore},
     };
 
@@ -241,7 +241,7 @@ fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mu
     let temp = tempfile::tempdir().unwrap();
     let current = temp.path().join("Current.yaml");
     std::fs::write(&current, "mode: direct\n").unwrap();
-    let mut preferences = Preferences::discover(false).0;
+    let mut preferences = Preferences::open(temp.path().join("preferences.json")).unwrap();
     preferences.remember(false, &current).unwrap();
     let holder = Rc::new(RefCell::new(None));
     let capture = holder.clone();
@@ -275,7 +275,13 @@ fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mu
             Download {
                 yaml: "proxies: [{name: Fixture, type: direct}]\n".into(),
                 suggested_interval_minutes: Some(120),
-                user_info: None,
+                user_info: Some(SubscriptionUserInfo {
+                    traffic: Some(TrafficUsage {
+                        used_bytes: 250,
+                        total_bytes: 1000,
+                    }),
+                    expires_unix: None,
+                }),
             },
             RefreshPolicy::default(),
         )
@@ -298,6 +304,14 @@ fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mu
         let state = paw.read(cx);
         assert!(!state.subscription_entry_open);
         assert!(input.read(cx).value().is_empty());
+        let meter = window.find(gpui_kit::SharedString::from(format!(
+            "profile-usage:{path:?}"
+        )));
+        assert_eq!(meter.role(), Some(gpui_kit::Role::ProgressIndicator));
+        let label = state
+            .locale
+            .subscription_usage(&super::bytes(250), &super::bytes(1000));
+        assert_eq!(meter.label(), Some(label.as_str()));
         assert_eq!(state.subscription_paths, vec![path]);
         assert_eq!(state.subscription_notice, Some(Message::SubscriptionSaved));
         assert_eq!(state.profile.as_ref(), Some(&current));

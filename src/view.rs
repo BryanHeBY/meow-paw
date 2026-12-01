@@ -3469,13 +3469,19 @@ impl Paw {
                             card.child(profiles_layout::metadata_row(palette, "icons/clock.svg", interval))
                         })
                         .when_some(user_info.and_then(|info| info.traffic).filter(|usage| usage.total_bytes > 0), |card, usage| {
-                            card.child(profiles_layout::metadata_row(palette,
-                                "icons/cloud-download.svg",
-                                self.locale.subscription_usage(
-                                    &bytes(usage.used_bytes),
-                                    &bytes(usage.total_bytes)
-                                ),
-                            )).child(profiles_layout::usage_meter(palette, usage.used_bytes, usage.total_bytes))
+                            let label = self.locale.subscription_usage(
+                                &bytes(usage.used_bytes), &bytes(usage.total_bytes),
+                            );
+                            let percent = 100.0 * usage.used_bytes as f64 / usage.total_bytes as f64;
+                            card.child(profiles_layout::metadata_row(
+                                palette, "icons/cloud-download.svg", label.clone(),
+                            )).child(
+                                gpui_kit::component::progress::Progress::new(action_id("profile-usage"))
+                                    .accessibility_label(label)
+                                    .value(percent as f32)
+                                    .color(rgb(palette.accent))
+                                    .h(px(4.))
+                            )
                         })
                         .when_some(user_info.and_then(|info| info.expires_unix).and_then(provider_date), |card, date| {
                             card.child(profiles_layout::metadata_row(palette,
