@@ -527,6 +527,14 @@ impl Paw {
         .on_click(cx.listener(|paw, _, window, cx| {
             paw.open_proxy_chain_dialog(window, cx);
         }));
+        let script_btn = themed_secondary_button(
+            chrome,
+            "profiles-script-editor",
+            self.locale.message(Message::EnhanceScriptEditor),
+        )
+        .on_click(cx.listener(|paw, _, window, cx| {
+            paw.open_script_editor_dialog(window, cx);
+        }));
         tools.actions = Some(
             div()
                 .flex()
@@ -537,6 +545,7 @@ impl Paw {
                 .child(rules_editor_btn)
                 .child(nodes_groups_btn)
                 .child(proxy_chain_btn)
+                .child(script_btn)
                 .child(proxy_toggle)
                 .child(select_toggle)
                 .into_any_element(),

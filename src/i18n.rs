@@ -186,6 +186,8 @@ pub enum Message {
     EnhanceProxyChainUndo,
     EnhanceProxyChainEmpty,
     EnhanceProxyChainAvailable,
+    EnhanceScriptEditor,
+    EnhanceScriptHint,
     Home,
     Proxies,
     Profiles,
@@ -982,6 +984,10 @@ fn english(key: Message) -> &'static str {
         Message::EnhanceProxyChainUndo => "Undo / Clear chain",
         Message::EnhanceProxyChainEmpty => "No hops selected yet. Pick nodes below.",
         Message::EnhanceProxyChainAvailable => "Available nodes from running profile",
+        Message::EnhanceScriptEditor => "Transform script",
+        Message::EnhanceScriptHint => {
+            "Sandboxed directives (no file/net access): set <path> = <json>, delete <path>, prepend_rule <r>, append_rule <r>, remove_rule <s>, rename_proxy <a> => <b>, drop_proxy <s>, set_dialer <n> = <v>."
+        }
         Message::Home => "Home",
         Message::Proxies => "Proxies",
         Message::Profiles => "Profiles",
@@ -1683,6 +1689,10 @@ fn chinese(key: Message) -> &'static str {
         Message::EnhanceProxyChainUndo => "撤销并清空",
         Message::EnhanceProxyChainEmpty => "尚未选择节点，请从下方点击添加。",
         Message::EnhanceProxyChainAvailable => "当前运行配置中的可用节点",
+        Message::EnhanceScriptEditor => "脚本变换",
+        Message::EnhanceScriptHint => {
+            "沙箱变换指令（无文件/网络权限）：set <路径> = <json>、delete <路径>、prepend_rule <规则>、append_rule <规则>、remove_rule <关键词>、rename_proxy <旧> => <新>、drop_proxy <关键词>、set_dialer <节点> = <前置>。"
+        }
         Message::Home => "首页",
         Message::Proxies => "代理",
         Message::Profiles => "配置",

@@ -9,6 +9,7 @@ pub const MAX_CUSTOM_RULES: usize = 512;
 pub const MAX_CUSTOM_PROXIES: usize = 128;
 pub const MAX_CUSTOM_GROUPS: usize = 64;
 pub const MAX_CHAIN_HOPS: usize = 8;
+pub const MAX_SCRIPT_OPS: usize = 256;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -182,6 +183,8 @@ pub struct EnhanceConfig {
     pub custom_groups: Vec<CustomGroup>,
     #[serde(default, skip_serializing_if = "ProxyChain::is_empty")]
     pub proxy_chain: ProxyChain,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub script: String,
 }
 
 impl EnhanceConfig {
@@ -192,6 +195,7 @@ impl EnhanceConfig {
             && self.custom_proxies.is_empty()
             && self.custom_groups.is_empty()
             && self.proxy_chain.is_empty()
+            && self.script.trim().is_empty()
     }
 
     pub fn profile_merge(&self, profile_key: &str) -> &str {
@@ -215,6 +219,7 @@ impl EnhanceConfig {
             || self.custom_proxies.iter().any(|p| p.enabled)
             || self.custom_groups.iter().any(|g| g.enabled)
             || (self.proxy_chain.enabled && self.proxy_chain.hops.len() >= 2)
+            || !self.script.trim().is_empty()
     }
 }
 
@@ -736,6 +741,11 @@ pub fn apply_enhancements(
         });
     }
 
+    // Stage 3e: Sandboxed Transform Script
+    if !config.script.trim().is_empty() {
+        run_transform_script(&mut root, &config.script, &mut log)?;
+    }
+
     // Stage 4: Dry-run validation against Paw's managed security invariants
     let enhanced = Profile::from_root(root, base.cache_scope_cloned());
     if let Err(err) = enhanced.managed_with_https(
@@ -784,6 +794,236 @@ pub fn apply_enhancements(
             redacted_preview,
         },
     ))
+}
+
+fn set_nested_path(root: &mut Map<String, Value>, path: &str, value: Value) -> Result<(), String> {
+    let segments: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
+    if segments.is_empty() {
+        return Err("Empty path in set directive".into());
+    }
+    let first = segments[0];
+    if matches!(
+        first,
+        "listeners"
+            | "subscriptions"
+            | "script"
+            | "post-up"
+            | "post-down"
+            | "external-controller"
+            | "secret"
+    ) {
+        return Err(format!(
+            "Cannot mutate restricted field '{first}' from script"
+        ));
+    }
+    let mut current = root;
+    for segment in &segments[..segments.len() - 1] {
+        let entry = current
+            .entry((*segment).to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !entry.is_object() {
+            *entry = Value::Object(Map::new());
+        }
+        current = entry
+            .as_object_mut()
+            .ok_or_else(|| format!("Path '{segment}' is not a mapping"))?;
+    }
+    current.insert(segments[segments.len() - 1].to_owned(), value);
+    Ok(())
+}
+
+fn delete_nested_path(root: &mut Map<String, Value>, path: &str) {
+    let segments: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
+    if segments.is_empty() {
+        return;
+    }
+    let mut current = root;
+    for segment in &segments[..segments.len() - 1] {
+        let Some(next) = current.get_mut(*segment).and_then(Value::as_object_mut) else {
+            return;
+        };
+        current = next;
+    }
+    current.remove(segments[segments.len() - 1]);
+}
+
+fn run_transform_script(
+    root: &mut Map<String, Value>,
+    script: &str,
+    log: &mut Vec<EnhanceLogEntry>,
+) -> Result<(), EnhanceFailure> {
+    if script.len() > MAX_MERGE_BYTES {
+        let msg = "Script exceeds 256 KiB limit".to_owned();
+        log.push(EnhanceLogEntry {
+            stage: "Script Sandbox",
+            level: LogLevel::Error,
+            message: msg.clone(),
+        });
+        return Err(EnhanceFailure {
+            stage: "Script Sandbox",
+            message: msg,
+            log: log.clone(),
+        });
+    }
+    let mut executed = 0usize;
+    for (line_idx, raw_line) in script.lines().enumerate() {
+        let line_no = line_idx + 1;
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            continue;
+        }
+        executed += 1;
+        if executed > MAX_SCRIPT_OPS {
+            let msg = format!("Script exceeded {MAX_SCRIPT_OPS} operations at line {line_no}");
+            log.push(EnhanceLogEntry {
+                stage: "Script Sandbox",
+                level: LogLevel::Error,
+                message: msg.clone(),
+            });
+            return Err(EnhanceFailure {
+                stage: "Script Sandbox",
+                message: msg,
+                log: log.clone(),
+            });
+        }
+        let fail = |msg: String, log: &mut Vec<EnhanceLogEntry>| {
+            log.push(EnhanceLogEntry {
+                stage: "Script Sandbox",
+                level: LogLevel::Error,
+                message: msg.clone(),
+            });
+            EnhanceFailure {
+                stage: "Script Sandbox",
+                message: msg,
+                log: log.clone(),
+            }
+        };
+        if let Some(rest) = line.strip_prefix("set ") {
+            let Some((path, raw_val)) = rest.split_once('=') else {
+                return Err(fail(
+                    format!("Line {line_no}: expected 'set <path> = <json>'"),
+                    log,
+                ));
+            };
+            let parsed: Value = serde_json::from_str(raw_val.trim()).map_err(|_| {
+                fail(
+                    format!("Line {line_no}: invalid JSON value in set directive"),
+                    log,
+                )
+            })?;
+            set_nested_path(root, path.trim(), parsed)
+                .map_err(|err| fail(format!("Line {line_no}: {err}"), log))?;
+        } else if let Some(path) = line.strip_prefix("delete ") {
+            delete_nested_path(root, path.trim());
+        } else if let Some(rule) = line.strip_prefix("prepend_rule ") {
+            let rule = rule.trim();
+            if !rule.is_empty() {
+                prepend_array(
+                    root,
+                    "rules",
+                    Value::Array(vec![Value::String(rule.to_owned())]),
+                );
+            }
+        } else if let Some(rule) = line.strip_prefix("append_rule ") {
+            let rule = rule.trim();
+            if !rule.is_empty() {
+                append_array_before_match(
+                    root,
+                    "rules",
+                    Value::Array(vec![Value::String(rule.to_owned())]),
+                );
+            }
+        } else if let Some(needle) = line.strip_prefix("remove_rule ") {
+            let needle = needle.trim();
+            if let Some(rules) = root.get_mut("rules").and_then(Value::as_array_mut) {
+                rules.retain(|item| !item.as_str().is_some_and(|s| s.contains(needle)));
+            }
+        } else if let Some(rest) = line.strip_prefix("rename_proxy ") {
+            let Some((from, to)) = rest.split_once("=>") else {
+                return Err(fail(
+                    format!("Line {line_no}: expected 'rename_proxy <old> => <new>'"),
+                    log,
+                ));
+            };
+            let (from, to) = (from.trim(), to.trim());
+            if let Some(proxies) = root.get_mut("proxies").and_then(Value::as_array_mut) {
+                for node in proxies.iter_mut().filter_map(Value::as_object_mut) {
+                    if node.get("name").and_then(Value::as_str) == Some(from) {
+                        node.insert("name".into(), Value::String(to.to_owned()));
+                    }
+                    if node.get("dialer-proxy").and_then(Value::as_str) == Some(from) {
+                        node.insert("dialer-proxy".into(), Value::String(to.to_owned()));
+                    }
+                }
+            }
+            if let Some(groups) = root.get_mut("proxy-groups").and_then(Value::as_array_mut) {
+                for group in groups.iter_mut().filter_map(Value::as_object_mut) {
+                    if let Some(members) = group.get_mut("proxies").and_then(Value::as_array_mut) {
+                        for m in members {
+                            if m.as_str() == Some(from) {
+                                *m = Value::String(to.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+        } else if let Some(needle) = line.strip_prefix("drop_proxy ") {
+            let needle = needle.trim();
+            let mut removed = Vec::new();
+            if let Some(proxies) = root.get_mut("proxies").and_then(Value::as_array_mut) {
+                proxies.retain(|node| {
+                    let name = node.get("name").and_then(Value::as_str).unwrap_or("");
+                    if name.contains(needle) {
+                        removed.push(name.to_owned());
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            if !removed.is_empty()
+                && let Some(groups) = root.get_mut("proxy-groups").and_then(Value::as_array_mut)
+            {
+                for group in groups.iter_mut().filter_map(Value::as_object_mut) {
+                    if let Some(members) = group.get_mut("proxies").and_then(Value::as_array_mut) {
+                        members.retain(|m| {
+                            m.as_str()
+                                .is_none_or(|name| !removed.iter().any(|r| r == name))
+                        });
+                    }
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("set_dialer ") {
+            let Some((node_name, via)) = rest.split_once('=') else {
+                return Err(fail(
+                    format!("Line {line_no}: expected 'set_dialer <node> = <via>'"),
+                    log,
+                ));
+            };
+            let (node_name, via) = (node_name.trim(), via.trim());
+            if let Some(proxies) = root.get_mut("proxies").and_then(Value::as_array_mut)
+                && let Some(node) = proxies
+                    .iter_mut()
+                    .find(|p| p.get("name").and_then(Value::as_str) == Some(node_name))
+                    .and_then(Value::as_object_mut)
+            {
+                node.insert("dialer-proxy".into(), Value::String(via.to_owned()));
+            }
+        } else {
+            return Err(fail(
+                format!("Line {line_no}: unknown script directive '{line}'"),
+                log,
+            ));
+        }
+    }
+    if executed > 0 {
+        log.push(EnhanceLogEntry {
+            stage: "Script Sandbox",
+            level: LogLevel::Info,
+            message: format!("Executed {executed} sandboxed transform directives"),
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -923,5 +1163,36 @@ mod tests {
             .unwrap();
         assert_eq!(err.stage, "Proxy Chain");
         assert!(err.message.contains("MissingNode"));
+    }
+
+    #[test]
+    fn sandboxed_script_transforms_safely_and_blocks_restricted_fields() {
+        let base = Profile::parse(
+            "mode: rule\nproxies:\n  - {name: OldHK, type: socks5, server: 1.1.1.1, port: 1080}\n  - {name: ExpireInfo, type: socks5, server: 2.2.2.2, port: 1080}\nproxy-groups:\n  - {name: Main, type: select, proxies: [OldHK, ExpireInfo]}\nrules:\n  - MATCH,Main\n",
+        )
+        .unwrap();
+        let config = EnhanceConfig {
+            script: "# comment\nset dns.enable = true\nrename_proxy OldHK => FastHK\ndrop_proxy Expire\nprepend_rule DOMAIN,script.test,DIRECT\n".into(),
+            ..Default::default()
+        };
+        let (enhanced, _report) = apply_enhancements(&base, None, &config, true).unwrap();
+        assert_eq!(enhanced.root()["dns"]["enable"], true);
+        let proxies = enhanced.root()["proxies"].as_array().unwrap();
+        assert_eq!(proxies.len(), 1);
+        assert_eq!(proxies[0]["name"], "FastHK");
+        let members = enhanced.root()["proxy-groups"][0]["proxies"]
+            .as_array()
+            .unwrap();
+        assert_eq!(members, &vec![Value::String("FastHK".into())]);
+        assert_eq!(enhanced.root()["rules"][0], "DOMAIN,script.test,DIRECT");
+
+        let restricted = EnhanceConfig {
+            script: "set post-up = \"/bin/sh\"\n".into(),
+            ..Default::default()
+        };
+        let err = apply_enhancements(&base, None, &restricted, true)
+            .err()
+            .unwrap();
+        assert_eq!(err.stage, "Script Sandbox");
     }
 }

@@ -12,9 +12,16 @@ use meow_paw::profile::{
     },
 };
 
+#[derive(Clone)]
+pub(super) enum MergeEditorTarget {
+    Global,
+    Profile(String, String),
+    Script,
+}
+
 struct MergeEditorPanel {
     owner: Entity<Paw>,
-    profile_target: Option<(String, String)>,
+    target: MergeEditorTarget,
     textarea: Entity<TextareaState>,
     preview: Option<Result<EnhanceReport, EnhanceFailure>>,
 }
@@ -22,21 +29,23 @@ struct MergeEditorPanel {
 impl MergeEditorPanel {
     fn draft_config(&self, cx: &App) -> EnhanceConfig {
         let mut config = self.owner.read(cx).preferences.enhance_config().clone();
-        let yaml = self.textarea.read(cx).value().to_string();
-        match &self.profile_target {
-            None => config.global_merge = yaml,
-            Some((key, _)) => config.set_profile_merge(key.clone(), yaml),
+        let text = self.textarea.read(cx).value().to_string();
+        match &self.target {
+            MergeEditorTarget::Global => config.global_merge = text,
+            MergeEditorTarget::Profile(key, _) => config.set_profile_merge(key.clone(), text),
+            MergeEditorTarget::Script => config.script = text,
         }
         config
     }
 
     fn run_validation(&mut self, cx: &mut Context<Self>) {
         let config = self.draft_config(cx);
-        let profile_path = self
-            .profile_target
-            .as_ref()
-            .map(|(p, _)| PathBuf::from(p))
-            .or_else(|| self.owner.read(cx).profile.clone());
+        let profile_path = match &self.target {
+            MergeEditorTarget::Profile(p, _) => Some(PathBuf::from(p)),
+            MergeEditorTarget::Global | MergeEditorTarget::Script => {
+                self.owner.read(cx).profile.clone()
+            }
+        };
         let base = profile_path
             .as_deref()
             .and_then(|path| load_profile_for_preview(self.owner.read(cx), path))
@@ -154,16 +163,18 @@ impl Render for MergeEditorPanel {
             ),
         };
 
+        let hint = match self.target {
+            MergeEditorTarget::Script => locale.message(Message::EnhanceScriptHint),
+            MergeEditorTarget::Global | MergeEditorTarget::Profile(_, _) => {
+                locale.message(Message::EnhanceMergeHint)
+            }
+        };
+
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(palette.muted))
-                    .child(locale.message(Message::EnhanceMergeHint)),
-            )
+            .child(div().text_xs().text_color(rgb(palette.muted)).child(hint))
             .child(Textarea::new(&self.textarea).h(px(200.)))
             .child(
                 div()
@@ -658,25 +669,50 @@ impl Paw {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let target = match profile_target {
+            None => MergeEditorTarget::Global,
+            Some((key, name)) => MergeEditorTarget::Profile(key, name),
+        };
+        self.open_enhance_text_dialog(target, window, cx);
+    }
+
+    pub(super) fn open_script_editor_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_enhance_text_dialog(MergeEditorTarget::Script, window, cx);
+    }
+
+    fn open_enhance_text_dialog(
+        &mut self,
+        target: MergeEditorTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let palette = self.content_palette();
         let locale = self.locale;
         let owner = cx.entity();
-        let initial_yaml = match &profile_target {
-            None => self.preferences.enhance_config().global_merge.clone(),
-            Some((key, _)) => self
+        let initial_text = match &target {
+            MergeEditorTarget::Global => self.preferences.enhance_config().global_merge.clone(),
+            MergeEditorTarget::Profile(key, _) => self
                 .preferences
                 .enhance_config()
                 .profile_merge(key)
                 .to_owned(),
+            MergeEditorTarget::Script => self.preferences.enhance_config().script.clone(),
         };
-        let title = match &profile_target {
-            None => locale.message(Message::EnhanceGlobalMerge).to_owned(),
-            Some((_, name)) => format!("{}: {name}", locale.message(Message::EnhanceProfileMerge)),
+        let title = match &target {
+            MergeEditorTarget::Global => locale.message(Message::EnhanceGlobalMerge).to_owned(),
+            MergeEditorTarget::Profile(_, name) => {
+                format!("{}: {name}", locale.message(Message::EnhanceProfileMerge))
+            }
+            MergeEditorTarget::Script => locale.message(Message::EnhanceScriptEditor).to_owned(),
         };
-        let textarea = cx.new(|cx| TextareaState::new(window, cx).default_value(initial_yaml));
+        let textarea = cx.new(|cx| TextareaState::new(window, cx).default_value(initial_text));
         let panel = cx.new(|_| MergeEditorPanel {
             owner,
-            profile_target,
+            target,
             textarea,
             preview: None,
         });
