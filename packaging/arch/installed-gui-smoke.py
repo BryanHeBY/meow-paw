@@ -93,7 +93,7 @@ class WindowPixels:
         columns = [x for x in range(width) if x_counts[x] >= 13]
         if not columns or len(columns) != columns[-1] - columns[0] + 1:
             return None
-        if not 52 <= len(columns) <= 110:
+        if not 210 <= len(columns) <= 275 or columns[0] < 4 or columns[-1] >= width - 4:
             return None
         return left + (columns[0] + columns[-1]) // 2, top + (filled[0] + filled[-1]) // 2
 
@@ -170,10 +170,10 @@ def bundled_child(app):
 
 
 def click_profile_apply(win):
-    # Limit the search to the left action area of the first card in the
-    # one-card English fixture, below the toolbar. Do not click a guessed
-    # point: a missing or ambiguous primary action must fail the smoke.
-    crop = (224, 218, 372, 372)
+    # The installed synthetic Profiles capture has a full-width Apply
+    # button in the first card (fill x=240..491, y=238..267). Scan the
+    # whole action area and reject clipped, missing, or ambiguous hits.
+    crop = (224, 218, 505, 295)
     sp.run(["xdotool", "windowfocus", "--sync", win], check=True, timeout=4)
     with WindowPixels() as pixels:
         x, y = eventually(lambda: pixels.unique_action_center(int(win), *crop),
