@@ -64,15 +64,18 @@ pub(super) fn desired_snapshot(
     // over a PAC, WPAD, or manual proxy just because it is on the same port.
     let enabled = |flag: &Option<String>| flag.as_deref().is_some_and(|value| value != "0");
     let (manual, alternate) = fields.split_at(OWNED_KEYS.len() * 3);
-    if manual.chunks_exact(3).any(|protocol| enabled(&protocol[0])) || alternate.iter().any(enabled)
-    {
+    let (protocols, remainder) = manual.as_chunks::<3>();
+    debug_assert!(remainder.is_empty());
+    if protocols.iter().any(|[flag, ..]| enabled(flag)) || alternate.iter().any(enabled) {
         return Err(ProxyError::Conflict);
     }
     let mut next = before.clone();
-    for protocol in next.0[1..1 + OWNED_KEYS.len() * 3].chunks_exact_mut(3) {
-        protocol[0] = Some("1".to_owned());
-        protocol[1] = Some("127.0.0.1".to_owned());
-        protocol[2] = Some(port.get().to_string());
+    let (protocols, remainder) = next.0[1..1 + OWNED_KEYS.len() * 3].as_chunks_mut::<3>();
+    debug_assert!(remainder.is_empty());
+    for [enabled, host, proxy_port] in protocols {
+        *enabled = Some("1".to_owned());
+        *host = Some("127.0.0.1".to_owned());
+        *proxy_port = Some(port.get().to_string());
     }
     Ok(next)
 }
@@ -162,7 +165,9 @@ mod tests {
         let port = NonZeroU16::new(7890).unwrap();
         let after = desired_snapshot(&before, port).unwrap();
         assert_eq!(after.0[0].as_deref(), Some(FIRST));
-        for settings in after.0[1..10].chunks_exact(3) {
+        let (protocols, remainder) = after.0[1..10].as_chunks::<3>();
+        assert!(remainder.is_empty());
+        for settings in protocols {
             assert_eq!(settings[0].as_deref(), Some("1"));
             assert_eq!(settings[1].as_deref(), Some("127.0.0.1"));
             assert_eq!(settings[2].as_deref(), Some("7890"));

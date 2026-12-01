@@ -154,9 +154,15 @@ fn effective_is_paw(snapshot: &Snapshot, port: NonZeroU16) -> bool {
         return false;
     };
     let fields = &snapshot.0[1..];
-    let (protocol, alternate) = fields.split_at(macos_policy::OWNED_KEYS.len() * 3);
+    let manual_len = macos_policy::OWNED_KEYS.len() * 3;
+    if fields.len() != manual_len + macos_policy::ALTERNATE_ENABLE_KEYS.len() {
+        return false;
+    }
+    let (protocol, alternate) = fields.split_at(manual_len);
+    let (protocols, remainder) = protocol.as_chunks::<3>();
+    debug_assert!(remainder.is_empty());
     let expected = port.get().to_string();
-    protocol.chunks_exact(3).all(|row| {
+    protocols.iter().all(|row| {
         row[0].as_deref() == Some("1")
             && row[1].as_deref() == Some("127.0.0.1")
             && row[2].as_deref() == Some(&expected)
@@ -251,10 +257,13 @@ impl LockedPreferences {
                     CFDictionaryCreateMutableCopy(ptr::null(), 0, dictionary.0)
                 })
                 .ok_or(ProxyError::Unsupported)?;
-                for (fields, keys) in replacement.0[1..]
-                    .chunks_exact(3)
-                    .zip(macos_policy::OWNED_KEYS)
-                {
+                let manual = replacement
+                    .0
+                    .get(1..1 + macos_policy::OWNED_KEYS.len() * 3)
+                    .ok_or(ProxyError::InvalidJournal)?;
+                let (protocols, remainder) = manual.as_chunks::<3>();
+                debug_assert!(remainder.is_empty());
+                for (fields, keys) in protocols.iter().zip(macos_policy::OWNED_KEYS) {
                     for (i, (field, name)) in fields.iter().zip(keys).enumerate() {
                         let key = Owned::string(name)?;
                         if let Some(field) = field {
