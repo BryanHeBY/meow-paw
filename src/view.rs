@@ -667,11 +667,11 @@ pub struct Paw {
     file_picker_task: Option<Task<()>>,
     language_save_failed: bool,
     motion_save_failed: bool,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     mixed_port_input: Entity<InputState>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     settings_port_shortcut: bool,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     mixed_port_notice: Option<Message>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     quit_after_stop: bool,
@@ -958,7 +958,7 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
     });
     let query = paw.read(cx).probe_url.read(cx).value();
     let probe_url = cx.new(|cx| InputState::new(window, cx).default_value(query));
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let mixed_port_input = {
         let value = paw.read(cx).mixed_port_input.read(cx).value();
         cx.new(|cx| InputState::new(window, cx).default_value(value))
@@ -973,9 +973,12 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
         .unwrap_or_default();
     let subscription_url = cx.new(|cx| InputState::new(window, cx).default_value(query));
     paw.update(cx, |state, cx| {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             state.mixed_port_input = mixed_port_input;
+        }
+        #[cfg(any(target_os = "linux", windows))]
+        {
             for (name, tools) in &mut state.group_route_tools {
                 for (field, slot) in [
                     (GroupRouteField::Url, &mut tools.url),
@@ -1038,7 +1041,7 @@ pub fn open(
         cx.new(|cx| InputState::new(window, cx).default_value(route_controls::DEFAULT_PROBE_URL));
     let subscription_url = cx.new(|cx| InputState::new(window, cx));
     let subscription_name = cx.new(|cx| InputState::new(window, cx));
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let mixed_port_input = cx.new(|cx| {
         InputState::new(window, cx).default_value(preferences.saved_mixed_port().to_string())
     });
@@ -1137,11 +1140,11 @@ pub fn open(
             file_picker_task: None,
             language_save_failed: false,
             motion_save_failed: false,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             mixed_port_input,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             settings_port_shortcut: false,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             mixed_port_notice: None,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             quit_after_stop: false,
@@ -2270,13 +2273,13 @@ impl Paw {
     }
 
     fn page_issue_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let meow_paw::app::EngineStatus::MixedPortInUse { port } = self.snapshot.engine {
             // A failed bind is authoritative, not a reason to take over the
             // existing listener or quietly switch to a different port.
             return Some(self.mixed_port_conflict(port, cx));
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let _ = cx;
         #[cfg(any(target_os = "linux", windows))]
         if self.page == Page::Overview && self.engine_error().is_some() {
@@ -2293,7 +2296,7 @@ impl Paw {
         })
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn mixed_port_conflict(&self, port: u16, cx: &mut Context<Self>) -> Div {
         let message = match self.locale {
             Locale::En => format!("Local proxy port 127.0.0.1:{port} is already in use."),
@@ -3693,10 +3696,13 @@ impl Paw {
 
     fn navigate_to(&mut self, page: Page) {
         if self.page != page {
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            {
+                self.settings_port_shortcut = false;
+            }
             #[cfg(any(target_os = "linux", windows))]
             {
                 self.home_proxy_review = None;
-                self.settings_port_shortcut = false;
             }
             self.revealed_local_profile_path = None;
             self.file_picker.leave_page();
@@ -6185,7 +6191,7 @@ impl Paw {
                         }),
                 )
             });
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let port_field = div()
             .id("settings-mixed-port")
             .test_support()
@@ -6253,13 +6259,13 @@ impl Paw {
             .when_some(self.mixed_port_notice, |row, notice| {
                 row.child(div().text_xs().child(self.locale.message(notice)))
             });
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let (engine, port_shortcut) = if self.settings_port_shortcut {
             (engine, Some(port_field))
         } else {
             (engine.child(port_field), None)
         };
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let port_shortcut: Option<Stateful<Div>> = None;
         let reduce_motion = self.preferences.reduce_motion();
         let (tray_status, tray_detail, tray_ready) =

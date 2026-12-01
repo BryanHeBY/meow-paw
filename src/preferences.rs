@@ -141,7 +141,7 @@ impl Preferences {
             )
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub fn saved_mixed_port(&self) -> u16 {
         self.selected.mixed_port.map_or(
             meow_paw::engine::session::DEFAULT_MIXED_PORT,
@@ -149,12 +149,12 @@ impl Preferences {
         )
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub fn has_mixed_port_override(&self) -> bool {
         self.mixed_port_override.is_some()
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub fn save_mixed_port(&mut self, port: std::num::NonZeroU16) -> io::Result<()> {
         self.persist(|next| {
             next.mixed_port = Some(port);
@@ -460,7 +460,7 @@ fn default_file() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn mixed_port_defaults_and_override_is_temporary() {
         let dir = tempfile::tempdir().unwrap();
