@@ -810,3 +810,52 @@ fn profiles_distinguishes_no_profiles_from_filtered_out_profiles(cx: &mut TestAp
         }
     }
 }
+
+#[gpui_kit::test]
+fn runtime_settings_require_opt_in_and_close_when_session_changes(cx: &mut TestAppContext) {
+    use meow_paw::engine::controller::RoutingMode;
+
+    cx.update(gpui_kit::init);
+    let files = tempfile::tempdir().unwrap();
+    let profile = files.path().join("Private.yaml");
+    let token = "fixture-credential-must-not-render";
+    std::fs::write(&profile, format!("secret: {token}\n")).unwrap();
+    let holder = Rc::new(RefCell::new(None));
+    let capture = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            Some(profile.clone()),
+            (Page::Profiles, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| {
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
+            paw.snapshot.profile = Some(profile);
+            paw.snapshot.mode = Some(RoutingMode::Rule);
+            paw.snapshot.probe_epoch = 4;
+        });
+        *capture.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        assert!(window.try_find("runtime-settings-preview").is_none());
+        window.click("toggle-runtime-settings", cx);
+        window.render_frame(cx);
+        assert!(window.find("runtime-settings-preview").visible());
+        let texts = gpui_kit::base::test_support::texts(window);
+        assert!(texts.iter().all(|text| !text.text().contains(token)));
+        paw.update(cx, |paw, cx| {
+            paw.snapshot.probe_epoch += 1;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("runtime-settings-preview").is_none());
+    });
+}

@@ -67,4 +67,5 @@ jobs:
             view::empty_state::ui_tests \
             profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales \
             profiles_first_viewport_keeps_drop_receiver_and_first_card_visible \
-            profiles_distinguishes_no_profiles_from_filtered_out_profiles
+            profiles_distinguishes_no_profiles_from_filtered_out_profiles \
+            runtime_settings_require_opt_in_and_close_when_session_changes

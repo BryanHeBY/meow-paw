@@ -2,6 +2,7 @@
 
 mod close_matching;
 mod rule_provider_refresh;
+mod runtime_summary;
 mod subscription_refresh;
 mod system_proxy;
 mod telemetry;
@@ -582,6 +583,8 @@ impl Snapshot {
         self.apply_reservation.is_some() || self.applying_profile.is_some()
     }
 }
+
+pub use runtime_summary::RuntimeSummary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ApplyReservation {

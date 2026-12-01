@@ -29,6 +29,8 @@ mod home_routes;
 use crate::preferences::ProxyOrder;
 mod local_yaml_import;
 mod profiles_layout;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod profiles_runtime;
 #[cfg(any(target_os = "linux", windows))]
 mod proxy_group_navigation;
 #[cfg(any(target_os = "linux", windows))]
@@ -683,6 +685,8 @@ pub struct Paw {
     file_picker: file_picker::Picker,
     local_yaml_import: local_yaml_import::State,
     file_picker_task: Option<Task<()>>,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    show_runtime_settings: Option<u64>,
     language_save_failed: bool,
     motion_save_failed: bool,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1156,6 +1160,8 @@ pub fn open(
             file_picker: file_picker::Picker::default(),
             local_yaml_import: local_yaml_import::State::default(),
             file_picker_task: None,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            show_runtime_settings: None,
             language_save_failed: false,
             motion_save_failed: false,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1368,6 +1374,12 @@ impl Paw {
                 self.pending_start_epoch = None;
             }
             if self.snapshot.revision != snap.revision {
+                if self.snapshot.profile != snap.profile
+                    || snap.runtime_summary().map(|receipt| receipt.epoch)
+                        != self.show_runtime_settings
+                {
+                    self.show_runtime_settings = None;
+                }
                 if self.pending_start_epoch.is_none()
                     && let Some(path) = self.first_import_start.as_deref()
                     && let Some(notice) = first_import_start_result(path, &snap)
@@ -2994,6 +3006,8 @@ impl Paw {
             .test_support()
             .children(add_subscription)
             .child(browse);
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let source_actions = source_actions.children(self.runtime_settings_toggle(cx));
         let filter = div()
             .flex_basis(px(200.))
             .flex_grow(1.)
@@ -3042,6 +3056,10 @@ impl Paw {
             .gap_3()
             .child(toolbar)
             .children(self.file_picker_status(file_picker::Kind::Profile));
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        {
+            page = page.children(self.runtime_settings_panel());
+        }
         if self.preferences.subscription_dir().is_some() && self.subscription_entry_open {
             page = page.child(
                 card()
@@ -3782,6 +3800,7 @@ impl Paw {
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             {
                 self.settings_port_shortcut = false;
+                self.show_runtime_settings = None;
             }
             #[cfg(any(target_os = "linux", windows))]
             {
