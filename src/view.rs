@@ -42,6 +42,7 @@ mod session_affordance;
 mod settings_search;
 mod sidebar_layout;
 mod subscription_batch;
+mod subscription_schedule;
 use sidebar_layout::SidebarLayout;
 #[cfg(any(target_os = "linux", windows))]
 mod system_proxy_control;
@@ -1254,6 +1255,7 @@ pub fn open(
             snapshot: Default::default(),
         };
         paw.load_subscription_metadata(cx);
+        paw.start_subscription_scheduler(cx);
         if start {
             paw.start();
         }
@@ -3369,6 +3371,8 @@ impl Paw {
                             if unreadable { "icons/search-x.svg" } else { "icons/clock.svg" },
                             self.locale.message(if unreadable {
                                 Message::SubscriptionReadFailed
+                            } else if metadata.is_some_and(|metadata| metadata.automatic_refresh_due_at.is_some()) {
+                                Message::SubscriptionAutoEnabled
                             } else {
                                 Message::SubscriptionManualOnly
                             }),
@@ -3583,6 +3587,9 @@ impl Paw {
                                     )
                                 },
                             )
+                            .when_some(subscription, |el, id| {
+                                el.children(self.subscription_schedule_action(id, profile, &name, cx))
+                            })
                             .when(
                                 subscription.is_some()
                                     && !self.subscription_busy
@@ -8502,6 +8509,7 @@ mod tests {
             name: Some("办公 Work".into()),
             interval: None,
             user_info: None,
+            automatic_refresh_due_at: None,
         };
         let names = [
             local_profile_display_name(Path::new("/private/secret/Home.yaml")),
@@ -8611,11 +8619,13 @@ mod tests {
             name: None,
             interval: Some(DisplayInterval::Provider(60)),
             user_info: None,
+            automatic_refresh_due_at: None,
         });
         let new = Some(SubscriptionMetadata {
             name: Some("New name".into()),
             interval: Some(DisplayInterval::Provider(120)),
             user_info: None,
+            automatic_refresh_due_at: None,
         });
         let mut current = HashMap::from([(refreshed.clone(), new.clone()), (failed.clone(), None)]);
         merge_subscription_metadata(
@@ -8641,6 +8651,7 @@ mod tests {
             name: Some("Home".into()),
             interval: None,
             user_info: None,
+            automatic_refresh_due_at: None,
         };
         assert_eq!(
             super::subscription_display_name(super::Locale::En, id, Some(&metadata)),

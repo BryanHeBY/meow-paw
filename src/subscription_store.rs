@@ -67,6 +67,7 @@ pub struct SubscriptionMetadata {
     pub name: Option<String>,
     pub interval: Option<DisplayInterval>,
     pub user_info: Option<SubscriptionUserInfo>,
+    pub automatic_refresh_due_at: Option<u64>,
 }
 
 // Older readers reject unknown record keys but ignore unknown keys inside
@@ -77,6 +78,8 @@ struct StoredPolicy {
     local: RefreshPolicy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provider_user_info: Option<SubscriptionUserInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    automatic_refresh_anchor: Option<u64>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -115,6 +118,7 @@ impl SavedSubscription {
         SubscriptionMetadata {
             name: self.name.as_deref().and_then(sanitize_name),
             user_info: self.policy.provider_user_info,
+            automatic_refresh_due_at: self.automatic_refresh_due_at(),
             interval: self
                 .policy
                 .local
@@ -125,6 +129,16 @@ impl SavedSubscription {
                         .map(DisplayInterval::Provider)
                 }),
         }
+    }
+
+    fn automatic_refresh_due_at(&self) -> Option<u64> {
+        // No service-provider hint or old metadata field alone opts in.
+        let anchor = self
+            .policy
+            .automatic_refresh_anchor
+            .filter(|_| self.policy.local.automatic)?;
+        let minutes = u64::from(self.interval_minutes().unwrap_or(60).max(15));
+        anchor.checked_add(minutes * 60)
     }
 
     pub fn fetch_latest(&self) -> Result<Download, crate::subscription::DownloadError> {
@@ -223,6 +237,7 @@ impl SubscriptionStore {
             policy: StoredPolicy {
                 local: policy,
                 provider_user_info: download.user_info,
+                automatic_refresh_anchor: None,
             },
             provider_interval_minutes: download.suggested_interval_minutes,
         };
@@ -261,6 +276,61 @@ impl SubscriptionStore {
     /// Read a bounded record and return only metadata safe for display.
     pub fn metadata(&self, id: SubscriptionId) -> io::Result<SubscriptionMetadata> {
         self.read(id).map(|record| record.metadata())
+    }
+
+    /// Enable/disable scheduling without changing the profile or the rest of its policy.
+    pub fn set_automatic_refresh(
+        &mut self,
+        id: SubscriptionId,
+        enabled: bool,
+        now: u64,
+    ) -> io::Result<SubscriptionMetadata> {
+        let _guard = self.write_guard()?;
+        self.require_regular_record(id)?;
+        let mut record = self.read(id)?;
+        record.policy.local.automatic = enabled;
+        record.policy.automatic_refresh_anchor = enabled.then_some(now);
+        self.write(id, &record, replace_record)?;
+        Ok(record.metadata())
+    }
+
+    /// Save one due, opted-in subscription. Never reload the active core.
+    pub fn refresh_automatic_if_due(
+        &mut self,
+        id: SubscriptionId,
+        now: u64,
+    ) -> Result<Option<RefreshedSubscription>, RefreshError> {
+        self.refresh_automatic_with(id, now, SavedSubscription::fetch_latest)
+    }
+
+    fn refresh_automatic_with(
+        &mut self,
+        id: SubscriptionId,
+        now: u64,
+        fetch: impl FnOnce(&SavedSubscription) -> Result<Download, DownloadError>,
+    ) -> Result<Option<RefreshedSubscription>, RefreshError> {
+        let reserved = {
+            let _guard = self.write_guard().map_err(RefreshError::Save)?;
+            self.require_regular_record(id)
+                .map_err(RefreshError::Read)?;
+            let mut record = self.read(id).map_err(RefreshError::Read)?;
+            if !record
+                .automatic_refresh_due_at()
+                .is_some_and(|due| due <= now)
+            {
+                return Ok(None);
+            }
+            // Persist the attempt before releasing the guard so a second process
+            // cannot start the same due job; failures wait until the next window.
+            record.policy.automatic_refresh_anchor = Some(now);
+            self.write(id, &record, replace_record)
+                .map_err(RefreshError::Save)?;
+            record
+        };
+        let candidate = fetch(&reserved).map_err(RefreshError::Download)?;
+        self.commit_refresh(id, &reserved, candidate)
+            .map(Some)
+            .map_err(RefreshError::Save)
     }
 
     /// Refresh the saved record; this does not apply it to a running engine.
@@ -347,6 +417,17 @@ impl SubscriptionStore {
                 io::ErrorKind::WouldBlock,
                 "Subscription changed during refresh",
             ));
+        }
+        if record.policy.automatic_refresh_anchor.is_some()
+            && let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        {
+            record.policy.automatic_refresh_anchor = Some(
+                record
+                    .policy
+                    .automatic_refresh_anchor
+                    .unwrap_or(0)
+                    .max(now.as_secs()),
+            );
         }
         record.yaml = download.yaml;
         record.policy.provider_user_info = download.user_info;
@@ -709,6 +790,122 @@ mod tests {
         assert!(replace_record(staged, &dest).is_err());
         assert_eq!(fs::read(dest.join("sentinel")).unwrap(), b"original");
         assert!(!staged_path.exists());
+    }
+
+    #[test]
+    fn scheduled_refresh_requires_explicit_opt_in_and_reserves_before_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = SubscriptionStore::new(dir.path().into());
+        let id = store
+            .import(
+                "https://example.test/manual",
+                download(OLD, 1),
+                RefreshPolicy::default(),
+            )
+            .unwrap();
+        assert_eq!(store.metadata(id).unwrap().automatic_refresh_due_at, None);
+        assert!(matches!(
+            store.refresh_automatic_with(id, 1_000, |_| panic!("manual record")),
+            Ok(None)
+        ));
+
+        let start = 10_000;
+        assert_eq!(
+            store
+                .set_automatic_refresh(id, true, start)
+                .unwrap()
+                .automatic_refresh_due_at,
+            Some(start + 900)
+        );
+        assert!(matches!(
+            store.refresh_automatic_with(id, start + 899, |_| panic!("not due")),
+            Ok(None)
+        ));
+        assert!(matches!(
+            store.refresh_automatic_with(id, start - 1, |_| panic!("clock setback")),
+            Ok(None)
+        ));
+
+        let mut parallel = SubscriptionStore::new(dir.path().into());
+        let due = start + 900;
+        let result = store.refresh_automatic_with(id, due, |_| {
+            assert!(matches!(
+                parallel.refresh_automatic_with(id, due, |_| panic!("duplicate")),
+                Ok(None)
+            ));
+            Err(DownloadError::Request)
+        });
+        assert!(matches!(
+            result,
+            Err(RefreshError::Download(DownloadError::Request))
+        ));
+        assert_eq!(
+            store.metadata(id).unwrap().automatic_refresh_due_at,
+            Some(due + 900)
+        );
+        assert_eq!(store.read(id).unwrap().yaml(), OLD);
+        assert!(matches!(
+            store.refresh_automatic_with(id, due + 1, |_| panic!("no immediate retry")),
+            Ok(None)
+        ));
+        assert_eq!(
+            store
+                .set_automatic_refresh(id, false, due)
+                .unwrap()
+                .automatic_refresh_due_at,
+            None
+        );
+    }
+
+    #[test]
+    fn due_automatic_refresh_saves_a_valid_revision_and_retains_opt_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = SubscriptionStore::new(dir.path().into());
+        let id = store
+            .import(
+                "https://example.test/enabled",
+                download(OLD, 15),
+                RefreshPolicy::default(),
+            )
+            .unwrap();
+        store.set_automatic_refresh(id, true, 100).unwrap();
+        let saved = store
+            .refresh_automatic_with(id, 1_000, |_| Ok(download(NEW, 15)))
+            .unwrap_or_else(|_| panic!("fixture request should succeed"))
+            .unwrap();
+        assert_eq!(saved.path(), store.record_path(id));
+        let current = store.read(id).unwrap();
+        assert_eq!(current.yaml(), NEW);
+        assert!(current.policy().automatic);
+        assert!(
+            current
+                .metadata()
+                .automatic_refresh_due_at
+                .is_some_and(|due| due >= 1_900)
+        );
+    }
+
+    #[test]
+    fn disabling_an_inflight_automatic_refresh_rejects_its_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = SubscriptionStore::new(dir.path().into());
+        let id = store
+            .import(
+                "https://example.test/stop",
+                download(OLD, 15),
+                RefreshPolicy::default(),
+            )
+            .unwrap();
+        store.set_automatic_refresh(id, true, 100).unwrap();
+        let mut parallel = SubscriptionStore::new(dir.path().into());
+        let result = store.refresh_automatic_with(id, 1_000, |_| {
+            parallel.set_automatic_refresh(id, false, 1_000).unwrap();
+            Ok(download(NEW, 15))
+        });
+        assert!(
+            matches!(result, Err(RefreshError::Save(ref err)) if err.kind() == io::ErrorKind::WouldBlock)
+        );
+        assert_eq!(store.read(id).unwrap().yaml(), OLD);
     }
 
     #[test]

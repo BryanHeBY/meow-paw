@@ -256,6 +256,14 @@ pub enum Message {
     RuntimeRoutingMode,
     RuntimeTunDisabled,
     SubscriptionManualOnly,
+    SubscriptionAutoEnabled,
+    SubscriptionEnableAuto,
+    SubscriptionDisableAuto,
+    SubscriptionSavingAuto,
+    SubscriptionAutoSaved,
+    SubscriptionAutoSaveFailed,
+    SubscriptionAutoRefreshed,
+    SubscriptionAutoRefreshFailed,
     SubscriptionLocalInterval,
     SubscriptionProviderInterval,
     Running,
@@ -877,6 +885,18 @@ fn english(key: Message) -> &'static str {
             "Import a YAML file. Paw prepares a separate session copy and leaves your file unchanged."
         }
         Message::SubscriptionManualOnly => "Manual refresh only",
+        Message::SubscriptionAutoEnabled => "Automatic refresh on · saves only",
+        Message::SubscriptionEnableAuto => "Enable automatic refresh",
+        Message::SubscriptionDisableAuto => "Disable automatic refresh",
+        Message::SubscriptionSavingAuto => "Saving refresh preference…",
+        Message::SubscriptionAutoSaved => "Automatic refresh preference saved.",
+        Message::SubscriptionAutoSaveFailed => "Could not save the automatic refresh preference.",
+        Message::SubscriptionAutoRefreshed => {
+            "Automatic subscription update saved. Running settings are unchanged."
+        }
+        Message::SubscriptionAutoRefreshFailed => {
+            "Automatic refresh could not update one subscription."
+        }
         Message::SubscriptionLocalInterval => "Local override",
         Message::SubscriptionProviderInterval => "Provider suggests",
         Message::SubscriptionDetail => "HTTPS subscription",
@@ -1309,6 +1329,14 @@ fn chinese(key: Message) -> &'static str {
         Message::ProfileFilterDetail => "请尝试其他配置名称。",
         Message::ImportYamlDetail => "导入 YAML 文件。Paw 会为会话准备单独的副本，不会更改原文件。",
         Message::SubscriptionManualOnly => "仅手动刷新",
+        Message::SubscriptionAutoEnabled => "自动刷新已开启 · 只保存更新",
+        Message::SubscriptionEnableAuto => "启用自动刷新",
+        Message::SubscriptionDisableAuto => "停用自动刷新",
+        Message::SubscriptionSavingAuto => "正在保存刷新偏好…",
+        Message::SubscriptionAutoSaved => "自动刷新偏好已保存。",
+        Message::SubscriptionAutoSaveFailed => "无法保存自动刷新偏好。",
+        Message::SubscriptionAutoRefreshed => "自动刷新已保存。运行中的配置不变。",
+        Message::SubscriptionAutoRefreshFailed => "一个订阅自动刷新失败。",
         Message::SubscriptionLocalInterval => "本地覆盖",
         Message::SubscriptionProviderInterval => "提供者建议",
         Message::SubscriptionDetail => "HTTPS 订阅",
