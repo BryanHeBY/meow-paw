@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn log_level_badge_colors(palette: Palette, level: &str) -> (u32, u32) {
-    match level {
-        "error" => (palette.error, palette.error_fill),
-        "warn" => (palette.warn, palette.canvas),
-        "info" => (palette.accent, palette.accent_fill),
+    match level.to_ascii_lowercase().as_str() {
+        "error" | "err" => (palette.error, palette.error_fill),
+        "warn" | "warning" => (palette.warn, palette.warn_fill),
+        "info" | "inf" => (palette.accent, palette.accent_fill),
         "debug" => (palette.good, palette.good_fill),
         _ => (palette.muted, palette.canvas),
     }
@@ -252,9 +252,11 @@ impl Paw {
                     .into_any_element(),
             );
             if matches!(pattern, page_search::Pattern::Invalid) {
+                self.logs_list_state.reset(0);
                 return panel.child(page_search::invalid_message(self.locale, palette));
             }
             if entries.is_empty() && (paused || guidance.is_none()) {
+                self.logs_list_state.reset(0);
                 return panel.child(empty_state::themed_panel(
                     palette,
                     if paused {
@@ -275,9 +277,11 @@ impl Paw {
                 ));
             }
             if entries.is_empty() {
+                self.logs_list_state.reset(0);
                 return panel;
             }
             if visible.is_empty() {
+                self.logs_list_state.reset(0);
                 return panel.child(empty_state::themed_panel(
                     palette,
                     EmptyArt::NoMatches,
@@ -289,13 +293,31 @@ impl Paw {
             let stacked = stack_log_entry_metadata(viewport);
             let visible_len = visible.len();
             let oldest_first = self.log_review.order == LogOrder::OldestFirst;
+            let (total_pushed, clear_gen) = history.stats();
+            let filter_sig = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                query.hash(&mut h);
+                (self.log_level as u8).hash(&mut h);
+                paused.hash(&mut h);
+                let opts = self.search_options(Page::Logs);
+                opts.hash(&mut h);
+                h.finish()
+            };
 
-            // Keep ListState synchronized with variable-height entries without
-            // yanking users who scrolled away to inspect older log lines.
+            // Keep ListState synchronized without calling remeasure() on idle repaints
+            // (which would invalidate measured heights and break is_scrolled_to_end()).
             let prev_len = self.logs_list_state.item_count();
-            if self.logs_last_order != self.log_review.order || self.logs_last_stacked != stacked {
+            let structure_changed = self.logs_last_order != self.log_review.order
+                || self.logs_last_stacked != stacked
+                || self.logs_last_clear_gen != clear_gen
+                || self.logs_last_filter_sig != filter_sig;
+            if structure_changed {
                 self.logs_last_order = self.log_review.order;
                 self.logs_last_stacked = stacked;
+                self.logs_last_clear_gen = clear_gen;
+                self.logs_last_filter_sig = filter_sig;
+                self.logs_last_pushed = total_pushed;
                 self.logs_list_state.reset(visible_len);
                 self.logs_list_state.set_follow_mode(if oldest_first {
                     FollowMode::Tail
@@ -305,17 +327,34 @@ impl Paw {
                 if oldest_first {
                     self.logs_list_state.scroll_to_end();
                 }
-            } else if prev_len != visible_len {
-                if oldest_first && visible_len > prev_len {
-                    // Append at the tail: GPUI's FollowMode::Tail keeps users at the
-                    // bottom pinned while preserving scroll anchor for users reading history.
-                    self.logs_list_state
-                        .splice(prev_len..prev_len, visible_len - prev_len);
+            } else if total_pushed != self.logs_last_pushed || prev_len != visible_len {
+                let delta_pushed = total_pushed.saturating_sub(self.logs_last_pushed) as usize;
+                self.logs_last_pushed = total_pushed;
+                if oldest_first {
+                    let unfiltered = visible_len == entries.len();
+                    if visible_len > prev_len && (visible_len - prev_len) == delta_pushed {
+                        // Pure tail append before hitting ring capacity.
+                        self.logs_list_state
+                            .splice(prev_len..prev_len, delta_pushed);
+                    } else if unfiltered
+                        && prev_len > 0
+                        && delta_pushed > 0
+                        && delta_pushed < prev_len
+                    {
+                        // Ring buffer rolled at capacity: drop oldest front items, append newest tail.
+                        let kept_after_drop = prev_len.saturating_sub(delta_pushed);
+                        let tail_add = visible_len.saturating_sub(kept_after_drop);
+                        self.logs_list_state.splice(0..delta_pushed, 0);
+                        if tail_add > 0 {
+                            self.logs_list_state
+                                .splice(kept_after_drop..kept_after_drop, tail_add);
+                        }
+                    } else {
+                        self.logs_list_state.splice(0..prev_len, visible_len);
+                    }
                 } else {
                     self.logs_list_state.splice(0..prev_len, visible_len);
                 }
-            } else {
-                self.logs_list_state.remeasure();
             }
 
             let chrome = self.chrome_palette();

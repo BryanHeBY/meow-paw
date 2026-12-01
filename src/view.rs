@@ -792,6 +792,7 @@ pub struct Paw {
     _connection_filter_changes: Subscription,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_order: ConnectionOrder,
+    connection_table_sort: Option<(crate::preferences::ConnectionColumn, bool)>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_protocol: ConnectionProtocol,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -821,6 +822,12 @@ pub struct Paw {
     logs_last_order: LogOrder,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     logs_last_stacked: bool,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    logs_last_pushed: u64,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    logs_last_clear_gen: u64,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    logs_last_filter_sig: u64,
     probe_url: Entity<InputState>,
     _probe_url_changes: Subscription,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1457,6 +1464,7 @@ pub fn open(
             _connection_filter_changes: connection_filter_changes,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_order: ConnectionOrder::default(),
+            connection_table_sort: None,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_protocol: ConnectionProtocol::default(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1486,6 +1494,12 @@ pub fn open(
             logs_last_order: LogOrder::NewestFirst,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             logs_last_stacked: false,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            logs_last_pushed: 0,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            logs_last_clear_gen: 0,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            logs_last_filter_sig: 0,
             probe_url,
             _probe_url_changes: probe_url_changes,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]

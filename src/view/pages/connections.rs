@@ -974,31 +974,99 @@ impl Paw {
                     Arc::new(visible_cols.iter().map(|&c| table_prefs.width(c)).collect());
                 let total_width: f32 = widths.iter().map(|&w| f32::from(w)).sum::<f32>() + 84.0;
                 let closed = self.closed_connections_open;
-                let data: Arc<Vec<TableRowData>> = Arc::new(
-                    results
-                        .into_iter()
-                        .map(|row| TableRowData {
-                            index: row.index,
-                            connection: row.connection.clone(),
-                            destination: row.destination,
-                            route: row.route,
-                            rate: (!closed)
-                                .then(|| {
-                                    self.snapshot
-                                        .connection_direction_rates
-                                        .get(row.index)
-                                        .copied()
-                                        .flatten()
-                                })
-                                .flatten(),
-                        })
-                        .collect(),
-                );
+                let mut rows_vec: Vec<TableRowData> = results
+                    .into_iter()
+                    .map(|row| TableRowData {
+                        index: row.index,
+                        connection: row.connection.clone(),
+                        destination: row.destination,
+                        route: row.route,
+                        rate: (!closed)
+                            .then(|| {
+                                self.snapshot
+                                    .connection_direction_rates
+                                    .get(row.index)
+                                    .copied()
+                                    .flatten()
+                            })
+                            .flatten(),
+                    })
+                    .collect();
+                if let Some((sort_col, desc)) = self.connection_table_sort {
+                    rows_vec.sort_by(|a, b| {
+                        let cmp = match sort_col {
+                            ConnectionColumn::Host => a
+                                .destination
+                                .to_ascii_lowercase()
+                                .cmp(&b.destination.to_ascii_lowercase()),
+                            ConnectionColumn::Process => a
+                                .connection
+                                .metadata
+                                .process
+                                .to_ascii_lowercase()
+                                .cmp(&b.connection.metadata.process.to_ascii_lowercase()),
+                            ConnectionColumn::Chains => a
+                                .route
+                                .to_ascii_lowercase()
+                                .cmp(&b.route.to_ascii_lowercase()),
+                            ConnectionColumn::Rule => (
+                                a.connection.rule.to_ascii_lowercase(),
+                                a.connection.rule_payload.to_ascii_lowercase(),
+                            )
+                                .cmp(&(
+                                    b.connection.rule.to_ascii_lowercase(),
+                                    b.connection.rule_payload.to_ascii_lowercase(),
+                                )),
+                            ConnectionColumn::Download => {
+                                a.connection.download.cmp(&b.connection.download)
+                            }
+                            ConnectionColumn::Upload => {
+                                a.connection.upload.cmp(&b.connection.upload)
+                            }
+                            ConnectionColumn::DlSpeed => a
+                                .rate
+                                .map_or(0, |r| r.download)
+                                .cmp(&b.rate.map_or(0, |r| r.download)),
+                            ConnectionColumn::UlSpeed => a
+                                .rate
+                                .map_or(0, |r| r.upload)
+                                .cmp(&b.rate.map_or(0, |r| r.upload)),
+                            ConnectionColumn::Source => (
+                                a.connection.metadata.source_ip.as_str(),
+                                a.connection.metadata.source_port.as_str(),
+                            )
+                                .cmp(&(
+                                    b.connection.metadata.source_ip.as_str(),
+                                    b.connection.metadata.source_port.as_str(),
+                                )),
+                            ConnectionColumn::Destination => (
+                                a.connection.metadata.destination_ip.as_str(),
+                                a.connection.metadata.destination_port.as_str(),
+                            )
+                                .cmp(&(
+                                    b.connection.metadata.destination_ip.as_str(),
+                                    b.connection.metadata.destination_port.as_str(),
+                                )),
+                            ConnectionColumn::Type => (
+                                a.connection.metadata.network.as_deref().unwrap_or(""),
+                                a.connection.metadata.conn_type.as_str(),
+                            )
+                                .cmp(&(
+                                    b.connection.metadata.network.as_deref().unwrap_or(""),
+                                    b.connection.metadata.conn_type.as_str(),
+                                )),
+                            ConnectionColumn::Start => a.connection.start.cmp(&b.connection.start),
+                        };
+                        if desc { cmp.reverse() } else { cmp }
+                    });
+                }
+                let data: Arc<Vec<TableRowData>> = Arc::new(rows_vec);
                 let row_count = data.len();
                 let header = div()
                     .id("connections-table-header")
                     .test_support()
-                    .min_w(px(total_width))
+                    .w(px(total_width))
+                    .min_w_full()
                     .flex()
                     .items_center()
                     .px_3()
@@ -1007,43 +1075,51 @@ impl Paw {
                     .border_b_1()
                     .border_color(rgb(palette.line))
                     .children(visible_cols.iter().zip(widths.iter()).map(|(&col, &w)| {
-                        let label = self.locale.message(column_message(col));
-                        let target_order = match col {
-                            ConnectionColumn::Host => Some(ConnectionOrder::Destination),
-                            ConnectionColumn::Download | ConnectionColumn::Upload => {
-                                Some(ConnectionOrder::TotalData)
-                            }
-                            ConnectionColumn::DlSpeed | ConnectionColumn::UlSpeed if !closed => {
-                                Some(ConnectionOrder::LiveRate)
-                            }
-                            _ => None,
+                        let base_label = self.locale.message(column_message(col));
+                        let numeric = matches!(
+                            col,
+                            ConnectionColumn::Download
+                                | ConnectionColumn::Upload
+                                | ConnectionColumn::DlSpeed
+                                | ConnectionColumn::UlSpeed
+                        );
+                        let active_dir = self
+                            .connection_table_sort
+                            .filter(|(c, _)| *c == col)
+                            .map(|(_, desc)| desc);
+                        let label = match active_dir {
+                            Some(true) => format!("{base_label} ▼"),
+                            Some(false) => format!("{base_label} ▲"),
+                            None => base_label.to_owned(),
                         };
-                        let active = target_order == Some(self.connection_order);
                         div()
                             .w(px(f32::from(w)))
                             .flex_shrink_0()
                             .pr_2()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(if active {
+                            .text_color(rgb(if active_dir.is_some() {
                                 palette.accent
                             } else {
                                 palette.muted
                             }))
+                            .when(numeric, |d| d.text_right())
                             .truncate()
-                            .when_some(target_order, |cell, ord| {
-                                cell.cursor_pointer().on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |paw, _, _, cx| {
-                                        paw.connection_order = if paw.connection_order == ord {
-                                            ConnectionOrder::Original
-                                        } else {
-                                            ord
-                                        };
-                                        cx.notify();
-                                    }),
-                                )
-                            })
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |paw, _, _, cx| {
+                                    let default_desc = numeric;
+                                    paw.connection_table_sort = match paw.connection_table_sort {
+                                        Some((c, dir)) if c == col && dir == default_desc => {
+                                            Some((col, !default_desc))
+                                        }
+                                        Some((c, _)) if c == col => None,
+                                        _ => Some((col, default_desc)),
+                                    };
+                                    cx.notify();
+                                }),
+                            )
                             .child(label)
                     }))
                     .child(div().w(px(64.)).flex_shrink_0());
@@ -1067,7 +1143,8 @@ impl Paw {
                                 let dest_for_close = row.destination.clone();
                                 div()
                                     .id(("conn-vrow", row.index))
-                                    .min_w(px(total_width))
+                                    .w(px(total_width))
+                                    .min_w_full()
                                     .h(px(36.))
                                     .px_3()
                                     .flex()
@@ -1111,7 +1188,7 @@ impl Paw {
                                     ))
                                     .child(
                                         div().w(px(64.)).flex_shrink_0().flex().justify_end().when(
-                                            !closed,
+                                            !closed && !conn_id.is_empty(),
                                             |slot| {
                                                 let id_copy = conn_id.clone();
                                                 slot.child(connection_close_button(
@@ -1176,8 +1253,24 @@ impl Paw {
                             .overflow_hidden()
                             .flex()
                             .flex_col()
-                            .child(header)
-                            .child(div().flex_1().min_h_0().w_full().child(list)),
+                            .child(
+                                div()
+                                    .id("connections-table-xscroll")
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .overflow_x_scroll()
+                                    .child(
+                                        div()
+                                            .w(px(total_width))
+                                            .min_w_full()
+                                            .h_full()
+                                            .flex()
+                                            .flex_col()
+                                            .child(header)
+                                            .child(div().flex_1().min_h_0().w_full().child(list)),
+                                    ),
+                            ),
                     );
             }
 

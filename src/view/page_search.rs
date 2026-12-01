@@ -6,7 +6,7 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use regex::{Regex, RegexBuilder};
 use std::cell::RefCell;
 
-#[derive(Clone, Copy, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Default, Eq, PartialEq, Hash)]
 pub(super) struct Options {
     case: bool,
     word: bool,

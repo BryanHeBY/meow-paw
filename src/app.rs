@@ -780,6 +780,8 @@ pub enum LogStreamState {
 struct LogData {
     entries: VecDeque<LogEntry>,
     state: LogStreamState,
+    total_pushed: u64,
+    clear_generation: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -797,8 +799,15 @@ impl LogHistory {
             .collect()
     }
 
+    pub fn stats(&self) -> (u64, u64) {
+        let guard = self.0.lock().expect("log history poisoned");
+        (guard.total_pushed, guard.clear_generation)
+    }
+
     pub fn clear(&self) {
-        self.0.lock().expect("log history poisoned").entries.clear();
+        let mut guard = self.0.lock().expect("log history poisoned");
+        guard.entries.clear();
+        guard.clear_generation = guard.clear_generation.wrapping_add(1);
     }
 
     pub fn state(&self) -> LogStreamState {
@@ -815,6 +824,7 @@ impl LogHistory {
             history.entries.pop_front();
         }
         history.entries.push_back(entry);
+        history.total_pushed = history.total_pushed.wrapping_add(1);
     }
 }
 
