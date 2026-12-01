@@ -1,7 +1,10 @@
 # Meow Paw
 
+## Quick start
+
 The pinned kernel fork is the Git submodule at `vendor/meow-rs`.
-Build the desktop app and its kernel together:
+For the first build, or whenever the kernel pin changes, build Paw and
+its pinned kernel together:
 
 ```sh
 git submodule update --init --recursive
@@ -13,6 +16,19 @@ adjacent `meow` (`meow.exe`) when copying or packaging the app.
 Paw uses that bundled kernel if there is no saved custom engine path.
 An explicit `MEOW_BIN` or a kernel selected in Settings still overrides
 the bundle. The two binaries remain separate processes.
+
+If the kernel pin is unchanged and you already have the matching kernel,
+rebuild just the desktop app from the repository root:
+
+```sh
+cargo build --locked --release --target-dir target --features desktop --bin meow-paw
+./target/release/meow-paw
+```
+
+On Windows, run `.\target\release\meow-paw.exe` instead. Bare
+`cargo build --release` only builds the library in this repository: the
+desktop executable requires the `desktop` feature. A successful bare build
+can leave an older `target/release/meow-paw` in place.
 
 ## Continuous integration
 
