@@ -5852,8 +5852,12 @@ impl Paw {
                 .gap_3()
                 .child(
                     div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
                         .text_sm()
                         .text_color(rgb(FAINT))
+                        .child(line_icon("icons/radio-tower.svg", FAINT, 16.))
                         .child(self.locale.unlock_manual_detail(ROUTE_LIMIT)),
                 )
                 .when_some(summary, |panel, message| {
@@ -5932,8 +5936,14 @@ impl Paw {
                                     .child(section_label(label))
                                     .child(
                                         div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
                                             .text_sm()
                                             .text_color(rgb(color))
+                                            .when(matches!(status, Status::Passed { .. }), |value| {
+                                                value.child(line_icon("icons/circle-check.svg", color, 13.))
+                                            })
                                             .child(result_text(status)),
                                     )
                             },
@@ -5962,9 +5972,17 @@ impl Paw {
         #[cfg(not(any(target_os = "linux", windows)))]
         {
             let _ = cx;
-            empty_state(
+            settings_card(
                 self.locale.message(Message::Unlock),
-                self.locale.message(Message::UnlockPlatformUnavailable),
+                "icons/radio-tower.svg",
+            )
+            .child(
+                div()
+                    .px_4()
+                    .pb_4()
+                    .text_sm()
+                    .text_color(rgb(FAINT))
+                    .child(self.locale.message(Message::UnlockPlatformUnavailable)),
             )
         }
     }
@@ -6116,14 +6134,9 @@ impl Paw {
             .locale
             .message(session_affordance::phase_message(phase));
         let engine = settings_card(self.locale.message(Message::MeowEngine), "icons/server.svg")
-            .child(form_row_with_detail(
+            .child(settings_value_row(
                 self.locale.message(Message::EngineSession),
-                div().flex().child(session_affordance::status_chip(
-                    status,
-                    color,
-                    port.is_some(),
-                )),
-                div().into_any_element(),
+                session_affordance::status_chip(status, color, port.is_some()),
             ))
             .child(form_row_with_detail(
                 self.locale.message(Message::MeowExecutable),
@@ -6324,10 +6337,13 @@ impl Paw {
                     if tray_ready { SOFT_BLUE } else { BG },
                 ),
             ))
-            .child(form_row(
+            .child(settings_value_row(
                 self.locale.message(Message::ApplicationVersion),
-                std::env::consts::OS,
-                chip(env!("CARGO_PKG_VERSION"), FAINT, BG),
+                chip(
+                    format!("{} · {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS),
+                    FAINT,
+                    BG,
+                ),
             ))
             .child(form_row(
                 self.locale.message(Message::QuitApplication),
@@ -7036,6 +7052,27 @@ fn settings_card(title: &'static str, icon: &'static str) -> Div {
                         .child(title),
                 ),
         )
+}
+
+fn settings_value_row(label: &'static str, value: impl IntoElement) -> Div {
+    div()
+        .mx_4()
+        .min_h(px(42.))
+        .py_2()
+        .border_t_1()
+        .border_color(rgb(LINE))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(
+            div()
+                .min_w_0()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
+        )
+        .child(div().flex_shrink_0().child(value))
 }
 
 fn form_row(
