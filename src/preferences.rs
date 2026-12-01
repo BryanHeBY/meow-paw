@@ -40,6 +40,21 @@ impl LanguagePreference {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemePreference {
+    fn is_system(&self) -> bool {
+        *self == Self::System
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Selections {
@@ -48,6 +63,8 @@ struct Selections {
     profiles: Vec<PathBuf>,
     #[serde(skip_serializing_if = "LanguagePreference::is_system")]
     language: LanguagePreference,
+    #[serde(skip_serializing_if = "ThemePreference::is_system")]
+    theme_mode: ThemePreference,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reduce_motion: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -233,6 +250,17 @@ impl Preferences {
     pub fn set_language(&mut self, language: LanguagePreference) -> io::Result<()> {
         self.persist(|next| {
             next.language = language;
+            Ok(())
+        })
+    }
+
+    pub fn theme_mode(&self) -> ThemePreference {
+        self.selected.theme_mode
+    }
+
+    pub fn set_theme_mode(&mut self, mode: ThemePreference) -> io::Result<()> {
+        self.persist(|next| {
+            next.theme_mode = mode;
             Ok(())
         })
     }
@@ -488,6 +516,26 @@ mod tests {
         assert_eq!(Preferences::open(file.clone()).unwrap().mixed_port(), 38790);
         fs::write(&file, r#"{"mixed_port":0}"#).unwrap();
         assert!(Preferences::open(file).is_err());
+    }
+
+    #[test]
+    fn theme_defaults_to_system_and_saves_without_losing_other_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("preferences.json");
+        fs::write(&file, r#"{"language":"zh-CN"}"#).unwrap();
+        let mut prefs = Preferences::open(file.clone()).unwrap();
+        assert_eq!(prefs.theme_mode(), ThemePreference::System);
+        for mode in [
+            ThemePreference::Dark,
+            ThemePreference::Light,
+            ThemePreference::System,
+        ] {
+            prefs.set_theme_mode(mode).unwrap();
+            let restored = Preferences::open(file.clone()).unwrap();
+            assert_eq!(restored.theme_mode(), mode);
+            assert_eq!(restored.language(), LanguagePreference::ZhCn);
+        }
+        assert!(!fs::read_to_string(file).unwrap().contains("theme_mode"));
     }
 
     #[test]

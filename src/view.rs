@@ -1,4 +1,4 @@
-use crate::preferences::{LanguagePreference, Preferences};
+use crate::preferences::{LanguagePreference, Preferences, ThemePreference};
 use gpui_kit::base::{Button as SemanticButton, Disableable, Selectable, TestTextExt};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use gpui_kit::component::Sizable;
@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod appearance;
+mod theme;
 use appearance::{DARK, LIGHT, Palette};
 mod empty_state;
 use empty_state::{Art as EmptyArt, panel as empty_state_panel};
@@ -664,6 +665,9 @@ enum ProfileApplyIntent {
 
 pub struct Paw {
     dark_preview: bool,
+    system_appearance: WindowAppearance,
+    theme_save_failed: bool,
+    theme_choice_focus: [FocusHandle; 3],
     #[cfg(any(target_os = "linux", windows))]
     _page_filter_shortcut: Subscription,
     page: Page,
@@ -671,7 +675,6 @@ pub struct Paw {
     profile: Option<PathBuf>,
     binary: Option<PathBuf>,
     error: Option<String>,
-    copied_listener: Option<u16>,
     show_engine_path: bool,
     show_usage: bool,
     preferences: Preferences,
@@ -1043,6 +1046,7 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
             state._page_filter_shortcut =
                 register_page_filter_shortcut(cx.weak_entity(), window, cx);
         }
+        state.bind_window_theme(window, cx);
         state.subscription_window = window.window_handle();
         state._subscription_url_changes = subscribe_subscription_url(&subscription_url, cx);
         state.subscription_url = Some(subscription_url);
@@ -1112,6 +1116,9 @@ pub fn open(
             });
         let mut paw = Paw {
             dark_preview: false,
+            system_appearance: window.appearance(),
+            theme_save_failed: false,
+            theme_choice_focus: std::array::from_fn(|_| cx.focus_handle()),
             #[cfg(any(target_os = "linux", windows))]
             _page_filter_shortcut: register_page_filter_shortcut(cx.weak_entity(), window, cx),
             page,
@@ -1165,7 +1172,6 @@ pub fn open(
             #[cfg(target_os = "macos")]
             mac_route_filter: None,
             error: None,
-            copied_listener: None,
             show_engine_path: false,
             show_usage: false,
             preferences,
@@ -1297,6 +1303,8 @@ pub fn open(
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             snapshot: Default::default(),
         };
+        paw.bind_window_theme(window, cx);
+        theme::sync_motion(paw.preferences.reduce_motion(), cx);
         paw.load_subscription_metadata(cx);
         paw.start_subscription_scheduler(cx);
         if start {
@@ -1339,17 +1347,6 @@ pub fn open(
 }
 
 impl Paw {
-    pub fn set_dark_preview(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.dark_preview != enabled {
-            self.dark_preview = enabled;
-            cx.notify();
-        }
-    }
-
-    fn chrome_palette(&self) -> Palette {
-        if self.dark_preview { DARK } else { LIGHT }
-    }
-
     fn content_palette(&self) -> Palette {
         match self.page {
             Page::Overview | Page::Settings | Page::Proxies | Page::Connections | Page::Logs => {
@@ -1401,7 +1398,6 @@ impl Paw {
 
     fn start_profile(&mut self, profile: PathBuf) {
         self.error = None;
-        self.copied_listener = None;
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             let Some(desktop) = self
@@ -2613,20 +2609,16 @@ impl Paw {
             |p| format!("127.0.0.1:{p}"),
         );
         let copy = port.map(|port| {
-            themed_secondary_button(
-                palette,
-                "copy-listener",
-                if self.copied_listener == Some(port) {
-                    self.locale.message(Message::OverviewCopied)
-                } else {
-                    self.locale.message(Message::Copy)
-                },
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(format!("127.0.0.1:{port}")));
-                this.copied_listener = Some(port);
-                cx.notify();
-            }))
+            themed_secondary_button(palette, "copy-listener", self.locale.message(Message::Copy))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    use gpui_kit::component::{WindowExt as _, notification::Notification};
+                    cx.write_to_clipboard(ClipboardItem::new_string(format!("127.0.0.1:{port}")));
+                    window.push_notification(
+                        Notification::success(this.locale.message(Message::ListenerAddressCopied))
+                            .id1::<Paw>("copy-listener"),
+                        cx,
+                    );
+                }))
             .into_any_element()
         });
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -6651,27 +6643,21 @@ impl Paw {
         let (tray_status, tray_detail, tray_ready) =
             crate::tray::settings_messages(cx.try_global::<crate::tray::SettingsSignals>());
         let app = settings_card(palette, "Meow Paw", "icons/house.svg")
+            .child(self.theme_settings(cx))
             .child(form_row(
                 palette,
                 self.locale.message(Message::ReduceMotion),
                 self.locale.message(Message::ReduceMotionDescription),
-                subscription_button(
-                    "reduce-motion",
-                    self.locale.message(if reduce_motion {
-                        Message::ReduceMotionEnabled
-                    } else {
-                        Message::ReduceMotionDisabled
-                    }),
-                    reduce_motion,
-                    cx,
-                )
-                .accessibility_label(self.locale.message(Message::ReduceMotion))
-                .toggled(reduce_motion)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let next = !this.preferences.reduce_motion();
-                    this.motion_save_failed = this.preferences.set_reduce_motion(next).is_err();
-                    cx.notify();
-                })),
+                gpui_kit::component::switch::Switch::new("reduce-motion")
+                    .accessibility_label(self.locale.message(Message::ReduceMotion))
+                    .checked(reduce_motion)
+                    .on_change(cx.listener(|this, next: &bool, _, cx| {
+                        this.motion_save_failed = this.preferences.set_reduce_motion(*next).is_err();
+                        if !this.motion_save_failed {
+                            theme::sync_motion(*next, cx);
+                        }
+                        cx.notify();
+                    })),
             ))
             .when(self.motion_save_failed, |el| {
                 el.child(

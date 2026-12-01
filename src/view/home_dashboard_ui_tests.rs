@@ -393,3 +393,56 @@ fn dark_preview_keeps_active_proxy_and_telemetry_controls_reachable(cx: &mut Tes
         );
     });
 }
+
+#[gpui_kit::test]
+fn listener_copy_notifies_once_and_reduce_motion_is_a_named_switch(cx: &mut TestAppContext) {
+    use gpui_kit::{Role, component::WindowExt};
+
+    cx.update(gpui_kit::init);
+    let holder = Rc::new(RefCell::new(None));
+    let capture = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(None, None, (Page::Overview, Locale::En), false,
+            (crate::preferences::Preferences::default(), None), window, cx);
+        paw.update(cx, |paw, _| {
+            paw.snapshot.engine = meow_paw::app::EngineStatus::Running { mixed_port: 17890 };
+        });
+        *capture.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    ui.simulate_resize(gpui_kit::size(px(1120.), px(900.)));
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        for _ in 0..2 {
+            window.click("copy-listener", cx);
+            window.render_frame(cx);
+            assert_eq!(window.notifications(cx).len(), 1);
+            assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some("127.0.0.1:17890"));
+        }
+        window.click(("paw-nav", Page::Settings as usize), cx);
+        window.render_frame(cx);
+        let switch = window.find("reduce-motion");
+        assert_eq!(switch.role(), Some(Role::Switch));
+        assert_eq!(switch.label(), Some("Reduce motion"));
+        assert_eq!(switch.checked(), Some(false));
+        window.click("reduce-motion", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("reduce-motion").checked(), Some(true));
+        assert!(cx.reduce_motion());
+        assert!(paw.read(cx).preferences.reduce_motion());
+    });
+    let key = gpui_kit::Keystroke::parse("space").unwrap();
+    ui.simulate_event(gpui_kit::KeyDownEvent {
+        keystroke: key.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    ui.simulate_event(gpui_kit::KeyUpEvent { keystroke: key });
+    ui.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("reduce-motion").checked(), Some(false));
+        assert!(!paw.read(cx).preferences.reduce_motion());
+    });
+}

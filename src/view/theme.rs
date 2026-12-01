@@ -1,0 +1,238 @@
+use super::*;
+use gpui_kit::base::{ReduceMotionPreference, set_reduce_motion_preference};
+use gpui_kit::component::{Theme, ThemeMode};
+
+pub(super) fn sync_motion(reduce: bool, cx: &mut App) {
+    let preference = if reduce {
+        ReduceMotionPreference::Reduce
+    } else {
+        ReduceMotionPreference::System
+    };
+    set_reduce_motion_preference(preference, cx);
+}
+
+impl Paw {
+    pub(super) fn bind_window_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.system_appearance = window.appearance();
+        self.apply_theme(cx);
+        cx.observe_window_appearance(window, |paw, window, cx| {
+            let before = paw.chrome_palette();
+            paw.system_appearance = window.appearance();
+            if paw.chrome_palette() != before {
+                paw.apply_theme(cx);
+            }
+        })
+        .detach();
+    }
+
+    pub fn set_dark_preview(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.dark_preview != enabled {
+            self.dark_preview = enabled;
+            self.apply_theme(cx);
+        }
+    }
+
+    pub(super) fn chrome_palette(&self) -> Palette {
+        let dark = match self.preferences.theme_mode() {
+            ThemePreference::System => ThemeMode::from(self.system_appearance).is_dark(),
+            ThemePreference::Dark => true,
+            ThemePreference::Light => false,
+        };
+        if self.dark_preview || dark {
+            DARK
+        } else {
+            LIGHT
+        }
+    }
+
+    fn select_theme(&mut self, mode: ThemePreference, cx: &mut Context<Self>) {
+        if self.dark_preview || self.preferences.theme_mode() == mode {
+            return;
+        }
+        self.theme_save_failed = self.preferences.set_theme_mode(mode).is_err();
+        if self.theme_save_failed {
+            cx.notify();
+        } else {
+            self.apply_theme(cx);
+        }
+    }
+
+    fn apply_theme(&self, cx: &mut Context<Self>) {
+        let p = self.chrome_palette();
+        Theme::change(
+            if p == DARK {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            },
+            None,
+            cx,
+        );
+        Theme::update(cx, |theme| {
+            theme.background = rgb(p.surface).into();
+            theme.foreground = rgb(p.text).into();
+            theme.muted = rgb(p.chrome).into();
+            theme.muted_foreground = rgb(p.muted).into();
+            theme.border = rgb(p.line).into();
+            theme.input = rgb(p.line).into();
+            theme.ring = rgb(p.focus).into();
+            theme.primary = rgb(p.accent).into();
+            theme.primary_foreground = rgb(p.on_accent).into();
+            theme.accent = rgb(p.accent_fill).into();
+            theme.accent_foreground = rgb(p.accent).into();
+            theme.secondary = rgb(p.chrome).into();
+            theme.secondary_foreground = rgb(p.text).into();
+            theme.popover = rgb(p.surface).into();
+            theme.popover_foreground = rgb(p.text).into();
+            theme.colors.list = rgb(p.surface).into();
+            theme.list_hover = rgb(p.hover).into();
+            theme.list_active = rgb(p.accent_fill).into();
+            theme.link = rgb(p.accent).into();
+            theme.button = rgb(p.surface).into();
+            theme.button_foreground = rgb(p.text).into();
+            theme.button_hover = rgb(p.hover).into();
+            theme.button_active = rgb(p.accent_fill).into();
+            theme.button_primary = rgb(p.accent).into();
+            theme.button_primary_foreground = rgb(p.on_accent).into();
+            theme.danger = rgb(p.error).into();
+            theme.success = rgb(p.good).into();
+            theme.warning = rgb(p.warn).into();
+            theme.info = rgb(p.down).into();
+            theme.scrollbar = rgb(p.canvas).into();
+            theme.scrollbar_thumb = rgb(p.line).into();
+            theme.scrollbar_thumb_hover = rgb(p.muted).into();
+            theme.radius = px(8.);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn theme_settings(&self, cx: &mut Context<Self>) -> Div {
+        let palette = self.chrome_palette();
+        let title = self.locale.message(Message::Theme);
+        let options = [
+            (ThemePreference::System, Message::LanguageSystem),
+            (ThemePreference::Light, Message::ThemeLight),
+            (ThemePreference::Dark, Message::ThemeDark),
+        ];
+        let effective = if self.dark_preview {
+            ThemePreference::Dark
+        } else {
+            self.preferences.theme_mode()
+        };
+        div()
+            .mx_4()
+            .py_2()
+            .border_t_1()
+            .border_color(rgb(palette.line))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+            .child(
+                div()
+                    .id("theme-options")
+                    .role(Role::Group)
+                    .aria_label(title)
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(
+                        options
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, (mode, message))| {
+                                let selected = mode == effective;
+                                let label = self.locale.message(message);
+                                Button::new(("theme-choice", index))
+                                    .label(label)
+                                    .accessibility_label(label)
+                                    .when(selected, |button| button.primary())
+                                    .selected(selected)
+                                    .toggled(selected)
+                                    .disabled(self.dark_preview)
+                                    .track_focus(&self.theme_choice_focus[index])
+                                    .on_click(cx.listener(move |paw, _, window, cx| {
+                                        paw.theme_choice_focus[index].focus(window, cx);
+                                        paw.select_theme(mode, cx);
+                                    }))
+                            }),
+                    ),
+            )
+            .when(self.dark_preview, |row| {
+                row.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.muted))
+                        .child(self.locale.message(Message::ThemePreviewOverride)),
+                )
+            })
+            .when(self.theme_save_failed, |row| {
+                row.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(palette.error))
+                        .child(self.locale.message(Message::ThemeSaveFailed)),
+                )
+            })
+    }
+}
+
+#[cfg(all(test, feature = "visual-test"))]
+mod tests {
+    use super::{DARK, LIGHT, Locale, Page, Preferences, Theme, ThemeMode, ThemePreference, open};
+    use gpui_kit::{Hsla, TestAppContext, px, rgb, size, test::TestWindowExt};
+    use std::{cell::RefCell, rc::Rc};
+    extern crate gpui_kit as gpui;
+
+    #[gpui_kit::test]
+    fn settings_choices_update_paw_widgets_and_preview_without_changing_saved_choice(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let holder = Rc::new(RefCell::new(None));
+        let capture = holder.clone();
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                None,
+                None,
+                (Page::Settings, Locale::En),
+                false,
+                (Preferences::default(), None),
+                window,
+                cx,
+            );
+            *capture.borrow_mut() = Some(paw.clone());
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        let paw = holder.borrow_mut().take().unwrap();
+        ui.simulate_resize(size(px(1120.), px(900.)));
+        ui.update(|window, cx| {
+            window.activate_window();
+            for (index, mode, palette) in [
+                (2, ThemePreference::Dark, DARK),
+                (1, ThemePreference::Light, LIGHT),
+            ] {
+                window.render_frame(cx);
+                window.click(("theme-choice", index as usize), cx);
+                assert_eq!(paw.read(cx).preferences.theme_mode(), mode);
+                assert!(paw.read(cx).chrome_palette() == palette);
+                assert_eq!(Theme::global(cx).popover, Hsla::from(rgb(palette.surface)));
+                assert_eq!(Theme::global(cx).foreground, Hsla::from(rgb(palette.text)));
+            }
+            paw.update(cx, |paw, cx| paw.set_dark_preview(true, cx));
+            assert_eq!(
+                paw.read(cx).preferences.theme_mode(),
+                ThemePreference::Light
+            );
+            assert!(Theme::global(cx).mode.is_dark());
+            paw.update(cx, |paw, cx| paw.set_dark_preview(false, cx));
+            window.render_frame(cx);
+            window.click(("theme-choice", 0_usize), cx);
+            assert_eq!(
+                paw.read(cx).preferences.theme_mode(),
+                ThemePreference::System
+            );
+            assert_eq!(Theme::global(cx).mode, ThemeMode::from(window.appearance()));
+        });
+    }
+}

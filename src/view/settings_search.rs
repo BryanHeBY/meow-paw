@@ -48,9 +48,12 @@ impl Visibility {
                     Message::ApplicationVersion,
                     Message::QuitApplication,
                     Message::TrayBehavior,
+                    Message::Theme,
+                    Message::ThemeLight,
+                    Message::ThemeDark,
                     Message::ReduceMotion,
                 ],
-                "app application version quit tray menu bar animation 程序 版本 退出 托盘 菜单栏 动画",
+                "app application version quit tray menu bar animation theme appearance 程序 版本 退出 托盘 菜单栏 动画",
             ),
         }
     }
