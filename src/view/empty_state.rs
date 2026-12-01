@@ -9,7 +9,7 @@ pub(super) enum Art {
     Unavailable,
     NoRoutes,
     NoTelemetry,
-    #[cfg(any(test, not(any(target_os = "linux", windows))))]
+    #[cfg(any(test, not(any(target_os = "linux", target_os = "macos", windows))))]
     Unsupported,
 }
 
@@ -23,7 +23,7 @@ impl Art {
             Self::Unavailable => "icons/wifi-off.svg",
             Self::NoRoutes => "icons/git-branch.svg",
             Self::NoTelemetry => "icons/gauge.svg",
-            #[cfg(any(test, not(any(target_os = "linux", windows))))]
+            #[cfg(any(test, not(any(target_os = "linux", target_os = "macos", windows))))]
             Self::Unsupported => "icons/radio-tower.svg",
         }
     }
