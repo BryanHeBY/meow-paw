@@ -799,7 +799,7 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", windows))]
     locate_route: Option<home_routes::LocateRoute>,
     #[cfg(target_os = "macos")]
-    open_mac_route_group: Option<(u64, String)>,
+    mac_route_filter: Option<route_controls::MacRouteFilter>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     snapshot: meow_paw::app::Snapshot,
 }
@@ -1130,7 +1130,7 @@ pub fn open(
             #[cfg(any(target_os = "linux", windows))]
             locate_route: None,
             #[cfg(target_os = "macos")]
-            open_mac_route_group: None,
+            mac_route_filter: None,
             error: None,
             copied_listener: None,
             show_engine_path: false,

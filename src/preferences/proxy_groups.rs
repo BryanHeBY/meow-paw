@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
-#[cfg(any(target_os = "linux", windows, test))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-#[cfg(any(target_os = "linux", windows, test))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
 const GROUP_LIMIT: usize = 64;
-#[cfg(any(target_os = "linux", windows, test))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
 const TEXT_LIMIT: usize = 256;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +23,27 @@ pub(crate) struct GroupView {
     pub expanded: bool,
     pub order: ProxyOrder,
     pub filter: String,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl GroupView {
+    pub(crate) fn arrange_members(
+        &self,
+        members: &mut Vec<(usize, &str)>,
+        measured: impl Fn(&str) -> Option<u32>,
+    ) {
+        let needle = self.filter.to_lowercase();
+        members.retain(|(_, name)| needle.is_empty() || name.to_lowercase().contains(&needle));
+        match self.order {
+            ProxyOrder::Configured => {}
+            ProxyOrder::Name => members.sort_by_cached_key(|(_, name)| name.to_lowercase()),
+            // Keep equal or missing measurements stable in configured order.
+            ProxyOrder::Delay => members.sort_by_cached_key(|(_, name)| {
+                let value = measured(name);
+                (value.is_none(), value)
+            }),
+        }
+    }
 }
 
 // A group name can be reused across unrelated profiles. Key presentation state
@@ -47,7 +68,7 @@ impl GroupPreferences {
         self.0.retain(|row| row.profile != profile);
     }
 
-    #[cfg(any(target_os = "linux", windows, test))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
     fn for_profile(&self, profile: &Path) -> BTreeMap<String, GroupView> {
         self.0
             .iter()
@@ -61,7 +82,7 @@ impl GroupPreferences {
             .collect()
     }
 
-    #[cfg(any(target_os = "linux", windows, test))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
     fn update(&mut self, profile: &Path, group: &str, update: impl FnOnce(&mut GroupView)) {
         if !profile.is_absolute() || group.is_empty() || group.len() > TEXT_LIMIT {
             return;
@@ -89,7 +110,7 @@ impl GroupPreferences {
     }
 }
 
-#[cfg(any(target_os = "linux", windows, test))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
 impl super::Preferences {
     pub(crate) fn proxy_group_views(&self, profile: &Path) -> BTreeMap<String, GroupView> {
         self.selected.proxy_groups.for_profile(profile)
@@ -128,6 +149,31 @@ impl super::Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrangement_applies_unicode_filter_and_preserves_configured_route_identity() {
+        let candidates = vec![(0, "Ω-Z"), (1, "excluded"), (2, "ω-A"), (3, "ω-B")];
+        let mut view = GroupView {
+            filter: "Ω".into(),
+            ..GroupView::default()
+        };
+        let arrange = |view: &GroupView| {
+            let mut members = candidates.clone();
+            view.arrange_members(&mut members, |name| match name {
+                "ω-A" | "ω-B" => Some(42),
+                _ => None,
+            });
+            members
+                .into_iter()
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(arrange(&view), [0, 2, 3]);
+        view.order = ProxyOrder::Delay;
+        assert_eq!(arrange(&view), [2, 3, 0]);
+        view.order = ProxyOrder::Name;
+        assert_eq!(arrange(&view), [2, 3, 0]);
+    }
 
     #[test]
     fn group_views_round_trip_without_leaking_across_profiles_or_writers() {

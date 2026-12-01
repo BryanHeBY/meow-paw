@@ -1,6 +1,8 @@
 mod proxy_groups;
 #[cfg(any(target_os = "linux", windows))]
 pub(crate) use proxy_groups::ProxyOrder;
+#[cfg(target_os = "macos")]
+pub(crate) use proxy_groups::{GroupView, ProxyOrder};
 
 use serde::{Deserialize, Serialize};
 use std::{
