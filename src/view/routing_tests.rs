@@ -2174,8 +2174,8 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
     });
     let paw = holder.borrow_mut().take().unwrap();
 
-    for width in [1120., 760., 640.] {
-        ui.simulate_resize(size(px(width), px(738.)));
+    for (width, height) in [(1120., 738.), (760., 738.), (640., 480.)] {
+        ui.simulate_resize(size(px(width), px(height)));
         ui.update(|window, cx| {
             paw.update(cx, |paw, cx| {
                 paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
@@ -2186,11 +2186,12 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
                             payload: "fixture.example".into(),
                             proxy: "DIRECT".into(),
                         };
-                        100
+                        1000
                     ]
                     .into(),
                 );
                 paw.rule_sets_open = false;
+                paw.reset_rules_scroll();
                 cx.notify();
             });
             window.activate_window();
@@ -2198,6 +2199,7 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
 
             let sets = window.find("rule-sets-tab").bounds();
             let filter = window.find("rules-payload-search").bounds();
+            let table_header = window.find("rules-table-header").bounds();
             assert_eq!(
                 window.find("input-state").label(),
                 Some(Locale::En.message(Message::RulePayloadFilter)),
@@ -2210,6 +2212,7 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
             assert!(filter.size.width >= px(128.));
             assert!(refresh.origin.x + refresh.size.width <= px(width));
             assert!(filter.origin.x + filter.size.width <= px(width));
+            assert!(table_header.origin.y >= toolbar.origin.y + toolbar.size.height);
             assert!(window.try_find("page-scroll-top").is_none());
             window.scroll(
                 ("paw-page", Page::Rules as usize),
@@ -2220,6 +2223,7 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
             assert!(paw.read(cx).active_page_scroll().offset().y < px(-120.));
             assert_eq!(window.find("rules-payload-search").bounds(), filter);
             assert_eq!(window.find("refresh-rules").bounds(), refresh);
+            assert_eq!(window.find("rules-table-header").bounds(), table_header);
             window.click("page-scroll-top", cx);
             window.render_frame(cx);
             assert_eq!(paw.read(cx).active_page_scroll().offset().y, px(0.));

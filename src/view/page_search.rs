@@ -118,7 +118,7 @@ pub(super) fn options_menu(paw: &Paw, page: Page, cx: &Context<Paw>) -> AnyEleme
                                     return;
                                 }
                                 if page == Page::Rules {
-                                    paw.rule_page = 0;
+                                    paw.reset_rules_scroll();
                                 }
                                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                                 if page == Page::Connections {

@@ -5,7 +5,6 @@ use super::*;
 pub(super) enum BodyMode {
     #[default]
     Scrollable,
-    #[allow(dead_code)]
     FullBleed,
 }
 
@@ -65,12 +64,16 @@ pub(super) fn search_field(
 }
 
 impl Paw {
-    pub(super) fn active_page_scroll(&self) -> &ScrollHandle {
+    pub(super) fn active_page_scroll(&self) -> ScrollHandle {
         #[cfg(any(target_os = "linux", windows))]
         if self.page == Page::Proxies {
-            return &self.proxy_group_scroll;
+            return self.proxy_group_scroll.clone();
         }
-        &self.body_scroll[self.page as usize]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if self.page == Page::Rules && !self.rule_sets_open {
+            return self.rules_scroll.0.borrow().base_handle.clone();
+        }
+        self.body_scroll[self.page as usize].clone()
     }
 }
 
