@@ -149,9 +149,8 @@ pub(super) fn poll(cx: &mut App, signals: &Arc<Signals>, _fallback_locale: Local
     if cx.try_global::<NativeTray>().is_none() {
         return;
     }
-    cx.update_global::<NativeTray, _>(|tray, _| {
-        tray.sync_labels(locale, active_mode);
-    });
+    cx.global_mut::<NativeTray>()
+        .sync_labels(locale, active_mode);
     let Some(tray) = cx.try_global::<NativeTray>() else {
         return;
     };

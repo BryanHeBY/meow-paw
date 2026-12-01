@@ -1,8 +1,10 @@
 //! Only a confirmed native reopen control is allowed to hold the app open.
 use meow_paw::{engine::controller::RoutingMode, i18n::Locale};
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicU32;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
 fn encode_locale(locale: Locale) -> u8 {
@@ -47,6 +49,7 @@ pub struct Signals {
     locale: AtomicU8,
     active_mode: AtomicU8,
     mode_request: AtomicU8,
+    #[cfg(target_os = "linux")]
     menu_revision: AtomicU32,
 }
 
@@ -68,6 +71,7 @@ impl Signals {
             locale: AtomicU8::new(encode_locale(locale)),
             active_mode: AtomicU8::new(0),
             mode_request: AtomicU8::new(0),
+            #[cfg(target_os = "linux")]
             menu_revision: AtomicU32::new(1),
         }
     }
@@ -93,9 +97,13 @@ impl Signals {
     #[cfg(any(test, target_os = "linux", target_os = "macos", windows))]
     pub fn set_locale(&self, locale: Locale) {
         let encoded = encode_locale(locale);
-        if self.locale.swap(encoded, Ordering::AcqRel) != encoded {
+        let changed = self.locale.swap(encoded, Ordering::AcqRel) != encoded;
+        #[cfg(target_os = "linux")]
+        if changed {
             self.menu_revision.fetch_add(1, Ordering::AcqRel);
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = changed;
     }
 
     #[allow(dead_code)]
@@ -107,9 +115,13 @@ impl Signals {
     #[cfg(any(test, target_os = "linux", target_os = "macos", windows))]
     pub fn set_active_mode(&self, mode: Option<RoutingMode>) {
         let encoded = encode_mode(mode);
-        if self.active_mode.swap(encoded, Ordering::AcqRel) != encoded {
+        let changed = self.active_mode.swap(encoded, Ordering::AcqRel) != encoded;
+        #[cfg(target_os = "linux")]
+        if changed {
             self.menu_revision.fetch_add(1, Ordering::AcqRel);
         }
+        #[cfg(not(target_os = "linux"))]
+        let _ = changed;
     }
 
     #[allow(dead_code)]
