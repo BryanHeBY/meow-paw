@@ -205,3 +205,88 @@ fn traffic_details_expand_in_place_without_displacing_summary_metrics(cx: &mut T
         assert_eq!(window.find(RATES).bounds(), rates);
     });
 }
+
+#[gpui_kit::test]
+fn live_home_fixture_paints_profile_route_listener_and_rates(cx: &mut TestAppContext) {
+    use meow_paw::{
+        app::EngineStatus,
+        engine::controller::{Inventory, Proxy, RoutingMode, Traffic},
+    };
+    use std::sync::Arc;
+
+    cx.update(gpui_kit::init);
+    let files = tempfile::tempdir().unwrap();
+    let path = files.path().join("Home fixture.yaml");
+    std::fs::write(&path, "rules: []\n").unwrap();
+
+    for locale in [Locale::En, Locale::ZhCn] {
+        let selected = path.clone();
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                None,
+                Some(selected.clone()),
+                (Page::Overview, locale),
+                false,
+                (crate::preferences::Preferences::default(), None),
+                window,
+                cx,
+            );
+            paw.update(cx, |paw, _| {
+                let mut inventory = Inventory::default();
+                inventory.groups.insert(
+                    "GLOBAL".into(),
+                    Proxy {
+                        kind: "Selector".into(),
+                        now: Some("Fixture node".into()),
+                        all: Some(vec!["Fixture node".into()]),
+                        ..Proxy::default()
+                    },
+                );
+                paw.snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
+                paw.snapshot.profile = Some(selected);
+                paw.snapshot.mode = Some(RoutingMode::Global);
+                paw.snapshot.inventory = Some(Arc::new(inventory));
+                paw.snapshot.traffic = Some(Traffic {
+                    up: 188,
+                    down: 288,
+                    up_total: 120,
+                    down_total: 180,
+                });
+            });
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        ui.simulate_resize(gpui_kit::size(px(1008.), px(738.)));
+        ui.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            for id in [
+                "home-profile-card",
+                "home-route-card",
+                "home-network-card",
+                "home-traffic-rates",
+            ] {
+                let element = window.find(id);
+                assert!(element.visible(), "{locale:?} {id}");
+                let bounds = element.bounds();
+                assert!(
+                    bounds.origin.y + bounds.size.height <= px(738.),
+                    "{locale:?} {id}"
+                );
+            }
+            let text = gpui_kit::base::test_support::texts(window);
+            for value in [
+                "Home fixture.yaml",
+                "GLOBAL → Fixture node",
+                "127.0.0.1:17890",
+                "188 B/s",
+                "288 B/s",
+                "300 B",
+            ] {
+                assert!(
+                    text.iter().any(|row| row.visible() && row.text() == value),
+                    "{locale:?} does not show {value}"
+                );
+            }
+        });
+    }
+}
