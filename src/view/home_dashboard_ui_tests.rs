@@ -331,11 +331,12 @@ fn opt_in_dark_preview_keeps_navigation_and_content_coherent(cx: &mut TestAppCon
         assert!(window.find(("paw-dark-content", 1_usize)).visible());
         assert!(window.find(("paw-page", Page::Settings as usize)).visible());
 
-        window.click(("paw-nav", Page::Profiles as usize), cx);
-        window.render_frame(cx);
-        assert!(window.find(("paw-dark-chrome", 1_usize)).visible());
-        assert!(window.find(("paw-dark-content", 0_usize)).visible());
-        assert_eq!(paw.read(cx).content_palette().canvas, LIGHT.canvas);
+        for page in [Page::Profiles, Page::Rules, Page::Unlock] {
+            window.click(("paw-nav", page as usize), cx);
+            window.render_frame(cx);
+            assert!(window.find(("paw-dark-content", 1_usize)).visible());
+            assert_eq!(paw.read(cx).content_palette().canvas, DARK.canvas);
+        }
     });
 }
 
@@ -402,8 +403,15 @@ fn listener_copy_notifies_once_and_reduce_motion_is_a_named_switch(cx: &mut Test
     let holder = Rc::new(RefCell::new(None));
     let capture = holder.clone();
     let (_, ui) = cx.add_window_view(move |window, cx| {
-        let paw = open(None, None, (Page::Overview, Locale::En), false,
-            (crate::preferences::Preferences::default(), None), window, cx);
+        let paw = open(
+            None,
+            None,
+            (Page::Overview, Locale::En),
+            false,
+            (crate::preferences::Preferences::default(), None),
+            window,
+            cx,
+        );
         paw.update(cx, |paw, _| {
             paw.snapshot.engine = meow_paw::app::EngineStatus::Running { mixed_port: 17890 };
         });
@@ -419,7 +427,10 @@ fn listener_copy_notifies_once_and_reduce_motion_is_a_named_switch(cx: &mut Test
             window.click("copy-listener", cx);
             window.render_frame(cx);
             assert_eq!(window.notifications(cx).len(), 1);
-            assert_eq!(cx.read_from_clipboard().unwrap().text().as_deref(), Some("127.0.0.1:17890"));
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some("127.0.0.1:17890")
+            );
         }
         window.click(("paw-nav", Page::Settings as usize), cx);
         window.render_frame(cx);

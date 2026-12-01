@@ -8,17 +8,22 @@ impl Paw {
         receipt: meow_paw::app::GroupProbeReceipt,
         cx: &mut Context<Self>,
     ) -> SemanticButton {
+        let palette = self.content_palette();
         let label = localized_proxy_tool(self.locale, "Clear comparison results", "清除比较结果");
-        semantic_secondary_button(SharedString::from(format!("group-clear:{group}")), label)
-            .accessibility_label(format!("{label}: {group}"))
-            .text_xs()
-            .on_click(cx.listener(move |paw, _, _, cx| {
-                cx.stop_propagation();
-                if let Some(desktop) = &paw.desktop {
-                    desktop.edit_group_probe(receipt, meow_paw::app::GroupProbeAction::Clear);
-                }
-                cx.notify();
-            }))
+        semantic_secondary_button(
+            palette,
+            SharedString::from(format!("group-clear:{group}")),
+            label,
+        )
+        .accessibility_label(format!("{label}: {group}"))
+        .text_xs()
+        .on_click(cx.listener(move |paw, _, _, cx| {
+            cx.stop_propagation();
+            if let Some(desktop) = &paw.desktop {
+                desktop.edit_group_probe(receipt, meow_paw::app::GroupProbeAction::Clear);
+            }
+            cx.notify();
+        }))
     }
 
     pub(super) fn open_proxy_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -67,6 +72,7 @@ impl Paw {
         has_query: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let palette = self.content_palette();
         let close_label = self.locale.message(if has_query {
             Message::ProxySearchClear
         } else {
@@ -77,24 +83,24 @@ impl Paw {
             .role(Role::Group)
             .aria_label(self.locale.message(Message::ProxySearch))
             .rounded_md()
-            .bg(rgb(SURFACE))
+            .bg(rgb(palette.surface))
             .border_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(palette.line))
             .p_2()
             .flex()
             .items_center()
             .gap_2()
-            .child(line_icon("icons/search.svg", FAINT, 15.))
+            .child(line_icon("icons/search.svg", palette.muted, 15.))
             .child(div().flex_1().min_w_0().child(
                 Input::new(&self.search).aria_label(self.locale.message(Message::ProxySearch)),
             ))
             .child(chip(
                 format!("{count} {}", self.locale.message(Message::Groups)),
-                BLUE,
-                SOFT_BLUE,
+                palette.accent,
+                palette.accent_fill,
             ))
             .child(
-                semantic_secondary_button("proxy-search-clear", close_label)
+                semantic_secondary_button(palette, "proxy-search-clear", close_label)
                     .track_focus(&self.proxy_search_clear_focus)
                     .flex_shrink_0()
                     .on_click(cx.listener(|paw, event, window, cx| {
@@ -111,9 +117,11 @@ impl Paw {
         provider_count: Option<usize>,
         cx: &mut Context<Self>,
     ) -> Div {
+        let palette = self.content_palette();
         let search_label = self.locale.message(Message::ProxySearch);
         let search_open = self.proxy_search_open || !self.search.read(cx).value().trim().is_empty();
         let search = proxy_tool_button(
+            palette,
             "proxy-search-toggle".into(),
             search_label,
             "icons/search.svg",
@@ -129,6 +137,7 @@ impl Paw {
         }));
         let probe_hint = localized_proxy_tool(self.locale, "Latency test settings", "延迟测试设置");
         let probe = proxy_tool_button(
+            palette,
             "proxy-probe-settings-toggle".into(),
             self.proxy_probe_caption(cx),
             "icons/settings.svg",
@@ -151,6 +160,7 @@ impl Paw {
             |count| format!("{provider_hint} ({count})"),
         );
         let providers = proxy_tool_button(
+            palette,
             "proxy-providers-toggle".into(),
             &provider_label,
             "icons/server.svg",
@@ -190,6 +200,7 @@ impl Paw {
     }
 
     fn open_proxy_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let palette = self.content_palette();
         self.proxy_providers_focus.focus(window, cx);
         let owner = cx.entity();
         let close_focus = cx.focus_handle();
@@ -209,13 +220,14 @@ impl Paw {
             dialog
                 .title(locale.message(Message::Providers))
                 .w(px(640.))
-                .bg(rgb(SURFACE))
-                .text_color(rgb(INK))
+                .bg(rgb(palette.surface))
+                .text_color(rgb(palette.text))
                 .close_button(false)
                 .child(panel.clone())
                 .footer(
                     div().key_context(PROVIDER_PANEL_CONTEXT).child(
                         semantic_secondary_button(
+                            palette,
                             "provider-panel-close",
                             locale.message(Message::CloseConnection),
                         )

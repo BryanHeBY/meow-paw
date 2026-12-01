@@ -11,11 +11,15 @@ pub(super) fn toolbar() -> Div {
     div().px_2().py_1().flex().flex_col().gap_2()
 }
 
-pub(super) fn profile_card(marker: u32) -> Div {
-    let marker = if marker == LINE { SURFACE } else { marker };
+pub(super) fn profile_card(palette: Palette, marker: u32) -> Div {
+    let marker = if marker == palette.line {
+        palette.surface
+    } else {
+        marker
+    };
     div()
         .rounded_lg()
-        .bg(rgb(SURFACE))
+        .bg(rgb(palette.surface))
         .border_l(px(3.))
         .border_color(rgb(marker))
         .min_w_0()
@@ -26,16 +30,36 @@ pub(super) fn profile_card(marker: u32) -> Div {
         .gap_1()
 }
 
-pub(super) fn metadata_row(icon: &'static str, label: impl Into<SharedString>) -> Div {
+pub(super) fn metadata_row(
+    palette: Palette,
+    icon: &'static str,
+    label: impl Into<SharedString>,
+) -> Div {
     div()
         .min_w_0()
         .flex()
         .items_center()
         .gap_2()
         .text_xs()
-        .text_color(rgb(FAINT))
-        .child(line_icon(icon, FAINT, 13.))
+        .text_color(rgb(palette.muted))
+        .child(line_icon(icon, palette.muted, 13.))
         .child(div().min_w_0().truncate().child(label.into()))
+}
+
+pub(super) fn usage_meter(palette: Palette, used: u64, total: u64) -> Div {
+    let fraction = (used.min(total) as f64 / total.max(1) as f64) as f32;
+    div()
+        .h(px(4.))
+        .w_full()
+        .rounded_full()
+        .bg(rgb(palette.accent_fill))
+        .child(
+            div()
+                .h_full()
+                .w(relative(fraction))
+                .rounded_full()
+                .bg(rgb(palette.accent)),
+        )
 }
 
 pub(super) struct Layout {

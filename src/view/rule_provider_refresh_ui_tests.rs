@@ -40,8 +40,16 @@ impl Render for Controls {
             providers.into_iter().enumerate().map(|(index, (name, _))| {
                 let activation = self.0.clone();
                 let locale = if index == 1 { Locale::ZhCn } else { Locale::En };
-                control(&snapshot, name != "unowned", locale, name, name, index)
-                    .on_click(move |_, _, _| activation.borrow_mut().push(index))
+                control(
+                    crate::view::LIGHT,
+                    &snapshot,
+                    name != "unowned",
+                    locale,
+                    name,
+                    name,
+                    index,
+                )
+                .on_click(move |_, _, _| activation.borrow_mut().push(index))
             }),
         )
     }

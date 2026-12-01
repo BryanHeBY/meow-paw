@@ -53,10 +53,18 @@ impl Render for ProviderControls {
             .size_full()
             .tab_group()
             .child(
-                provider_refresh_button(Locale::En, "ready", false, false, false)
-                    .on_click(move |_, _, _| *activations.borrow_mut() += 1),
+                provider_refresh_button(
+                    crate::view::LIGHT,
+                    Locale::En,
+                    "ready",
+                    false,
+                    false,
+                    false,
+                )
+                .on_click(move |_, _, _| *activations.borrow_mut() += 1),
             )
             .child(provider_refresh_button(
+                crate::view::LIGHT,
                 Locale::ZhCn,
                 "current",
                 true,
@@ -64,6 +72,7 @@ impl Render for ProviderControls {
                 false,
             ))
             .child(provider_refresh_button(
+                crate::view::LIGHT,
                 Locale::ZhCn,
                 "queued",
                 false,
@@ -1761,7 +1770,7 @@ impl Render for SecondaryAction {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let activations = self.0.clone();
         div().size_full().tab_group().child(
-            super::secondary_button("secondary-action", "本地操作")
+            super::secondary_button(crate::view::LIGHT, "secondary-action", "本地操作")
                 .on_click(move |_, _, _| *activations.borrow_mut() += 1),
         )
     }

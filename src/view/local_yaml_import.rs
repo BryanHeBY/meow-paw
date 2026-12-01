@@ -1,4 +1,4 @@
-use super::{BLUE, Context, Div, ExternalPaths, FAINT, LINE, Locale, Message, Paw, SOFT_BLUE};
+use super::{Context, Div, ExternalPaths, Locale, Message, Paw};
 use gpui_kit::*;
 use meow_paw::profile::local_import::{StagedYaml, stage_yaml};
 use std::path::{Path, PathBuf};
@@ -40,6 +40,7 @@ fn stage_batch(paths: Vec<PathBuf>, directory: &Path) -> (Vec<StagedYaml>, usize
 
 impl Paw {
     pub(super) fn local_yaml_import_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let palette = self.content_palette();
         let available = self.preferences.has_persistent_file();
         #[cfg(all(test, feature = "visual-test", target_os = "linux"))]
         let available = available || matches!(self.local_yaml_import, State::TestAvailable);
@@ -59,15 +60,16 @@ impl Paw {
             .py_2()
             .rounded_md()
             .border_1()
-            .border_color(rgb(LINE))
+            .border_color(rgb(palette.line))
             .child(
                 div()
                     .text_sm()
-                    .text_color(rgb(FAINT))
+                    .text_color(rgb(palette.muted))
                     .child(self.locale.message(Message::DropYamlCopies)),
             )
             .child(
                 super::secondary_button(
+                    palette,
                     "import-yaml-copies",
                     self.locale.message(Message::ImportYamlCopies),
                 )
@@ -76,8 +78,10 @@ impl Paw {
             );
         if !busy {
             zone = zone
-                .drag_over::<ExternalPaths>(|style, _, _, _| {
-                    style.bg(rgb(SOFT_BLUE)).border_color(rgb(BLUE))
+                .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                    style
+                        .bg(rgb(palette.accent_fill))
+                        .border_color(rgb(palette.accent))
                 })
                 .on_drop(cx.listener(|this, drop: &ExternalPaths, _, cx| {
                     this.import_yaml_copies(drop.paths().to_vec(), cx);
@@ -106,7 +110,9 @@ impl Paw {
                 .flex_col()
                 .gap_1()
                 .child(zone)
-                .children(notice.map(|text| div().text_sm().text_color(rgb(FAINT)).child(text))),
+                .children(
+                    notice.map(|text| div().text_sm().text_color(rgb(palette.muted)).child(text)),
+                ),
         )
     }
 

@@ -6,6 +6,7 @@ impl Paw {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
+        let palette = self.content_palette();
         let shown = self.show_runtime_settings;
         let receipt = self.snapshot.runtime_summary()?;
         let label = self.locale.message(if shown == Some(receipt.epoch) {
@@ -14,8 +15,8 @@ impl Paw {
             Message::ShowRuntimeSettings
         });
         Some(
-            semantic_secondary_button("toggle-runtime-settings", label).on_click(cx.listener(
-                move |paw, event, _, cx| {
+            semantic_secondary_button(palette, "toggle-runtime-settings", label).on_click(
+                cx.listener(move |paw, event, _, cx| {
                     if matches!(event, ClickEvent::Keyboard(_)) {
                         cx.stop_propagation();
                     }
@@ -30,12 +31,13 @@ impl Paw {
                         .then_some(receipt.epoch);
                         cx.notify();
                     }
-                },
-            )),
+                }),
+            ),
         )
     }
 
     pub(super) fn runtime_settings_panel(&self) -> Option<impl IntoElement> {
+        let palette = self.content_palette();
         let receipt = self.snapshot.runtime_summary()?;
         if self.show_runtime_settings != Some(receipt.epoch) {
             return None;
@@ -58,17 +60,20 @@ impl Paw {
         };
         // The mixed listener bind and TUN policy are enforced by Profile::managed.
         Some(
-            card()
+            themed_card(palette)
                 .id("runtime-settings-preview")
                 .test_support()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(section_label(self.locale.message(Message::RuntimeSettings)))
+                .child(section_label(
+                    palette,
+                    self.locale.message(Message::RuntimeSettings),
+                ))
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(FAINT))
+                        .text_color(rgb(palette.muted))
                         .child(self.locale.message(Message::RuntimeSettingsPrivate)),
                 )
                 .child(row(

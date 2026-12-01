@@ -1,6 +1,6 @@
 use super::{Page, open};
 use crate::preferences::Preferences;
-use gpui_kit::{TestAppContext, test::TestWindowExt};
+use gpui_kit::{Focusable, TestAppContext, test::TestWindowExt};
 use meow_paw::{
     app::EngineStatus,
     i18n::{Locale, Message},
@@ -795,6 +795,11 @@ fn profiles_distinguishes_no_profiles_from_filtered_out_profiles(cx: &mut TestAp
                     assert!(window.try_find(missing_config).is_none());
                     assert!(window.try_find("profiles-empty").is_none());
                     assert!(window.try_find(card.clone()).is_none());
+                    window.click("empty-clear-search", cx);
+                    window.render_frame(cx);
+                    assert!(window.find(card.clone()).visible());
+                    assert!(filter.read(cx).value().is_empty());
+                    assert!(filter.read(cx).focus_handle(cx).is_focused(window));
                 } else {
                     let panel = window.find("profiles-empty");
                     assert!(panel.visible());

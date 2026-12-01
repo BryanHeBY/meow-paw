@@ -27,6 +27,7 @@ impl Layout {
     }
 
     pub(super) fn header(&self, locale: Locale, closed: bool) -> Option<Div> {
+        let palette = self.palette;
         self.wide.then(|| {
             let cells = [
                 Message::DestinationColumn,
@@ -35,7 +36,7 @@ impl Layout {
                 Message::ConnectionTransfersColumn,
             ]
             .map(|message| {
-                section_label(locale.message(message)).text_color(rgb(self.palette.muted))
+                section_label(palette, locale.message(message)).text_color(rgb(self.palette.muted))
             });
             row_base(self.palette).bg(rgb(self.palette.chrome)).child(
                 desktop_tracks(self.palette, cells, div().into_any_element(), closed)

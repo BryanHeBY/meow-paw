@@ -17,6 +17,7 @@ gpui_kit::assets::icon_assets!(
         ChevronRight,
         Target,
         Gauge,
+        Loader,
         Square,
         ListFilter,
         Clock,

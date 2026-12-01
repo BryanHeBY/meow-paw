@@ -1,6 +1,5 @@
 //! Colors shared by the desktop shell and native controls.
 
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Palette {
     pub(super) canvas: u32,
@@ -92,18 +91,18 @@ mod tests {
     #[test]
     fn both_palettes_keep_text_and_focus_distinct() {
         for p in [LIGHT, DARK] {
-        for bg in [p.canvas, p.chrome, p.surface] {
-            for fg in [p.text, p.muted, p.accent, p.error, p.down, p.up] {
-                assert!(contrast(fg, bg) >= 4.5, "{fg:#x} on {bg:#x}");
+            for bg in [p.canvas, p.chrome, p.surface] {
+                for fg in [p.text, p.muted, p.accent, p.error, p.down, p.up] {
+                    assert!(contrast(fg, bg) >= 4.5, "{fg:#x} on {bg:#x}");
+                }
+                assert!(contrast(p.focus, bg) >= 3.);
             }
-            assert!(contrast(p.focus, bg) >= 3.);
-        }
-        assert!(contrast(p.focus, p.accent_fill) >= 3.);
-        assert!(contrast(p.accent, p.accent_fill) >= 4.5);
-        assert!(contrast(p.on_accent, p.accent) >= 4.5);
-        assert!(contrast(p.good, p.good_fill) >= 4.5);
-        assert!(contrast(p.warn, p.warn_fill) >= 4.5);
-        assert!(contrast(p.error, p.error_fill) >= 4.5);
+            assert!(contrast(p.focus, p.accent_fill) >= 3.);
+            assert!(contrast(p.accent, p.accent_fill) >= 4.5);
+            assert!(contrast(p.on_accent, p.accent) >= 4.5);
+            assert!(contrast(p.good, p.good_fill) >= 4.5);
+            assert!(contrast(p.warn, p.warn_fill) >= 4.5);
+            assert!(contrast(p.error, p.error_fill) >= 4.5);
         }
     }
 }

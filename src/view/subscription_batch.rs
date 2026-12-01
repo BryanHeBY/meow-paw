@@ -74,6 +74,7 @@ impl Paw {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
+        let palette = self.content_palette();
         let progress = self.subscription_batch.as_ref()?;
         let stopping = progress.stop.load(Ordering::Acquire);
         let status = self.locale.message(if progress.running && !stopping {
@@ -97,19 +98,20 @@ impl Paw {
                 cx.notify();
             }));
         Some(
-            card()
+            themed_card(palette)
                 .id("subscription-batch-summary")
                 .test_support()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .child(section_label(
+                    palette,
                     self.locale.message(Message::SubscriptionBatchTitle),
                 ))
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(FAINT))
+                        .text_color(rgb(palette.muted))
                         .child(self.locale.message(Message::SubscriptionBatchSaveOnly)),
                 )
                 .children(progress.items.iter().enumerate().map(|(ix, item)| {
@@ -129,7 +131,7 @@ impl Paw {
                         )
                         .child(
                             div()
-                                .text_color(rgb(FAINT))
+                                .text_color(rgb(palette.muted))
                                 .child(self.locale.message(result)),
                         )
                 }))

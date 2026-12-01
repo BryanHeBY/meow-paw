@@ -1,5 +1,5 @@
 //! Compact jumps to the route groups that are currently visible in the page.
-use super::{BLUE, FAINT, LINE, SOFT_BLUE, SemanticButton, line_icon};
+use super::{Palette, SemanticButton, line_icon};
 use gpui_kit::component::{
     Sizable,
     button::Button,
@@ -21,7 +21,12 @@ fn rail_capacity(viewport_height: Pixels) -> usize {
     (((viewport_height - px(65.)).as_f32() * 0.7 / 30.) as usize).max(1)
 }
 
-pub(super) fn rail(locale: Locale, viewport_height: Pixels, anchors: Vec<GroupAnchor>) -> Div {
+pub(super) fn rail(
+    palette: Palette,
+    locale: Locale,
+    viewport_height: Pixels,
+    anchors: Vec<GroupAnchor>,
+) -> Div {
     let capacity = rail_capacity(viewport_height);
     let use_menu = capacity < anchors.len();
     let initials = if use_menu {
@@ -60,16 +65,19 @@ pub(super) fn rail(locale: Locale, viewport_height: Pixels, anchors: Vec<GroupAn
                         .justify_center()
                         .rounded_sm()
                         .border_1()
-                        .border_color(rgb(LINE).opacity(0.))
+                        .border_color(rgb(palette.line).opacity(0.))
                         .text_xs()
-                        .text_color(rgb(FAINT))
+                        .text_color(rgb(palette.muted))
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(SOFT_BLUE)).text_color(rgb(BLUE)))
-                        .focus_visible(|s| {
-                            s.bg(rgb(SOFT_BLUE))
-                                .border_color(rgb(BLUE))
-                                .text_color(rgb(BLUE))
+                        .hover(move |s| {
+                            s.bg(rgb(palette.accent_fill))
+                                .text_color(rgb(palette.accent))
+                        })
+                        .focus_visible(move |s| {
+                            s.bg(rgb(palette.accent_fill))
+                                .border_color(rgb(palette.accent))
+                                .text_color(rgb(palette.accent))
                         })
                         .child(initial(name).to_owned())
                         .on_click(move |event, window, cx| {
@@ -80,21 +88,28 @@ pub(super) fn rail(locale: Locale, viewport_height: Pixels, anchors: Vec<GroupAn
                         }),
                 )
         }))
-        .when(use_menu, |rail| rail.child(menu(locale, anchors, true)))
+        .when(use_menu, |rail| {
+            rail.child(menu(palette, locale, anchors, true))
+        })
 }
 
-pub(super) fn compact_slot(locale: Locale, anchors: Vec<GroupAnchor>) -> Div {
+pub(super) fn compact_slot(palette: Palette, locale: Locale, anchors: Vec<GroupAnchor>) -> Div {
     // Header tools should not move when filtering or Direct removes groups.
     // An empty layout slot has no interactive or accessible control.
     div()
         .size(px(28.))
         .flex_shrink_0()
         .when(!anchors.is_empty(), |slot| {
-            slot.child(menu(locale, anchors, true))
+            slot.child(menu(palette, locale, anchors, true))
         })
 }
 
-pub(super) fn menu(locale: Locale, anchors: Vec<GroupAnchor>, icon_only: bool) -> impl IntoElement {
+pub(super) fn menu(
+    palette: Palette,
+    locale: Locale,
+    anchors: Vec<GroupAnchor>,
+    icon_only: bool,
+) -> impl IntoElement {
     let label = locale.message(Message::JumpToGroup);
     Button::new("proxy-jump-menu")
         .accessibility_label(label)
@@ -102,7 +117,7 @@ pub(super) fn menu(locale: Locale, anchors: Vec<GroupAnchor>, icon_only: bool) -
         .when(icon_only, |button| {
             button
                 .size(px(28.))
-                .child(line_icon("icons/list-filter.svg", FAINT, 16.))
+                .child(line_icon("icons/list-filter.svg", palette.muted, 16.))
                 .tooltip(label)
         })
         .when(!icon_only, |button| button.label(label))

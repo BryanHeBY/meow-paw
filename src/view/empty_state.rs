@@ -29,10 +29,6 @@ impl Art {
     }
 }
 
-pub(super) fn panel(art: Art, title: &'static str, detail: &'static str) -> Div {
-    themed_panel(LIGHT, art, title, detail)
-}
-
 pub(super) fn themed_panel(
     palette: Palette,
     art: Art,
@@ -45,7 +41,7 @@ pub(super) fn themed_panel(
         .border_color(rgb(palette.line))
         .bg(rgb(palette.surface))
         .px_3()
-        .py_3()
+        .py_4()
         .flex()
         .items_start()
         .gap_3()
@@ -56,11 +52,16 @@ pub(super) fn themed_panel(
                 .flex_shrink_0()
                 .size(px(28.))
                 .rounded_md()
-                .bg(rgb(palette.canvas))
+                .bg(rgb(palette.accent_fill))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(line_icon(art.asset(), palette.muted, 17.)),
+                .child(match art {
+                    Art::Waiting => gpui_kit::component::spinner::Spinner::new()
+                        .color(rgb(palette.accent).into())
+                        .into_any_element(),
+                    _ => line_icon(art.asset(), palette.accent, 18.).into_any_element(),
+                }),
         )
         .child(
             div()
@@ -72,6 +73,24 @@ pub(super) fn themed_panel(
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
                 .child(div().text_sm().text_color(rgb(palette.muted)).child(detail)),
         )
+}
+
+pub(super) fn clear_search(
+    locale: Locale,
+    palette: Palette,
+    input: &Entity<InputState>,
+) -> SemanticButton {
+    let input = input.clone();
+    let label = match locale {
+        Locale::En => "Clear search",
+        Locale::ZhCn => "清除搜索",
+    };
+    semantic_secondary_button(palette, "empty-clear-search", label)
+        .flex_shrink_0()
+        .on_click(move |_, window, cx| {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+            input.read(cx).focus_handle(cx).focus(window, cx);
+        })
 }
 
 #[cfg(test)]

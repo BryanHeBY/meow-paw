@@ -55,6 +55,7 @@ impl Paw {
         results: &[ConnectionListRow<'_>],
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let palette = self.content_palette();
         if self.closed_connections_open || query.is_empty() || results.is_empty() {
             return None;
         }
@@ -64,7 +65,7 @@ impl Paw {
                     .id("connections-close-matching-limit")
                     .test_support()
                     .text_xs()
-                    .text_color(rgb(FAINT))
+                    .text_color(rgb(palette.muted))
                     .child(self.locale.close_matching_limit(CLOSE_MATCHING_LIMIT))
                     .into_any_element(),
             );
@@ -88,34 +89,39 @@ impl Paw {
             Message::CloseMatchingUnavailable
         };
         Some(
-            semantic_secondary_button("connections-close-matching", self.locale.message(label))
-                .flex_shrink_0()
-                .track_focus(&self.connection_close_review_focus)
-                .aria_expanded(self.connection_close_review.is_some())
-                .disabled(!can_review || self.connection_close_review.is_some())
-                .on_click(cx.listener(move |this, event, window, cx| {
-                    if matches!(event, ClickEvent::Keyboard(_)) {
-                        cx.stop_propagation();
-                    }
-                    if let Some(review) = &review
-                        && this.connection_close_review.is_none()
-                        && this.can_confirm_matching(review, cx)
-                        && this.desktop.as_ref().is_some_and(|desktop| {
-                            desktop
-                                .snapshot()
-                                .can_confirm_matching_connections(&review.command)
-                        })
-                    {
-                        this.connection_close_review = Some(Arc::new(review.clone()));
-                        this.connection_close_cancel_focus.focus(window, cx);
-                        cx.notify();
-                    }
-                }))
-                .into_any_element(),
+            semantic_secondary_button(
+                palette,
+                "connections-close-matching",
+                self.locale.message(label),
+            )
+            .flex_shrink_0()
+            .track_focus(&self.connection_close_review_focus)
+            .aria_expanded(self.connection_close_review.is_some())
+            .disabled(!can_review || self.connection_close_review.is_some())
+            .on_click(cx.listener(move |this, event, window, cx| {
+                if matches!(event, ClickEvent::Keyboard(_)) {
+                    cx.stop_propagation();
+                }
+                if let Some(review) = &review
+                    && this.connection_close_review.is_none()
+                    && this.can_confirm_matching(review, cx)
+                    && this.desktop.as_ref().is_some_and(|desktop| {
+                        desktop
+                            .snapshot()
+                            .can_confirm_matching_connections(&review.command)
+                    })
+                {
+                    this.connection_close_review = Some(Arc::new(review.clone()));
+                    this.connection_close_cancel_focus.focus(window, cx);
+                    cx.notify();
+                }
+            }))
+            .into_any_element(),
         )
     }
 
     pub(super) fn matching_close_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let palette = self.content_palette();
         if self.closed_connections_open {
             return None;
         }
@@ -126,7 +132,7 @@ impl Paw {
             return Some(
                 div()
                     .text_sm()
-                    .text_color(rgb(FAINT))
+                    .text_color(rgb(palette.muted))
                     .child(self.locale.close_matching_report(
                         report.accepted,
                         report.gone,
@@ -138,6 +144,7 @@ impl Paw {
         };
         let receipt = Arc::clone(review);
         let cancel = semantic_secondary_button(
+            palette,
             "connections-close-matching-cancel",
             self.locale.message(Message::CloseMatchingCancel),
         )
@@ -149,10 +156,11 @@ impl Paw {
             this.dismiss_matching_review(window, cx);
         }));
         let confirm = semantic_secondary_button(
+            palette,
             "connections-close-matching-confirm",
             self.locale.message(Message::CloseMatchingConfirm),
         )
-        .text_color(rgb(0xa53931))
+        .text_color(rgb(palette.error))
         .on_click(cx.listener(move |this, event, window, cx| {
             if matches!(event, ClickEvent::Keyboard(_)) {
                 cx.stop_propagation();
@@ -182,8 +190,8 @@ impl Paw {
                 .test_support()
                 .rounded_md()
                 .border_1()
-                .border_color(rgb(LINE))
-                .bg(rgb(SURFACE))
+                .border_color(rgb(palette.line))
+                .bg(rgb(palette.surface))
                 .p_3()
                 .flex()
                 .flex_col()
@@ -203,11 +211,11 @@ impl Paw {
                 .child(
                     div()
                         .text_xs()
-                        .text_color(rgb(FAINT))
+                        .text_color(rgb(palette.muted))
                         .child(self.locale.message(Message::CloseMatchingScope)),
                 )
                 .child(
-                    div().text_xs().text_color(rgb(INK)).children(
+                    div().text_xs().text_color(rgb(palette.text)).children(
                         review
                             .destinations
                             .iter()

@@ -70,10 +70,12 @@ mod macos {
         page: Page,
         cx: &mut Context<Paw>,
     ) -> Div {
+        let palette = paw.content_palette();
         let name = &authority.group;
         let sort_key = authority.clone();
         let order = view.order;
         let order_button = semantic_secondary_button(
+            palette,
             SharedString::from(format!("mac-route-order:{name}")),
             order_label(paw.locale, order),
         )
@@ -98,6 +100,7 @@ mod macos {
             format!("{label}: {saved}")
         };
         let filter_button = semantic_secondary_button(
+            palette,
             SharedString::from(format!("mac-route-filter:{name}")),
             SharedString::from(visible_filter),
         )
@@ -144,6 +147,7 @@ mod macos {
             .child(Input::new(&edit.input).cleanable(true))
             .child(
                 semantic_secondary_button(
+                    palette,
                     SharedString::from(format!("mac-route-filter-save:{name}")),
                     apply,
                 )
@@ -164,6 +168,7 @@ mod macos {
             )
             .child(
                 semantic_secondary_button(
+                    palette,
                     SharedString::from(format!("mac-route-filter-cancel:{name}")),
                     cancel,
                 )
@@ -183,6 +188,7 @@ mod macos {
 
     impl Paw {
         pub(in crate::view) fn macos_proxy_routes(&self, cx: &mut Context<Self>) -> Option<Div> {
+            let palette = self.content_palette();
             let (epoch, selector_revision, mode) = mode_receipt(&self.snapshot)?;
             let inventory = self.snapshot.inventory.as_deref()?;
             let profile = self.snapshot.profile.as_ref()?;
@@ -223,6 +229,7 @@ mod macos {
                 let mut members = unique_route_members(group.all.as_deref().unwrap_or_default());
                 let total = members.len();
                 let heading = semantic_secondary_button(
+                    palette,
                     SharedString::from(format!("mac-route-group:{name}")),
                     choose,
                 )
@@ -233,7 +240,7 @@ mod macos {
                     } else {
                         "icons/chevron-right.svg"
                     },
-                    BLUE,
+                    palette.accent,
                     12.,
                 ))
                 .aria_toggled(if expanded {
@@ -260,8 +267,8 @@ mod macos {
                 let mut section = div()
                     .rounded_lg()
                     .border_1()
-                    .border_color(rgb(LINE))
-                    .bg(rgb(SURFACE))
+                    .border_color(rgb(palette.line))
+                    .bg(rgb(palette.surface))
                     .py_2()
                     .px_3()
                     .flex()
@@ -288,12 +295,16 @@ mod macos {
                                             .flex()
                                             .items_center()
                                             .gap_2()
-                                            .child(chip(group.kind.clone(), BLUE, SOFT_BLUE))
+                                            .child(chip(
+                                                group.kind.clone(),
+                                                palette.accent,
+                                                palette.accent_fill,
+                                            ))
                                             .child(
                                                 div()
                                                     .truncate()
                                                     .text_xs()
-                                                    .text_color(rgb(FAINT))
+                                                    .text_color(rgb(palette.muted))
                                                     .child(current),
                                             ),
                                     ),
@@ -303,7 +314,11 @@ mod macos {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(chip(total.to_string(), BLUE, SOFT_BLUE))
+                                    .child(chip(
+                                        total.to_string(),
+                                        palette.accent,
+                                        palette.accent_fill,
+                                    ))
                                     .child(heading),
                             ),
                     );
@@ -323,12 +338,13 @@ mod macos {
                     };
                     preference.arrange_members(&mut members, measured);
                     if members.is_empty() && total > 0 {
-                        section = section.child(div().text_sm().text_color(rgb(FAINT)).child(
-                            match locale {
-                                Locale::En => "No nodes match this filter.",
-                                Locale::ZhCn => "没有符合筛选条件的节点。",
-                            },
-                        ));
+                        section =
+                            section.child(div().text_sm().text_color(rgb(palette.muted)).child(
+                                match locale {
+                                    Locale::En => "No nodes match this filter.",
+                                    Locale::ZhCn => "没有符合筛选条件的节点。",
+                                },
+                            ));
                     }
                     let test_destination = match locale {
                         Locale::En => "Test sends one request via the route to this HTTPS URL",
@@ -338,7 +354,7 @@ mod macos {
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(FAINT))
+                                .text_color(rgb(palette.muted))
                                 .child(test_destination),
                         )
                         .child(Input::new(&self.probe_url));
@@ -357,6 +373,7 @@ mod macos {
                             candidate.clone()
                         };
                         let choose = semantic_secondary_button(
+                            palette,
                             SharedString::from(id.clone()),
                             SharedString::from(route_label),
                         )
@@ -412,12 +429,10 @@ mod macos {
                             (None, Locale::ZhCn) => "未测速".into(),
                             (None, _) => "Not tested".into(),
                         };
-                        let mut events = div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(div().text_xs().text_color(rgb(FAINT)).child(status));
+                        let mut events =
+                            div().flex().flex_wrap().items_center().gap_2().child(
+                                div().text_xs().text_color(rgb(palette.muted)).child(status),
+                            );
                         if let Some(target) = target {
                             let rendered_url = probe_input.clone();
                             let label = match locale {
@@ -425,6 +440,7 @@ mod macos {
                                 _ => "Test",
                             };
                             let test = semantic_secondary_button(
+                                palette,
                                 SharedString::from(format!("{id}:test")),
                                 label,
                             )
@@ -460,8 +476,16 @@ mod macos {
                                 .max_w_full()
                                 .rounded_md()
                                 .border_1()
-                                .border_color(rgb(if selected { BLUE } else { LINE }))
-                                .bg(rgb(if selected { SOFT_BLUE } else { BG }))
+                                .border_color(rgb(if selected {
+                                    palette.accent
+                                } else {
+                                    palette.line
+                                }))
+                                .bg(rgb(if selected {
+                                    palette.accent_fill
+                                } else {
+                                    palette.canvas
+                                }))
                                 .flex()
                                 .flex_col()
                                 .gap_1()

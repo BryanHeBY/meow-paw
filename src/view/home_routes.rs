@@ -276,7 +276,11 @@ impl Paw {
                         }
                     },
                     |body, actions| {
-                        body.child(actions.text_color(rgb(LIGHT.text)).bg(rgb(LIGHT.surface)))
+                        body.child(
+                            actions
+                                .text_color(rgb(palette.text))
+                                .bg(rgb(palette.surface)),
+                        )
                     },
                 ),
         )

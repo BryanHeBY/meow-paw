@@ -90,12 +90,21 @@ pub(super) fn card_header(
             .flex()
             .items_center()
             .gap_2()
-            .child(line_icon(icon, palette.muted, 17.))
             .child(
                 div()
-                    .text_sm()
+                    .size(px(28.))
+                    .rounded_md()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgb(palette.accent_fill))
+                    .child(line_icon(icon, palette.accent, 17.)),
+            )
+            .child(
+                div()
+                    .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(palette.muted))
+                    .text_color(rgb(palette.text))
                     .when(action.is_some(), |label| label.min_w_0().flex_1())
                     .child(title),
             )

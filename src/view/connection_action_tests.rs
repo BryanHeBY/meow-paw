@@ -74,6 +74,7 @@ impl Render for CloseControls {
             .size_full()
             .tab_group()
             .child(connection_close_button(
+                crate::view::LIGHT,
                 "first",
                 "example.invalid:443",
                 Locale::En,
@@ -83,6 +84,7 @@ impl Render for CloseControls {
                 },
             ))
             .child(connection_close_button(
+                crate::view::LIGHT,
                 "disabled",
                 "测试.invalid:443",
                 Locale::ZhCn,

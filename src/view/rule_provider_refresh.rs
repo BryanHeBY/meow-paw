@@ -30,6 +30,7 @@ fn refresh_outcome(locale: Locale, outcome: RuleProviderRefreshOutcome) -> &'sta
 }
 
 fn control(
+    palette: Palette,
     snapshot: &meow_paw::app::Snapshot,
     owned: bool,
     locale: Locale,
@@ -43,7 +44,7 @@ fn control(
             if request.name == name
     );
     let label = refresh_label(locale, busy);
-    semantic_secondary_button(("rule-set-refresh", index), label)
+    semantic_secondary_button(palette, ("rule-set-refresh", index), label)
         .accessibility_label(format!("{label}: {display_name}"))
         .text_xs()
         .disabled(!owned || !snapshot.can_refresh_rule_provider(snapshot.probe_epoch, name))
@@ -57,9 +58,11 @@ impl Paw {
         index: usize,
         cx: &mut Context<Self>,
     ) -> SemanticButton {
+        let palette = self.content_palette();
         let epoch = self.snapshot.probe_epoch;
         let name_owned = name.to_owned();
         control(
+            palette,
             &self.snapshot,
             self.desktop.is_some(),
             self.locale,
@@ -85,6 +88,7 @@ impl Paw {
     }
 
     pub(super) fn rule_set_refresh_feedback(&self, name: &str) -> Option<Div> {
+        let palette = self.content_palette();
         let RuleProviderRefresh::Finished(request, outcome) = &self.snapshot.rule_provider_refresh
         else {
             return None;
@@ -93,9 +97,9 @@ impl Paw {
             return None;
         }
         let color = if *outcome == RuleProviderRefreshOutcome::Updated {
-            FAINT
+            palette.muted
         } else {
-            0xa83a33
+            palette.error
         };
         Some(
             div()

@@ -33,6 +33,7 @@ impl Paw {
         name: &str,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
+        let palette = self.content_palette();
         if self.subscription_busy
             || self.subscription_entry_open
             || self.subscription_rename.is_some()
@@ -49,6 +50,7 @@ impl Paw {
         });
         Some(
             profile_action_button(
+                palette,
                 SharedString::from(format!("schedule-subscription:{path:?}")),
                 label,
                 name,

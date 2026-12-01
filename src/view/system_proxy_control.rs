@@ -109,8 +109,10 @@ impl Paw {
     }
 
     pub(super) fn home_proxy_control(&self, review: Message, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.content_palette();
         match self.proxy_action(Page::Overview) {
             Some(Action::Enable(ticket)) => semantic_secondary_button(
+                palette,
                 "home-system-proxy-enable",
                 self.locale.message(Message::SystemProxyReviewEnable),
             )
@@ -128,6 +130,7 @@ impl Paw {
             }))
             .into_any_element(),
             Some(action @ Action::DisableOwned(_)) => semantic_secondary_button(
+                palette,
                 "home-system-proxy-disable",
                 self.locale.message(action.message()),
             )
@@ -153,8 +156,10 @@ impl Paw {
     }
 
     pub(super) fn home_proxy_consent_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let palette = self.content_palette();
         let ticket = self.home_proxy_review?;
         let cancel = semantic_secondary_button(
+            palette,
             "home-system-proxy-cancel",
             self.locale.message(Message::SystemProxyCancelEnable),
         )
@@ -185,7 +190,7 @@ impl Paw {
                     .id("home-system-proxy-consent")
                     .test_support()
                     .rounded_md()
-                    .bg(rgb(BG))
+                    .bg(rgb(palette.canvas))
                     .px_2()
                     .py_2()
                     .flex()
@@ -201,7 +206,7 @@ impl Paw {
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(FAINT))
+                            .text_color(rgb(palette.muted))
                             .child(self.locale.message(Message::SystemProxyConsentPrompt)),
                     )
                     .child(
