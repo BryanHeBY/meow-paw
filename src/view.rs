@@ -31,6 +31,7 @@ mod route_controls;
 #[cfg(any(target_os = "linux", windows))]
 mod rule_provider_refresh;
 mod session_affordance;
+mod settings_search;
 mod sidebar_layout;
 use sidebar_layout::SidebarLayout;
 #[cfg(any(target_os = "linux", windows))]
@@ -87,6 +88,9 @@ impl Page {
         if name.eq_ignore_ascii_case("overview") {
             return Some(Self::Overview);
         }
+        if name.eq_ignore_ascii_case("route-diagnostics") {
+            return Some(Self::Unlock);
+        }
         Self::ALL
             .into_iter()
             .find(|p| p.cli_name().eq_ignore_ascii_case(name))
@@ -123,7 +127,7 @@ impl Page {
             Self::Connections => "icons/globe.svg",
             Self::Rules => "icons/git-branch.svg",
             Self::Logs => "icons/list.svg",
-            Self::Unlock => "icons/lock-open.svg",
+            Self::Unlock => "icons/radio-tower.svg",
             Self::Settings => "icons/settings.svg",
         }
     }
@@ -684,6 +688,8 @@ pub struct Paw {
     _profile_filter_changes: Subscription,
     rule_filter: Entity<InputState>,
     _rule_filter_changes: Subscription,
+    settings_query: Entity<InputState>,
+    _settings_query_changes: Subscription,
     rule_page: usize,
     #[cfg(any(target_os = "linux", windows))]
     rule_sets_open: bool,
@@ -916,6 +922,10 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
     let search = cx.new(|cx| InputState::new(window, cx).default_value(query));
     let query = paw.read(cx).profile_filter.read(cx).value();
     let profile_filter = cx.new(|cx| InputState::new(window, cx).default_value(query));
+    let query = paw.read(cx).settings_query.read(cx).value();
+    let label = paw.read(cx).locale.message(Message::SearchSettings);
+    let settings_query =
+        cx.new(|cx| InputState::new(window, cx).placeholder(label).default_value(query));
     let query = paw.read(cx).rule_filter.read(cx).value();
     let rule_label = paw.read(cx).locale.message(Message::RulePayloadFilter);
     let rule_filter = cx.new(|cx| {
@@ -985,6 +995,8 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
         state.profile_filter = profile_filter;
         state._rule_filter_changes = subscribe_rule_filter(&rule_filter, cx);
         state.rule_filter = rule_filter;
+        state._settings_query_changes = subscribe_search(&settings_query, cx);
+        state.settings_query = settings_query;
         state._connection_filter_changes = subscribe_search(&connection_filter, cx);
         state.connection_filter = connection_filter;
         cx.notify();
@@ -1004,6 +1016,9 @@ pub fn open(
     install_provider_panel_keys(cx);
     let search = cx.new(|cx| InputState::new(window, cx));
     let profile_filter = cx.new(|cx| InputState::new(window, cx));
+    let settings_query = cx.new(|cx| {
+        InputState::new(window, cx).placeholder(locale.message(Message::SearchSettings))
+    });
     let rule_filter = cx.new(|cx| {
         InputState::new(window, cx).placeholder(locale.message(Message::RulePayloadFilter))
     });
@@ -1137,6 +1152,8 @@ pub fn open(
             _profile_filter_changes: profile_filter_changes,
             rule_filter,
             _rule_filter_changes: rule_filter_changes,
+            _settings_query_changes: subscribe_search(&settings_query, cx),
+            settings_query,
             rule_page: 0,
             #[cfg(any(target_os = "linux", windows))]
             rule_sets_open: false,
@@ -6316,47 +6333,79 @@ impl Paw {
                 subscription_button("quit-paw", self.locale.message(Message::QuitPaw), false, cx)
                     .on_click(cx.listener(|this, _, _, cx| this.request_quit(cx))),
             ));
-        let system = system.into_any_element();
-        let engine = engine.into_any_element();
-        let (first, second) = if port_shortcut.is_some() {
-            (engine, system)
+        let query = self.settings_query.read(cx).value();
+        let visible = settings_search::Visibility::from_query(self.locale, &query);
+        let has_shortcut = port_shortcut.is_some();
+        let (first, second) = if has_shortcut {
+            (visible.engine.then_some(engine), visible.system.then_some(system))
         } else {
-            (system, engine)
+            (visible.system.then_some(system), visible.engine.then_some(engine))
         };
+        let left = has_shortcut || first.is_some() || second.is_some();
+        let right = visible.language || visible.app;
+        let columns = left && right && wide;
+        let no_matches = !left && !right;
+
         div()
             .flex()
+            .flex_col()
             .gap_3()
-            .items_start()
-            .when(!wide, |el| el.flex_col())
             .child(
                 div()
-                    .min_w_0()
-                    .w_full()
-                    .when(wide, |el| el.flex_1())
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .children(port_shortcut.map(|field| {
-                        settings_card(
-                            self.locale.message(Message::MixedProxyPort),
-                            "icons/server.svg",
-                        )
-                        .child(field)
-                    }))
-                    .child(first)
-                    .child(second),
+                    .id("settings-search")
+                    .test_support()
+                    .child(Input::new(&self.settings_query).cleanable(true)),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .w_full()
-                    .when(wide, |el| el.flex_1())
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(language)
-                    .child(app),
-            )
+            .when(no_matches, |page| {
+                page.child(
+                    card()
+                        .text_sm()
+                        .text_color(rgb(FAINT))
+                        .child(self.locale.message(Message::NoMatchingSettings)),
+                )
+            })
+            .when(!no_matches, |page| {
+                page.child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .items_start()
+                        .when(!columns, |layout| layout.flex_col())
+                        .when(left, |layout| {
+                            layout.child(
+                                div()
+                                    .min_w_0()
+                                    .w_full()
+                                    .when(columns, |col| col.flex_1())
+                                    .flex()
+                                    .flex_col()
+                                    .gap_3()
+                                    .children(port_shortcut.map(|field| {
+                                        settings_card(
+                                            self.locale.message(Message::MixedProxyPort),
+                                            "icons/server.svg",
+                                        )
+                                        .child(field)
+                                    }))
+                                    .children(first)
+                                    .children(second),
+                            )
+                        })
+                        .when(right, |layout| {
+                            layout.child(
+                                div()
+                                    .min_w_0()
+                                    .w_full()
+                                    .when(columns, |col| col.flex_1())
+                                    .flex()
+                                    .flex_col()
+                                    .gap_3()
+                                    .children(visible.language.then_some(language))
+                                    .children(visible.app.then_some(app)),
+                            )
+                        }),
+                )
+            })
     }
 }
 
