@@ -24,10 +24,6 @@ impl Layout {
         !self.columns
     }
 
-    pub(super) fn has_compact_summary(&self) -> bool {
-        self.is_compact() && self.summary_columns
-    }
-
     pub(super) fn summary_row(&self, profile: Stateful<Div>, route: Stateful<Div>) -> Div {
         Self::row(profile, route, self.summary_columns)
     }
@@ -63,6 +59,14 @@ impl Layout {
     }
 }
 
+pub(super) fn surface() -> Div {
+    div()
+        .rounded_lg()
+        .border_1()
+        .border_color(rgb(LINE))
+        .bg(rgb(SURFACE))
+}
+
 pub(super) fn card(id: &'static str, icon: &'static str, title: &'static str) -> Stateful<Div> {
     card_header(id, icon, title, None)
 }
@@ -73,28 +77,19 @@ pub(super) fn card_header(
     title: &'static str,
     action: Option<AnyElement>,
 ) -> Stateful<Div> {
-    super::card().id(id).p_0().child(
+    surface().id(id).child(
         div()
             .px_4()
-            .pt_3()
-            .pb_2()
+            .py_2()
             .flex()
             .items_center()
             .gap_2()
+            .child(line_icon(icon, FAINT, 17.))
             .child(
                 div()
-                    .size(px(32.))
-                    .flex_shrink_0()
-                    .rounded_md()
-                    .bg(rgb(SOFT_BLUE))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(line_icon(icon, BLUE, 17.)),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(FAINT))
                     .when(action.is_some(), |label| label.min_w_0().flex_1())
                     .child(title),
             )
@@ -244,12 +239,34 @@ mod tests {
     use super::{Mode, mode_receipt};
 
     #[test]
-    fn summary_grid_uses_available_space_without_changing_status_grid() {
-        for (width, expected) in [(640., true), (747., false), (748., true), (760., true)] {
+    fn summary_stays_side_by_side_through_the_label_transition() {
+        for (width, expected) in [
+            (633., false),
+            (634., true),
+            (640., true),
+            (709., true),
+            (710., true),
+            (747., true),
+            (748., true),
+            (760., true),
+        ] {
             let layout =
                 Layout::from_viewport(px(width), super::SidebarLayout::for_viewport(px(width)));
             assert_eq!(layout.summary_columns, expected, "viewport {width}");
             assert!(layout.is_compact(), "viewport {width}");
+        }
+    }
+
+    #[test]
+    fn both_home_grids_only_gain_columns_as_the_window_widens() {
+        let mut previous = (false, false);
+        for width in 480..=1200 {
+            let viewport = px(width as f32);
+            let layout =
+                Layout::from_viewport(viewport, super::SidebarLayout::for_viewport(viewport));
+            assert!(!previous.0 || layout.summary_columns, "summary at {width}");
+            assert!(!previous.1 || layout.columns, "status at {width}");
+            previous = (layout.summary_columns, layout.columns);
         }
     }
 

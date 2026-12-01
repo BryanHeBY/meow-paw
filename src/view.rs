@@ -2422,12 +2422,7 @@ impl Paw {
     }
 
     fn overview(&self, layout: home_dashboard::Layout, cx: &mut Context<Self>) -> Div {
-        let (phase, color, port) = self.state();
-        let raw_phase = phase;
-        let phase = self
-            .locale
-            .message(session_affordance::phase_message(phase));
-        let session_state = session_affordance::status_chip(phase, color, port.is_some());
+        let (raw_phase, _, port) = self.state();
         let address = port.map_or_else(
             || {
                 self.locale
@@ -2477,92 +2472,62 @@ impl Paw {
             self.subscription_for(path)
                 .map(|(_, id)| (id, path.to_owned()))
         });
-        let profile_row = |row: Div| {
-            row.when(layout.has_compact_summary(), |row| {
-                row.min_h(px(42.)).py(px(2.))
-            })
-        };
-        let profile = home_dashboard::card(
+        let profiles =
+            semantic_secondary_button("home-profiles", self.locale.message(Message::Profiles))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.navigate_to(Page::Profiles);
+                    this.load_subscription_metadata(cx);
+                    cx.notify();
+                }));
+        let profile = home_dashboard::card_header(
             "home-profile-card",
             Page::Profiles.icon(),
             self.locale.message(Message::OverviewCurrentProfile),
+            Some(profiles.into_any_element()),
         )
-        .child(profile_row(form_row(
-            self.locale.message(Message::OverviewAppliedProfile),
-            current_label,
-            subscription_button(
-                "home-profiles",
-                self.locale.message(Message::Profiles),
-                false,
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.navigate_to(Page::Profiles);
-                this.load_subscription_metadata(cx);
-                cx.notify();
-            })),
-        )))
-        .when(
-            overview_show_next_profile(current, self.profile.as_deref()),
-            |card| {
-                card.child(profile_row(form_row(
-                    self.locale.message(Message::OverviewNextProfile),
-                    next_label,
-                    div(),
-                )))
+        .child(
+            div()
+                .min_w_0()
+                .px_4()
+                .pb_3()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(current_label))
+                .when(
+                    overview_show_next_profile(current, self.profile.as_deref()),
+                    |body| {
+                        body.child(div().mt_1().text_xs().text_color(rgb(FAINT)).child(format!(
+                            "{}: {next_label}",
+                            self.locale.message(Message::OverviewNextProfile)
+                        )))
+                    },
+                ),
+        )
+        .when_some(
+            refresh.filter(|_| !self.subscription_busy && self.subscription_rename.is_none()),
+            |card, (id, path)| {
+                card.child(
+                    div().px_4().pb_2().child(
+                        semantic_secondary_button(
+                            "home-refresh-subscription",
+                            self.locale.message(Message::OverviewRefreshSubscription),
+                        )
+                        .on_click(cx.listener(move |paw, _, _, cx| {
+                            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                            if overview_current_profile(
+                                paw.state().2.is_some(),
+                                paw.snapshot.applying_profile.is_some(),
+                                paw.snapshot.profile.as_deref(),
+                            ) == Some(path.as_path())
+                                && paw.subscription_paths.contains(&path)
+                            {
+                                paw.refresh_subscription(id, cx);
+                            }
+                            #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+                            let _ = (paw, id, &path, cx);
+                        })),
+                    ),
+                )
             },
         )
-        .when_some(refresh, |card, (id, path)| {
-            card.child(
-                div()
-                    .px_4()
-                    .pb_4()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(FAINT))
-                            .child(self.locale.message(Message::SubscriptionDetail)),
-                    )
-                    .when(
-                        !self.subscription_busy && self.subscription_rename.is_none(),
-                        |el| {
-                            el.child(
-                                secondary_button(
-                                    "home-refresh-subscription",
-                                    self.locale.message(Message::OverviewRefreshSubscription),
-                                )
-                                .on_click(cx.listener(
-                                    move |paw, _, _, cx| {
-                                        #[cfg(any(
-                                            target_os = "linux",
-                                            target_os = "macos",
-                                            windows
-                                        ))]
-                                        if overview_current_profile(
-                                            paw.state().2.is_some(),
-                                            paw.snapshot.applying_profile.is_some(),
-                                            paw.snapshot.profile.as_deref(),
-                                        ) == Some(path.as_path())
-                                            && paw.subscription_paths.contains(&path)
-                                        {
-                                            paw.refresh_subscription(id, cx);
-                                        }
-                                        #[cfg(not(any(
-                                            target_os = "linux",
-                                            target_os = "macos",
-                                            windows
-                                        )))]
-                                        let _ = (paw, id, &path, cx);
-                                    },
-                                )),
-                            )
-                        },
-                    ),
-            )
-        })
         .when(
             self.subscription_busy || self.subscription_notice.is_some(),
             |card| {
@@ -2622,11 +2587,6 @@ impl Paw {
             .flex()
             .flex_col()
             .child(status_row(
-                self.locale.message(Message::MeowEngine),
-                div().flex().child(session_state),
-                None,
-            ))
-            .child(status_row(
                 self.locale.message(Message::LocalListener),
                 div().child(address),
                 copy,
@@ -2645,7 +2605,7 @@ impl Paw {
         )
         .child(network);
         let mode = self.home_mode(layout.is_compact(), cx);
-        let usage_toggle = secondary_button(
+        let usage_toggle = semantic_secondary_button(
             "home-toggle-usage",
             if self.show_usage {
                 self.locale.message(Message::HideDetails)
@@ -2653,21 +2613,20 @@ impl Paw {
                 self.locale.message(Message::ShowDetails)
             },
         )
+        .aria_expanded(self.show_usage)
         .on_click(cx.listener(|this, _, _, cx| {
             this.show_usage = !this.show_usage;
             cx.notify();
         }));
         let (up, down, total) = self.traffic();
-        let traffic = card()
+        let traffic = home_dashboard::surface()
+            .px_4()
+            .py_2()
             .id("home-traffic-card")
             .test_support()
             .flex()
             .flex_col()
             .gap_2()
-            .when(layout.is_compact(), |card| card.py_2().gap_1())
-            .when(layout.has_compact_summary(), |card| {
-                card.pt(px(6.)).gap(px(2.))
-            })
             .child(
                 div()
                     .flex()
@@ -2703,18 +2662,22 @@ impl Paw {
                         INK,
                     )),
             )
-            .child(self.traffic_chart(28.));
+            .when(self.show_usage, |card| card.child(self.traffic_timeline()));
         div()
             .flex()
             .flex_col()
             .gap_3()
             .child(layout.summary_row(profile, route))
             .children(layout.status_and_traffic(network, mode, traffic))
-            .when(self.show_usage, |body| body.child(self.traffic_timeline()))
     }
 
     fn traffic_timeline(&self) -> Div {
-        card()
+        div()
+            .id("home-traffic-timeline")
+            .test_support()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .pt_2()
             .child(
                 div()
                     .flex()

@@ -3,7 +3,9 @@ use gpui_kit::{Pixels, px};
 
 // A labelled rail must fit the longest navigation text without taking
 // the remaining page below its usable content width.
-const LABELLED_BREAKPOINT: f32 = 710.;
+// At 748 px the 176 px rail still leaves 540 px for the Home summary
+// after page insets. Widening the window must not stack those cards again.
+const LABELLED_BREAKPOINT: f32 = 748.;
 const FULL_BREAKPOINT: f32 = 820.;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,7 +67,9 @@ mod tests {
         for (viewport, expected, width, labels) in [
             (640., Icons, 62., false),
             (709., Icons, 62., false),
-            (710., Labels, 176., true),
+            (710., Icons, 62., false),
+            (747., Icons, 62., false),
+            (748., Labels, 176., true),
             (760., Labels, 176., true),
             (819., Labels, 176., true),
             (820., Full, 204., true),

@@ -23,10 +23,14 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
         });
         for (width, height, columns, summary_columns, check_fold) in [
             (1120., 738., true, true, true),
+            (1008., 738., true, true, true),
             (760., 738., false, true, true),
             (748., 738., false, true, false),
-            (747., 738., false, false, false),
+            (747., 738., false, true, false),
+            (710., 738., false, true, false),
+            (709., 738., false, true, false),
             (640., 738., false, true, false),
+            (633., 738., false, false, false),
         ] {
             ui.simulate_resize(gpui_kit::size(px(width), px(height)));
             ui.update(|window, cx| {
@@ -39,6 +43,7 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
                 let mode = layout("home-mode-card");
                 let traffic = layout("home-traffic-card");
                 let rates = layout("home-traffic-rates");
+                assert!(window.try_find("home-traffic-timeline").is_none());
 
                 assert_eq!(profile.origin.x, network.origin.x);
                 assert!(network.origin.y >= profile.origin.y + profile.size.height);
@@ -156,4 +161,47 @@ fn current_route_header_keeps_proxies_navigation_out_of_the_detail(cx: &mut Test
             assert!(window.try_find(LINK).is_none());
         });
     }
+}
+
+#[gpui_kit::test]
+fn traffic_details_expand_in_place_without_displacing_summary_metrics(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (_, ui) = cx.add_window_view(|window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Overview, Locale::En),
+            false,
+            (crate::preferences::Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    ui.simulate_resize(gpui_kit::size(px(1008.), px(738.)));
+    ui.update(|window, cx| {
+        const TOGGLE: &str = "home-toggle-usage";
+        const TIMELINE: &str = "home-traffic-timeline";
+        const RATES: &str = "home-traffic-rates";
+        window.activate_window();
+        window.render_frame(cx);
+        let rates = window.find(RATES).bounds();
+        assert!(window.try_find(TIMELINE).is_none());
+        assert!(rates.origin.y + rates.size.height <= px(738.));
+
+        window.click(TOGGLE, cx);
+        window.render_frame(cx);
+        let timeline = window.find(TIMELINE).bounds();
+        assert!(timeline.origin.y >= rates.origin.y + rates.size.height);
+        assert_eq!(window.find(RATES).bounds(), rates);
+        assert_eq!(
+            window.find(TOGGLE).label(),
+            Some(Locale::En.message(Message::HideDetails)),
+        );
+
+        window.click(TOGGLE, cx);
+        window.render_frame(cx);
+        assert!(window.try_find(TIMELINE).is_none());
+        assert_eq!(window.find(RATES).bounds(), rates);
+    });
 }
