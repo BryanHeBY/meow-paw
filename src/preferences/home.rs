@@ -22,6 +22,10 @@ pub struct HomeCards {
     pub engine_info: bool,
     #[serde(default = "default_true")]
     pub system_info: bool,
+    #[serde(default = "default_true")]
+    pub site_test: bool,
+    #[serde(default = "default_true")]
+    pub ip_info: bool,
 }
 
 impl Default for HomeCards {
@@ -34,6 +38,8 @@ impl Default for HomeCards {
             traffic: true,
             engine_info: true,
             system_info: true,
+            site_test: true,
+            ip_info: true,
         }
     }
 }

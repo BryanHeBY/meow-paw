@@ -5,3 +5,4 @@ mod profiles;
 mod proxies;
 mod rules;
 mod settings;
+pub(super) mod unlock;

@@ -130,12 +130,21 @@ impl Paw {
         let traffic = visible.traffic.then(|| self.home_traffic_card(cx));
         let engine_info = visible.engine_info.then(|| self.home_engine_info_card(cx));
         let system_info = visible.system_info.then(|| self.home_system_info_card(cx));
+        let site_test = visible.site_test.then(|| self.home_site_test_card(cx));
+        let ip_info = visible.ip_info.then(|| self.home_ip_info_card(cx));
 
         let summary = home_dashboard::Layout::pair_row(profile, route, layout.summary_columns());
         let controls = home_dashboard::Layout::pair_row(network, mode, !layout.is_compact());
         let info = home_dashboard::Layout::pair_row(engine_info, system_info, !layout.is_compact());
+        let diagnostics =
+            home_dashboard::Layout::pair_row(site_test, ip_info, !layout.is_compact());
 
-        if summary.is_none() && controls.is_none() && traffic.is_none() && info.is_none() {
+        if summary.is_none()
+            && controls.is_none()
+            && traffic.is_none()
+            && info.is_none()
+            && diagnostics.is_none()
+        {
             return div().child(empty_state::themed_panel_with_action(
                 palette,
                 EmptyArt::NoTelemetry,
@@ -162,6 +171,7 @@ impl Paw {
             .children(summary)
             .children(controls)
             .children(traffic)
+            .children(diagnostics)
             .children(info)
     }
 

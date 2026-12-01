@@ -105,6 +105,8 @@ struct Selections {
     default_probe_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     default_probe_timeout_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unlock_media_results: Vec<meow_paw::unlock::MediaResult>,
 }
 
 #[derive(Default)]
@@ -422,6 +424,30 @@ impl Preferences {
         };
         self.persist(|next| {
             next.default_probe_timeout_ms = value;
+            Ok(())
+        })
+    }
+
+    pub fn unlock_media_results(&self) -> &[meow_paw::unlock::MediaResult] {
+        &self.selected.unlock_media_results
+    }
+
+    pub fn set_unlock_media_results(
+        &mut self,
+        results: Vec<meow_paw::unlock::MediaResult>,
+    ) -> io::Result<()> {
+        let filtered: Vec<_> = results
+            .into_iter()
+            .filter(|r| {
+                !matches!(
+                    r.status,
+                    meow_paw::unlock::MediaStatus::Pending
+                        | meow_paw::unlock::MediaStatus::Checking
+                )
+            })
+            .collect();
+        self.persist(|next| {
+            next.unlock_media_results = filtered;
             Ok(())
         })
     }

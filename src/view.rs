@@ -30,6 +30,7 @@ mod file_picker;
 mod group_view_preferences;
 mod home_dashboard;
 mod home_info;
+mod home_network_cards;
 mod home_routes;
 mod home_traffic;
 #[cfg(any(target_os = "linux", windows))]
@@ -850,6 +851,12 @@ pub struct Paw {
     home_restart_focus: FocusHandle,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     home_selected_group: Option<String>,
+    unlock_tab: pages::unlock::UnlockTab,
+    media_unlock: pages::unlock::MediaUnlockState,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    last_unlock_group: Option<String>,
+    home_site_test: home_network_cards::HomeSiteTestState,
+    home_ip: home_network_cards::HomeIpState,
     #[cfg(any(target_os = "linux", windows))]
     proxy_probe_settings_open: bool,
     #[cfg(any(target_os = "linux", windows))]
@@ -1312,6 +1319,14 @@ pub fn open(
             home_restart_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             home_selected_group: None,
+            unlock_tab: pages::unlock::UnlockTab::default(),
+            media_unlock: pages::unlock::MediaUnlockState::from_saved(
+                preferences.unlock_media_results(),
+            ),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            last_unlock_group: None,
+            home_site_test: home_network_cards::HomeSiteTestState::default(),
+            home_ip: home_network_cards::HomeIpState::default(),
             #[cfg(any(target_os = "linux", windows))]
             proxy_probe_settings_open: false,
             #[cfg(any(target_os = "linux", windows))]
@@ -1504,7 +1519,17 @@ pub fn open(
                     .update(cx, |paw: &mut Paw, cx| {
                         #[cfg(any(target_os = "linux", windows))]
                         paw.flush_group_filters(false);
-                        if paw.refresh() {
+                        let mut changed = paw.refresh();
+                        let (media_changed, media_finished) = paw.media_unlock.poll();
+                        if media_finished {
+                            let _ = paw
+                                .preferences
+                                .set_unlock_media_results(paw.media_unlock.results.clone());
+                        }
+                        if media_changed || paw.home_site_test.poll() || paw.home_ip.poll() {
+                            changed = true;
+                        }
+                        if changed {
                             cx.notify();
                         }
                         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -2853,248 +2878,6 @@ impl Paw {
         cfg!(any(target_os = "linux", target_os = "macos", windows))
             && !matches!(phase, "Starting" | "Running" | "Stopping")
     }
-
-    fn unlock(&self, cx: &mut Context<Self>) -> Div {
-        let palette = self.content_palette();
-        #[cfg(any(target_os = "linux", windows))]
-        {
-            use meow_paw::{
-                app::EngineStatus,
-                unlock::{Phase, ROUTE_LIMIT, Status},
-            };
-
-            let state = &self.snapshot.unlock;
-            let running = matches!(self.snapshot.engine, EngineStatus::Running { .. });
-            let active = running && state.phase == Phase::Checking;
-            let show_cancel = active || running && state.phase == Phase::Cancelling;
-            let inventory = self
-                .snapshot
-                .inventory
-                .as_ref()
-                .filter(|_| running && !self.snapshot.inventory_stale);
-            let groups: Vec<_> = inventory
-                .into_iter()
-                .flat_map(|inventory| inventory.groups.iter())
-                .filter_map(|(name, group)| (!group.hidden).then_some(name))
-                .collect();
-            let can_run = self.desktop.is_some()
-                && self.snapshot.applying_profile.is_none()
-                && !state.is_busy();
-            let summary = match (&self.snapshot.engine, &state.phase) {
-                (EngineStatus::Starting, _) => Some(Message::OverviewStarting),
-                (EngineStatus::Stopping, _) => Some(Message::Stopping),
-                (_, _) if !running => Some(Message::UnlockApplyProfile),
-                (_, _) if self.snapshot.applying_profile.is_some() => Some(Message::Applying),
-                (_, Phase::Idle) if state.is_busy() => Some(Message::UnlockCancelling),
-                (_, Phase::Idle) if inventory.is_none() => Some(Message::OverviewRouteUnavailable),
-                (_, Phase::Idle) if groups.is_empty() => Some(Message::NoProxyGroups),
-                (_, Phase::Idle) => None,
-                (_, Phase::Checking) => Some(Message::UnlockChecking),
-                (_, Phase::Cancelling) => Some(Message::UnlockCancelling),
-                (_, Phase::Unsupported) => Some(Message::UnlockUnsupportedCore),
-                (_, Phase::NoRoutes) => Some(Message::UnlockNoRoutes),
-                (_, Phase::Complete) => Some(Message::UnlockComplete),
-                (_, Phase::Cancelled) => Some(Message::UnlockCancelled),
-                (_, Phase::Unavailable) => Some(Message::UnlockUnavailableDetail),
-            };
-            let show_groups = !groups.is_empty() && !matches!(state.phase, Phase::Unsupported);
-            let group_buttons = groups.into_iter().enumerate().map(|(index, name)| {
-                let group = name.clone();
-                let mut label = safe_rule_set_text(&group, "");
-                if label.trim().is_empty() {
-                    label = format!(
-                        "{} {}",
-                        self.locale.message(Message::UnlockGroup),
-                        index + 1
-                    );
-                }
-                SemanticButton::new(("unlock-group", index))
-                    .accessibility_label(label.clone())
-                    .disabled(!can_run)
-                    .max_w(px(248.))
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(rgb(if can_run {
-                        palette.accent_fill
-                    } else {
-                        palette.canvas
-                    }))
-                    .text_color(rgb(if can_run {
-                        palette.accent
-                    } else {
-                        palette.muted
-                    }))
-                    .child(div().truncate().child(label))
-                    .when(can_run, |button| {
-                        button
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(rgb(palette.hover)))
-                            .focus_visible(move |style| {
-                                style.border_2().border_color(rgb(palette.accent))
-                            })
-                            .on_click(cx.listener(move |this, event, _, cx| {
-                                if matches!(event, ClickEvent::Keyboard(_)) {
-                                    cx.stop_propagation();
-                                }
-                                if let Some(desktop) = &this.desktop {
-                                    this.error = desktop
-                                        .run_unlock(this.snapshot.probe_epoch, &group)
-                                        .err()
-                                        .map(|_| {
-                                            this.locale
-                                                .message(Message::UnlockUnavailableDetail)
-                                                .into()
-                                        });
-                                }
-                                this.refresh();
-                                cx.notify();
-                            }))
-                    })
-            });
-            let setup = themed_card(palette)
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap_2()
-                        .text_sm()
-                        .text_color(rgb(palette.muted))
-                        .child(line_icon("icons/radio-tower.svg", palette.muted, 16.))
-                        .child(self.locale.unlock_manual_detail(ROUTE_LIMIT)),
-                )
-                .when_some(summary, |panel, message| {
-                    panel.child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(palette.muted))
-                            .child(self.locale.message(message)),
-                    )
-                })
-                .when(show_cancel, |panel| {
-                    panel.child(
-                        subscription_button(
-                            "unlock-cancel",
-                            self.locale.message(Message::UnlockCancel),
-                            false,
-                            cx,
-                        )
-                        .disabled(!active)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(desktop) = &this.desktop {
-                                desktop.cancel_unlock();
-                            }
-                            this.refresh();
-                            cx.notify();
-                        })),
-                    )
-                })
-                .when(show_groups, |panel| {
-                    panel
-                        .child(section_label(
-                            palette,
-                            self.locale.message(Message::UnlockChooseGroup),
-                        ))
-                        .child(div().flex().flex_wrap().gap_2().children(group_buttons))
-                });
-            let ranked = state.phase == Phase::Complete && state.rows.len() > 1;
-            let message = |key| self.locale.message(key);
-            let result_text = |status| match status {
-                Status::Passed { elapsed_ms } => {
-                    format!("{} · {elapsed_ms} ms", message(Message::UnlockPassed))
-                }
-                Status::Http(code) => format!("HTTP {code}"),
-                Status::Pending => message(Message::UnlockPending).to_owned(),
-                Status::NotRun => message(Message::UnlockNotRun).to_owned(),
-                Status::TimedOut => message(Message::UnlockTimedOut).to_owned(),
-                Status::Failed => message(Message::UnlockCheckFailed).to_owned(),
-                Status::Cancelled => message(Message::UnlockCancelled).to_owned(),
-            };
-            let rows = state.rows.iter().enumerate().map(|(index, row)| {
-                let label = safe_rule_set_text(&row.route, message(Message::RuleSetRedacted));
-                let heading = if ranked {
-                    format!("{}. {label}", index + 1)
-                } else {
-                    label
-                };
-                div()
-                    .py_3()
-                    .border_t_1()
-                    .border_color(rgb(palette.line))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(heading))
-                    .child(div().flex().flex_wrap().gap_3().children(
-                        ["Google", "Cloudflare"].into_iter().zip(row.checks).map(
-                            |(label, status)| {
-                                let color = if matches!(status, Status::Passed { .. }) {
-                                    palette.good
-                                } else {
-                                    palette.muted
-                                };
-                                div()
-                                    .min_w(px(124.))
-                                    .flex()
-                                    .flex_col()
-                                    .child(section_label(palette, label))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .text_sm()
-                                            .text_color(rgb(color))
-                                            .when(
-                                                matches!(status, Status::Passed { .. }),
-                                                |value| {
-                                                    value.child(line_icon(
-                                                        "icons/circle-check.svg",
-                                                        color,
-                                                        13.,
-                                                    ))
-                                                },
-                                            )
-                                            .child(result_text(status)),
-                                    )
-                            },
-                        ),
-                    ))
-            });
-            div().flex().flex_col().gap_3().child(setup).when(
-                running && !state.rows.is_empty(),
-                |page| {
-                    page.child(
-                        themed_card(palette)
-                            .when(ranked, |results| {
-                                results.child(
-                                    div()
-                                        .pb_3()
-                                        .text_sm()
-                                        .text_color(rgb(palette.muted))
-                                        .child(message(Message::UnlockRankDetail)),
-                                )
-                            })
-                            .children(rows),
-                    )
-                },
-            )
-        }
-        #[cfg(not(any(target_os = "linux", windows)))]
-        {
-            let _ = cx;
-            empty_state::themed_panel(
-                palette,
-                EmptyArt::Unsupported,
-                self.locale.message(Message::Unavailable),
-                self.locale.message(Message::UnlockPlatformUnavailable),
-            )
-        }
-    }
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -3540,7 +3323,7 @@ impl Render for Paw {
             Page::Connections => self.connections(window.viewport_size().width, &mut tools, cx),
             Page::Rules => self.rules(window.viewport_size().width, &mut tools, cx),
             Page::Logs => self.logs(window.viewport_size().width, &mut tools, cx),
-            Page::Unlock => self.unlock(cx),
+            Page::Unlock => self.unlock(window.viewport_size().width >= px(960.), cx),
             Page::Settings => {
                 tools.actions = Some(
                     page_shell::search_field("settings-search", &self.settings_query)

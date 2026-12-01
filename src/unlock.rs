@@ -47,6 +47,13 @@ impl State {
     }
 }
 
+pub mod media;
+pub use media::{
+    ExitIpInfo, MEDIA_SERVICES, MediaCategory, MediaResult, MediaService, MediaStatus,
+    SITE_TARGETS, SiteStatus, SiteTarget, default_media_results, fetch_exit_ip,
+    merge_saved_media_results, probe_service, probe_site,
+};
+
 #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
 mod transport;
 #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]

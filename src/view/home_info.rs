@@ -17,7 +17,7 @@ impl Render for HomeCardsDialog {
         let cards = state.preferences.home_cards();
         let owner = self.owner.clone();
 
-        let items: [CardToggle; 7] = [
+        let items: [CardToggle; 9] = [
             (
                 "home-card-toggle-profile",
                 Message::OverviewCurrentProfile,
@@ -47,6 +47,18 @@ impl Render for HomeCardsDialog {
                 Message::Traffic,
                 cards.traffic,
                 |c, v| c.traffic = v,
+            ),
+            (
+                "home-card-toggle-site-test",
+                Message::HomeSiteTest,
+                cards.site_test,
+                |c, v| c.site_test = v,
+            ),
+            (
+                "home-card-toggle-ip-info",
+                Message::HomeIpInfo,
+                cards.ip_info,
+                |c, v| c.ip_info = v,
             ),
             (
                 "home-card-toggle-engine",
