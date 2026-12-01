@@ -243,6 +243,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(false)),
             quit: Arc::new(AtomicBool::new(false)),
             next_mixed_port: Arc::new(AtomicU16::new(0)),
+            enhance: Arc::default(),
             worker: None,
         };
         (desktop, receiver)

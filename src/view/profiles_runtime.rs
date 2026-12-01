@@ -196,6 +196,19 @@ impl Paw {
                 )
             });
         }));
+        let enhanced_badge = if self.snapshot.enhanced_active {
+            compact_chip(
+                self.locale.message(Message::EnhanceBadgeEnhanced),
+                palette.accent,
+                palette.accent_fill,
+            )
+        } else {
+            compact_chip(
+                self.locale.message(Message::EnhanceBadgeOriginal),
+                palette.muted,
+                palette.canvas,
+            )
+        };
         // The mixed listener bind and TUN policy are enforced by Profile::managed.
         Some(
             themed_card(palette)
@@ -211,10 +224,17 @@ impl Paw {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .child(section_label(
-                            palette,
-                            self.locale.message(Message::RuntimeSettings),
-                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(section_label(
+                                    palette,
+                                    self.locale.message(Message::RuntimeSettings),
+                                ))
+                                .child(enhanced_badge),
+                        )
                         .child(open_modal),
                 )
                 .child(

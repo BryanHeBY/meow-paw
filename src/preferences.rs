@@ -107,6 +107,11 @@ struct Selections {
     default_probe_timeout_ms: Option<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unlock_media_results: Vec<meow_paw::unlock::MediaResult>,
+    #[serde(
+        default,
+        skip_serializing_if = "meow_paw::profile::enhance::EnhanceConfig::is_empty"
+    )]
+    enhance: meow_paw::profile::enhance::EnhanceConfig,
 }
 
 #[derive(Default)]
@@ -448,6 +453,20 @@ impl Preferences {
             .collect();
         self.persist(|next| {
             next.unlock_media_results = filtered;
+            Ok(())
+        })
+    }
+
+    pub fn enhance_config(&self) -> &meow_paw::profile::enhance::EnhanceConfig {
+        &self.selected.enhance
+    }
+
+    pub fn set_enhance_config(
+        &mut self,
+        config: meow_paw::profile::enhance::EnhanceConfig,
+    ) -> io::Result<()> {
+        self.persist(|next| {
+            next.enhance = config;
             Ok(())
         })
     }

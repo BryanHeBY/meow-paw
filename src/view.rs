@@ -25,6 +25,7 @@ mod typography;
 use appearance::{DARK, LIGHT, Palette};
 mod empty_state;
 use empty_state::Art as EmptyArt;
+mod enhance_dialogs;
 mod file_picker;
 #[cfg(any(target_os = "linux", windows))]
 mod group_view_preferences;
@@ -1505,6 +1506,10 @@ pub fn open(
         }
         paw.bind_window_theme(window, cx);
         theme::sync_motion(paw.preferences.reduce_motion(), cx);
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if let Some(desktop) = &paw.desktop {
+            desktop.set_enhance_config(paw.preferences.enhance_config().clone());
+        }
         paw.load_subscription_metadata(cx);
         paw.start_subscription_scheduler(cx);
         if start {

@@ -86,6 +86,26 @@ impl Paw {
                     });
                 }));
             }
+            if !unreadable {
+                let paw = paw.clone();
+                let key = profile.to_string_lossy().into_owned();
+                let display_name = profile
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Profile")
+                    .to_owned();
+                menu = menu.item(
+                    PopupMenuItem::new(locale.message(Message::EnhanceProfileMerge)).on_click(
+                        move |_, window, cx| {
+                            let key = key.clone();
+                            let name = display_name.clone();
+                            let _ = paw.update(cx, |paw, cx| {
+                                paw.open_merge_editor_dialog(Some((key, name)), window, cx);
+                            });
+                        },
+                    ),
+                );
+            }
             if prev.is_some() || next_peer.is_some() {
                 menu = menu.separator();
             }
@@ -475,11 +495,30 @@ impl Paw {
                 }
                 cx.notify();
             }));
+        let global_merge_btn = themed_secondary_button(
+            chrome,
+            "profiles-global-merge",
+            self.locale.message(Message::EnhanceGlobalMerge),
+        )
+        .on_click(cx.listener(|paw, _, window, cx| {
+            paw.open_merge_editor_dialog(None, window, cx);
+        }));
+        let rules_editor_btn = themed_secondary_button(
+            chrome,
+            "profiles-rules-editor",
+            self.locale.message(Message::EnhanceRulesEditor),
+        )
+        .on_click(cx.listener(|paw, _, window, cx| {
+            paw.open_rules_editor_dialog(Vec::new(), Message::EnhanceRulesEditor, window, cx);
+        }));
         tools.actions = Some(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
+                .child(global_merge_btn)
+                .child(rules_editor_btn)
                 .child(proxy_toggle)
                 .child(select_toggle)
                 .into_any_element(),

@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{error::Error, fmt, net::SocketAddrV4};
 use url::Url;
 
+pub mod enhance;
 mod geodata;
 pub mod local_editor;
 pub mod local_import;
@@ -69,6 +70,18 @@ impl Profile {
             }),
             _ => Err(ProfileError::InvalidDocument),
         }
+    }
+
+    pub(crate) fn root(&self) -> &Map<String, Value> {
+        &self.root
+    }
+
+    pub(crate) fn cache_scope_cloned(&self) -> Option<Vec<u8>> {
+        self.cache_scope.clone()
+    }
+
+    pub(crate) fn from_root(root: Map<String, Value>, cache_scope: Option<Vec<u8>>) -> Self {
+        Self { root, cache_scope }
     }
 
     /// Identify a saved document independently of its changing contents.

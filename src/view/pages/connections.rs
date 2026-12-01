@@ -513,7 +513,11 @@ impl Paw {
                 locale,
             );
             let owner = owner.clone();
+            let owner_rule = owner.clone();
             let conn_id = conn_id.clone();
+            let rule_host = connection.metadata.host.clone();
+            let rule_ip = connection.metadata.destination_ip.clone();
+            let rule_proc = connection.metadata.process.clone();
             dialog::themed(
                 dialog,
                 locale.message(Message::ConnectionDetails),
@@ -531,36 +535,60 @@ impl Paw {
                 div()
                     .w_full()
                     .flex()
-                    .justify_end()
+                    .justify_between()
                     .gap_2()
-                    .when(can_close, |footer| {
-                        footer.child(
-                            semantic_secondary_button(
-                                palette,
-                                "connection-detail-modal-kill",
-                                locale.message(Message::CloseConnection),
-                            )
-                            .on_click(move |_, window, cx| {
-                                owner.update(cx, |paw, cx| {
-                                    if let Some(desktop) = paw.desktop.as_ref() {
-                                        paw.error = desktop
-                                            .close_connection(epoch, conn_id.clone())
-                                            .err()
-                                            .map(|e| e.to_string());
-                                    }
-                                    cx.notify();
-                                });
-                                window.close_dialog(cx);
-                            }),
-                        )
-                    })
                     .child(
                         semantic_secondary_button(
                             palette,
-                            "connection-detail-modal-close",
-                            locale.message(Message::CloseDetails),
+                            "connection-detail-modal-add-rule",
+                            locale.message(Message::EnhanceAddRuleFromConn),
                         )
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                        .on_click(move |_, window, cx| {
+                            let host = rule_host.clone();
+                            let ip = rule_ip.clone();
+                            let proc_name = rule_proc.clone();
+                            window.close_dialog(cx);
+                            owner_rule.update(cx, |paw, cx| {
+                                paw.open_rule_from_connection(&host, &ip, &proc_name, window, cx);
+                            });
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when(can_close, |footer| {
+                                footer.child(
+                                    semantic_secondary_button(
+                                        palette,
+                                        "connection-detail-modal-kill",
+                                        locale.message(Message::CloseConnection),
+                                    )
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            owner.update(cx, |paw, cx| {
+                                                if let Some(desktop) = paw.desktop.as_ref() {
+                                                    paw.error = desktop
+                                                        .close_connection(epoch, conn_id.clone())
+                                                        .err()
+                                                        .map(|e| e.to_string());
+                                                }
+                                                cx.notify();
+                                            });
+                                            window.close_dialog(cx);
+                                        },
+                                    ),
+                                )
+                            })
+                            .child(
+                                semantic_secondary_button(
+                                    palette,
+                                    "connection-detail-modal-close",
+                                    locale.message(Message::CloseDetails),
+                                )
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                            ),
                     ),
             )
         });
@@ -1271,6 +1299,21 @@ impl Paw {
                     );
                     let mut item = div().child(row_el);
                     if selected {
+                        let rule_host = c.metadata.host.clone();
+                        let rule_ip = c.metadata.destination_ip.clone();
+                        let rule_proc = c.metadata.process.clone();
+                        let add_rule = small_connection_button(
+                            "connection-details-add-rule",
+                            self.locale.message(Message::EnhanceAddRuleFromConn),
+                            cx,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.open_rule_from_connection(
+                                    &rule_host, &rule_ip, &rule_proc, window, cx,
+                                );
+                            },
+                        ));
                         let close = small_connection_button(
                             "connection-details-close",
                             self.locale.message(Message::CloseDetails),
@@ -1304,7 +1347,14 @@ impl Paw {
                                             .child(div().font_weight(FontWeight::SEMIBOLD).child(
                                                 self.locale.message(Message::ConnectionDetails),
                                             ))
-                                            .child(close),
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .child(add_rule)
+                                                    .child(close),
+                                            ),
                                     )
                                     .child(rich_connection_detail_fields(
                                         palette,

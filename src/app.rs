@@ -579,6 +579,7 @@ pub struct Snapshot {
     pub memory: Option<crate::engine::controller::MemoryUsage>,
     pub core_version: Option<String>,
     pub started_at: Option<Instant>,
+    pub enhanced_active: bool,
     pub traffic_history: TrafficHistory,
     pub connections: Option<Arc<Vec<Connection>>>,
     connection_sample_at: Option<Instant>,
@@ -951,7 +952,10 @@ impl ProfileInput {
         }
     }
 
-    fn load(&self) -> io::Result<Profile> {
+    fn load_with_enhance(
+        &self,
+        enhance: &crate::profile::enhance::EnhanceConfig,
+    ) -> io::Result<(Profile, bool)> {
         let profile = match self {
             Self::Local(path) => load_profile(path),
             Self::Subscription { store, id } => {
@@ -959,7 +963,21 @@ impl ProfileInput {
                 Profile::parse(record.yaml()).map_err(Error::other)
             }
         }?;
-        Ok(profile.with_cache_scope(&self.key()))
+        let key = self.key();
+        let profile = profile.with_cache_scope(&key);
+        let key_str = key.to_string_lossy();
+        if enhance.has_enhancements_for(Some(&key_str)) {
+            let (enhanced, _report) = crate::profile::enhance::apply_enhancements(
+                &profile,
+                Some(&key_str),
+                enhance,
+                true,
+            )
+            .map_err(|failure| Error::other(format!("[{}] {}", failure.stage, failure.message)))?;
+            Ok((enhanced, true))
+        } else {
+            Ok((profile, false))
+        }
     }
 }
 
@@ -1017,7 +1035,15 @@ pub struct Desktop {
     stop: Arc<AtomicBool>,
     quit: Arc<AtomicBool>,
     next_mixed_port: Arc<AtomicU16>,
+    enhance: Arc<Mutex<crate::profile::enhance::EnhanceConfig>>,
     worker: Option<JoinHandle<()>>,
+}
+
+struct WorkerControl {
+    next_mixed_port: Arc<AtomicU16>,
+    enhance: Arc<Mutex<crate::profile::enhance::EnhanceConfig>>,
+    stop: Arc<AtomicBool>,
+    quit: Arc<AtomicBool>,
 }
 
 impl Desktop {
@@ -1039,22 +1065,20 @@ impl Desktop {
         let stop = Arc::new(AtomicBool::new(false));
         let quit = Arc::new(AtomicBool::new(false));
         let next_mixed_port = Arc::new(AtomicU16::new(mixed_port));
+        let enhance = Arc::new(Mutex::new(crate::profile::enhance::EnhanceConfig::default()));
         let worker = {
-            let (snapshot, stop, quit) = (snapshot.clone(), stop.clone(), quit.clone());
-            let next_mixed_port = Arc::clone(&next_mixed_port);
+            let snapshot = snapshot.clone();
+            let control = WorkerControl {
+                next_mixed_port: Arc::clone(&next_mixed_port),
+                enhance: Arc::clone(&enhance),
+                stop: Arc::clone(&stop),
+                quit: Arc::clone(&quit),
+            };
             thread::Builder::new()
                 .name("paw-meow-owner".into())
                 .spawn(move || {
                     let proxy = ProxyControl::discover(proxy_dir.as_deref());
-                    run(
-                        meow,
-                        proxy,
-                        &next_mixed_port,
-                        receiver,
-                        &snapshot,
-                        &stop,
-                        &quit,
-                    );
+                    run(meow, proxy, receiver, &snapshot, &control);
                 })?
         };
         Ok(Self {
@@ -1063,8 +1087,15 @@ impl Desktop {
             stop,
             quit,
             next_mixed_port,
+            enhance,
             worker: Some(worker),
         })
+    }
+
+    pub fn set_enhance_config(&self, config: crate::profile::enhance::EnhanceConfig) {
+        if let Ok(mut guard) = self.enhance.lock() {
+            *guard = config;
+        }
     }
 
     /// Change the port for future starts without touching the running session.
@@ -1519,12 +1550,20 @@ enum ProbeCompletion {
 fn run(
     binary: Option<PathBuf>,
     proxy: ProxyControl,
-    next_mixed_port: &AtomicU16,
     receiver: Receiver<Command>,
     snapshot: &Mutex<Snapshot>,
-    stop: &AtomicBool,
-    quit: &AtomicBool,
+    control: &WorkerControl,
 ) {
+    let next_mixed_port = &control.next_mixed_port;
+    let stop = &control.stop;
+    let quit = &control.quit;
+    let current_enhance = || {
+        control
+            .enhance
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    };
     proxy.publish(snapshot, None);
     let mut logs = None;
     let mut session: Option<Session> = None;
@@ -1711,7 +1750,29 @@ fn run(
                     cancelled,
                     |profile| {
                         let active = session.as_ref().expect("refresh requires a session");
-                        active.apply_profile(profile)?;
+                        let enhance_cfg = current_enhance();
+                        let active_key = snapshot.lock().ok().and_then(|s| {
+                            s.profile.as_ref().map(|p| p.to_string_lossy().into_owned())
+                        });
+                        if enhance_cfg.has_enhancements_for(active_key.as_deref()) {
+                            let (enhanced, _) = crate::profile::enhance::apply_enhancements(
+                                profile,
+                                active_key.as_deref(),
+                                &enhance_cfg,
+                                true,
+                            )
+                            .map_err(|failure| {
+                                ApplyError::Prepare(Error::other(format!(
+                                    "[{}] {}",
+                                    failure.stage, failure.message
+                                )))
+                            })?;
+                            active.apply_profile(&enhanced)?;
+                            change(snapshot, |s| s.enhanced_active = true);
+                        } else {
+                            active.apply_profile(profile)?;
+                            change(snapshot, |s| s.enhanced_active = false);
+                        }
                         Ok(if cancelled() {
                             None
                         } else {
@@ -1802,10 +1863,16 @@ fn run(
                     s.action_error = None;
                 });
                 let mixed_port = next_mixed_port.load(Ordering::Acquire);
-                let result = input.load().and_then(|profile| {
-                    change(snapshot, |s| s.diagnostics = profile.diagnostics());
-                    Session::launch_with_mixed_port(binary, &profile, mixed_port, cancelled)
-                });
+                let enhance_cfg = current_enhance();
+                let mut enhanced_flag = false;
+                let result =
+                    input
+                        .load_with_enhance(&enhance_cfg)
+                        .and_then(|(profile, enhanced)| {
+                            enhanced_flag = enhanced;
+                            change(snapshot, |s| s.diagnostics = profile.diagnostics());
+                            Session::launch_with_mixed_port(binary, &profile, mixed_port, cancelled)
+                        });
                 match result {
                     Ok(active) => {
                         let (mode, core_version) = if cancelled() {
@@ -1827,6 +1894,7 @@ fn run(
                             s.logs = Some(history);
                             s.core_version = core_version;
                             s.started_at = Some(Instant::now());
+                            s.enhanced_active = enhanced_flag;
                             set_confirmed_mode(s, mode);
                             s.engine = EngineStatus::Running {
                                 mixed_port: active.mixed_port,
@@ -1888,10 +1956,13 @@ fn run(
                     clear_connection_history(s);
                 });
                 let active = session.as_ref().expect("apply requires a session");
+                let enhance_cfg = current_enhance();
+                let mut enhanced_flag = false;
                 let result = input
-                    .load()
+                    .load_with_enhance(&enhance_cfg)
                     .map_err(ApplyError::Prepare)
-                    .and_then(|profile| {
+                    .and_then(|(profile, enhanced)| {
+                        enhanced_flag = enhanced;
                         change(snapshot, |s| s.diagnostics = profile.diagnostics());
                         active.apply_profile(&profile)
                     });
@@ -1900,7 +1971,11 @@ fn run(
                 } else {
                     None
                 };
+                let ok = result.is_ok();
                 change(snapshot, |s| {
+                    if ok {
+                        s.enhanced_active = enhanced_flag;
+                    }
                     finish_apply(s, reservation, path, mode, result);
                 });
                 telemetry.invalidate();
@@ -2919,6 +2994,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(false)),
             quit: Arc::new(AtomicBool::new(false)),
             next_mixed_port: Arc::new(AtomicU16::new(0)),
+            enhance: Arc::default(),
             worker: None,
         };
         (desktop, receiver)
@@ -3986,6 +4062,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(false)),
             quit: Arc::new(AtomicBool::new(false)),
             next_mixed_port: Arc::new(AtomicU16::new(0)),
+            enhance: Arc::default(),
             worker: None,
         };
         desktop.stop();

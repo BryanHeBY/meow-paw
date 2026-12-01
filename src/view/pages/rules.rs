@@ -130,7 +130,28 @@ impl Paw {
                             palette.accent,
                             palette.accent_fill,
                         ));
-                    tools.actions = Some(button.into_any_element());
+                    let rules_editor_btn = semantic_secondary_button(
+                        palette,
+                        "rules-open-custom-editor",
+                        self.locale.message(Message::EnhanceRulesEditor),
+                    )
+                    .on_click(cx.listener(|paw, _, window, cx| {
+                        paw.open_rules_editor_dialog(
+                            Vec::new(),
+                            Message::EnhanceRulesEditor,
+                            window,
+                            cx,
+                        );
+                    }));
+                    tools.actions = Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(rules_editor_btn)
+                            .child(button)
+                            .into_any_element(),
+                    );
                     tools.toolbar = Some(actions.child(filter).into_any_element());
                     if matches!(pattern, page_search::Pattern::Invalid) {
                         return page.child(page_search::invalid_message(
@@ -243,7 +264,28 @@ impl Paw {
                     page.flex_1().min_h_0().child(table)
                 }
                 None => {
-                    tools.actions = Some(button.into_any_element());
+                    let rules_editor_btn = semantic_secondary_button(
+                        palette,
+                        "rules-open-custom-editor",
+                        self.locale.message(Message::EnhanceRulesEditor),
+                    )
+                    .on_click(cx.listener(|paw, _, window, cx| {
+                        paw.open_rules_editor_dialog(
+                            Vec::new(),
+                            Message::EnhanceRulesEditor,
+                            window,
+                            cx,
+                        );
+                    }));
+                    tools.actions = Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(rules_editor_btn)
+                            .child(button)
+                            .into_any_element(),
+                    );
                     tools.toolbar = Some(actions.into_any_element());
                     page.child(empty_state::themed_panel(
                         palette,
