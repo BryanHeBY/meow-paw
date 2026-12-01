@@ -256,9 +256,13 @@ impl Paw {
                 .when_some(
                     {
                         #[cfg(target_os = "macos")]
-                        { live_actions }
+                        {
+                            live_actions
+                        }
                         #[cfg(not(target_os = "macos"))]
-                        { None::<Div> }
+                        {
+                            None::<Div>
+                        }
                     },
                     |body, actions| body.child(actions),
                 ),

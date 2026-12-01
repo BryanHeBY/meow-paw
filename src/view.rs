@@ -21,13 +21,13 @@ use std::time::Duration;
 mod file_picker;
 mod home_dashboard;
 mod home_routes;
-mod route_controls;
 mod local_yaml_import;
 mod profiles_layout;
 #[cfg(any(target_os = "linux", windows))]
 mod proxy_group_navigation;
 #[cfg(any(target_os = "linux", windows))]
 mod proxy_toolbar;
+mod route_controls;
 #[cfg(any(target_os = "linux", windows))]
 mod rule_provider_refresh;
 mod session_affordance;
@@ -1011,9 +1011,8 @@ pub fn open(
         cx.new(|cx| InputState::new(window, cx).placeholder(locale.message(Message::Filter)));
     let log_filter =
         cx.new(|cx| InputState::new(window, cx).placeholder(locale.message(Message::Filter)));
-    let probe_url = cx.new(|cx| {
-        InputState::new(window, cx).default_value(route_controls::DEFAULT_PROBE_URL)
-    });
+    let probe_url =
+        cx.new(|cx| InputState::new(window, cx).default_value(route_controls::DEFAULT_PROBE_URL));
     let subscription_url = cx.new(|cx| InputState::new(window, cx));
     let subscription_name = cx.new(|cx| InputState::new(window, cx));
     #[cfg(any(target_os = "linux", windows))]
@@ -1604,10 +1603,13 @@ impl Paw {
                                         if active != mode
                                             && !this.quit_pending()
                                             && let Some(desktop) = &this.desktop
-                                            && home_dashboard::mode_receipt(&desktop.snapshot()) == Some(receipt)
+                                            && home_dashboard::mode_receipt(&desktop.snapshot())
+                                                == Some(receipt)
                                         {
-                                            this.error = desktop.set_owned_mode(receipt.0, receipt.1, mode)
-                                                .err().map(|e| e.to_string());
+                                            this.error = desktop
+                                                .set_owned_mode(receipt.0, receipt.1, mode)
+                                                .err()
+                                                .map(|e| e.to_string());
                                             cx.notify();
                                         }
                                     }))

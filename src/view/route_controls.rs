@@ -23,7 +23,11 @@ mod macos {
             let probe_input = self.probe_url.read(cx).value();
             let probe_url = parse_probe_url(&probe_input);
             let probe_busy = self.snapshot.probe_busy
-                || self.snapshot.group_probe.as_ref().is_some_and(|group| group.active);
+                || self
+                    .snapshot
+                    .group_probe
+                    .as_ref()
+                    .is_some_and(|group| group.active);
             let mut cards = div().flex().flex_col().gap_2().mt_2();
             for (name, group) in groups {
                 let group_key = (epoch, name.clone());
@@ -48,7 +52,7 @@ mod macos {
                     if paw.page == action_page {
                         paw.open_mac_route_group = (paw.open_mac_route_group.as_ref()
                             != Some(&group_key))
-                            .then(|| group_key.clone());
+                        .then(|| group_key.clone());
                         cx.notify();
                     }
                 }));
@@ -61,21 +65,33 @@ mod macos {
                         .child(heading)
                         .child(chip(group.kind.clone(), BLUE, SOFT_BLUE))
                         .when_some(group.now.as_ref(), |row, member| {
-                            row.child(div().text_sm().font_weight(FontWeight::MEDIUM)
-                                .child(member.clone()))
+                            row.child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(member.clone()),
+                            )
                         }),
                 );
                 if expanded {
                     let test_destination = match locale {
-                        Locale::En => "Test sends one request via the route to this HTTP(S) URL",
-                        Locale::ZhCn => "点击测速后，经该线路向这个 HTTP(S) 地址发出请求",
+                        Locale::En => "Test sends one request via the route to this HTTPS URL",
+                        Locale::ZhCn => "点击测速后，经该线路向这个 HTTPS 地址发出请求",
                     };
                     section = section
-                        .child(div().text_xs().text_color(rgb(FAINT)).child(test_destination))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(FAINT))
+                                .child(test_destination),
+                        )
                         .child(Input::new(&self.probe_url));
                     let can_select = group.kind.eq_ignore_ascii_case("selector")
-                        && !self.quit_pending() && self.desktop.is_some();
-                    for (index, member) in unique_route_members(group.all.as_deref().unwrap_or_default()) {
+                        && !self.quit_pending()
+                        && self.desktop.is_some();
+                    for (index, member) in
+                        unique_route_members(group.all.as_deref().unwrap_or_default())
+                    {
                         let selected = group.now.as_deref() == Some(member);
                         let candidate = member.to_owned();
                         let group_name = name.clone();
@@ -85,53 +101,93 @@ mod macos {
                         } else {
                             candidate.clone()
                         };
-                        let choose = semantic_secondary_button(SharedString::from(id.clone()), SharedString::from(route_label))
-                            .disabled(!can_select || selected)
-                            .aria_toggled(if selected {
-                                gpui_kit::accesskit::Toggled::True
-                            } else {
-                                gpui_kit::accesskit::Toggled::False
-                            })
-                            .on_click(cx.listener(move |paw, _, _, cx| {
-                                cx.stop_propagation();
-                                if paw.page == action_page && !paw.quit_pending()
-                                    && let Some(desktop) = &paw.desktop
-                                    && mode_receipt(&desktop.snapshot()) == Some((epoch, selector_revision, mode))
-                                {
-                                    paw.error = desktop.select(epoch, selector_revision, mode, group_name.clone(), candidate.clone()).err().map(|e| e.to_string());
-                                    cx.notify();
-                                }
-                            }));
-                        let target = unique_proxy(inventory, member).map(|origin| ProxyProbeTarget {
-                            name: member.to_owned(), origin,
-                        });
-                        let result = target.as_ref().zip(probe_url.as_ref())
+                        let choose = semantic_secondary_button(
+                            SharedString::from(id.clone()),
+                            SharedString::from(route_label),
+                        )
+                        .disabled(!can_select || selected)
+                        .aria_toggled(if selected {
+                            gpui_kit::accesskit::Toggled::True
+                        } else {
+                            gpui_kit::accesskit::Toggled::False
+                        })
+                        .on_click(cx.listener(move |paw, _, _, cx| {
+                            cx.stop_propagation();
+                            if paw.page == action_page
+                                && !paw.quit_pending()
+                                && let Some(desktop) = &paw.desktop
+                                && mode_receipt(&desktop.snapshot())
+                                    == Some((epoch, selector_revision, mode))
+                            {
+                                paw.error = desktop
+                                    .select(
+                                        epoch,
+                                        selector_revision,
+                                        mode,
+                                        group_name.clone(),
+                                        candidate.clone(),
+                                    )
+                                    .err()
+                                    .map(|e| e.to_string());
+                                cx.notify();
+                            }
+                        }));
+                        let target =
+                            unique_proxy(inventory, member).map(|origin| ProxyProbeTarget {
+                                name: member.to_owned(),
+                                origin,
+                            });
+                        let result = target
+                            .as_ref()
+                            .zip(probe_url.as_ref())
                             .and_then(|(target, url)| self.snapshot.probes.status(url, target));
                         let label = match (result, locale) {
                             (Some(ProxyProbeStatus::Measured(ms)), _) => format!("{ms} ms"),
                             (Some(ProxyProbeStatus::Running), Locale::ZhCn) => "测速中…".into(),
                             (Some(ProxyProbeStatus::Running), _) => "Testing…".into(),
-                            (Some(ProxyProbeStatus::Unavailable), Locale::ZhCn) => "重试测速".into(),
+                            (Some(ProxyProbeStatus::Unavailable), Locale::ZhCn) => {
+                                "重试测速".into()
+                            }
                             (Some(ProxyProbeStatus::Unavailable), _) => "Retry test".into(),
                             (_, Locale::ZhCn) => "测速".into(),
                             _ => "Test".into(),
                         };
-                        let mut row = div().flex().flex_wrap().gap_2().items_center().child(choose);
+                        let mut row = div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .items_center()
+                            .child(choose);
                         if let Some(target) = target {
                             let rendered_url = probe_input.clone();
-                            let test = semantic_secondary_button(SharedString::from(format!("{id}:test")), SharedString::from(label))
-                                .disabled(probe_busy || self.quit_pending() || self.desktop.is_none() || probe_url.is_none())
-                                .on_click(cx.listener(move |paw, _, _, cx| {
+                            let test = semantic_secondary_button(
+                                SharedString::from(format!("{id}:test")),
+                                SharedString::from(label),
+                            )
+                            .disabled(
+                                probe_busy
+                                    || self.quit_pending()
+                                    || self.desktop.is_none()
+                                    || probe_url.is_none(),
+                            )
+                            .on_click(cx.listener(
+                                move |paw, _, _, cx| {
                                     cx.stop_propagation();
-                                    if paw.page == action_page && !paw.quit_pending()
+                                    if paw.page == action_page
+                                        && !paw.quit_pending()
                                         && paw.probe_url.read(cx).value() == rendered_url
                                         && let Some(desktop) = &paw.desktop
-                                        && mode_receipt(&desktop.snapshot()) == Some((epoch, selector_revision, mode))
+                                        && mode_receipt(&desktop.snapshot())
+                                            == Some((epoch, selector_revision, mode))
                                     {
-                                        paw.error = desktop.probe_proxy(epoch, target.clone(), &rendered_url).err().map(|e| e.to_string());
+                                        paw.error = desktop
+                                            .probe_proxy(epoch, target.clone(), &rendered_url)
+                                            .err()
+                                            .map(|e| e.to_string());
                                         cx.notify();
                                     }
-                                }));
+                                },
+                            ));
                             row = row.child(test);
                         }
                         section = section.child(row);
