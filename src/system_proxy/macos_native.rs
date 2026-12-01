@@ -199,6 +199,7 @@ unsafe extern "C" {
     fn SCPreferencesLock(prefs: CfRef, wait: u8) -> u8;
     fn SCPreferencesUnlock(prefs: CfRef) -> u8;
     fn SCPreferencesPathGetValue(prefs: CfRef, path: CfRef) -> CfRef;
+    fn SCPreferencesPathGetLink(prefs: CfRef, path: CfRef) -> CfRef;
     fn SCPreferencesPathSetValue(prefs: CfRef, path: CfRef, value: CfRef) -> u8;
     fn SCPreferencesCommitChanges(prefs: CfRef) -> u8;
     fn SCPreferencesApplyChanges(prefs: CfRef) -> u8;
@@ -225,7 +226,18 @@ impl Drop for LockedPreferences {
 impl LockedPreferences {
     fn proxy_dictionary(&self, service: &str) -> Result<(Owned, Owned), ProxyError> {
         // The policy validates the service ID before calling this function.
-        let path = Owned::string(&format!("/NetworkServices/{service}/Proxies"))?;
+        let prefix = format!("/NetworkServices/{service}");
+        let full_path = format!("{prefix}/Proxies");
+        // PathGetValue may follow an internal plist link; reject that indirection
+        // at each component so a proxy write cannot target a different service.
+        for component in ["/NetworkServices", prefix.as_str(), full_path.as_str()] {
+            let key = Owned::string(component)?;
+            // SAFETY: lock and both references stay alive through the lookup.
+            if !unsafe { SCPreferencesPathGetLink(self.0.0, key.0) }.is_null() {
+                return Err(ProxyError::Conflict);
+            }
+        }
+        let path = Owned::string(&full_path)?;
         // SAFETY: the preferences lock guards the lookup; retain the borrowed
         // dictionary before constructing a separately owned reference.
         let dictionary = unsafe {
