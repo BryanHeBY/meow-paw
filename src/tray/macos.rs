@@ -76,9 +76,9 @@ impl NativeTray {
         let proxies = MenuItem::new(labels.proxies, true, None);
         let profiles = MenuItem::new(labels.profiles, true, None);
         let settings = MenuItem::new(labels.settings, true, None);
-        let mode_rule = MenuItem::new(&labels.mode_rule, true, None);
-        let mode_global = MenuItem::new(&labels.mode_global, true, None);
-        let mode_direct = MenuItem::new(&labels.mode_direct, true, None);
+        let mode_rule = MenuItem::new(labels.mode_rule, true, None);
+        let mode_global = MenuItem::new(labels.mode_global, true, None);
+        let mode_direct = MenuItem::new(labels.mode_direct, true, None);
         let quit = MenuItem::new(labels.quit, true, None);
         let menu = Menu::new();
         for item in [
@@ -128,9 +128,9 @@ impl NativeTray {
         self.proxies.set_text(labels.proxies);
         self.profiles.set_text(labels.profiles);
         self.settings.set_text(labels.settings);
-        self.mode_rule.set_text(&labels.mode_rule);
-        self.mode_global.set_text(&labels.mode_global);
-        self.mode_direct.set_text(&labels.mode_direct);
+        self.mode_rule.set_text(labels.mode_rule);
+        self.mode_global.set_text(labels.mode_global);
+        self.mode_direct.set_text(labels.mode_direct);
         self.quit.set_text(labels.quit);
         self.applied_locale = locale;
         self.applied_mode = active_mode;
