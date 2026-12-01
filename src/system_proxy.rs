@@ -60,6 +60,16 @@ struct Snapshot(Vec<Option<String>>);
 trait Backend {
     fn id(&self) -> &'static str;
     fn read(&self) -> Result<Snapshot, ProxyError>;
+    /// A service-scoped backend must read the original journal identity, not
+    /// whichever network service happens to be the default at recovery time.
+    fn read_recorded(&self, _recorded: &Snapshot) -> Result<Snapshot, ProxyError> {
+        self.read()
+    }
+    /// A valid preference snapshot can still be inactive (for example after
+    /// a route switch). Backends with a separate effective store verify it here.
+    fn is_effective(&self, _expected: &Snapshot) -> Result<bool, ProxyError> {
+        Ok(true)
+    }
     fn desired(&self, previous: &Snapshot, port: NonZeroU16) -> Result<Snapshot, ProxyError>;
     // Each backend rechecks expectations immediately before writes, and
     // must not overwrite fields outside this settings group.
@@ -138,7 +148,9 @@ impl SystemProxy {
         self.save(&journal)?;
         self.owner.replace(Some(lock));
         self.backend.apply(&journal.original, &journal.expected)?;
-        if self.backend.read()? != journal.expected {
+        if self.backend.read_recorded(&journal.expected)? != journal.expected
+            || !self.backend.is_effective(&journal.expected)?
+        {
             return Err(ProxyError::Conflict);
         }
         Ok(())
@@ -155,13 +167,13 @@ impl SystemProxy {
             self.owner.replace(None);
             return Ok(());
         };
-        let observed = self.backend.read()?;
+        let observed = self.backend.read_recorded(&journal.original)?;
         if observed != journal.original {
             if observed != journal.expected {
                 return Err(ProxyError::Conflict);
             }
             self.backend.apply(&journal.expected, &journal.original)?;
-            if self.backend.read()? != journal.original {
+            if self.backend.read_recorded(&journal.original)? != journal.original {
                 return Err(ProxyError::Conflict);
             }
         }
@@ -179,14 +191,16 @@ impl SystemProxy {
         let Some(journal) = self.journal()? else {
             return Ok(Status::Off);
         };
-        let observed = self.backend.read()?;
-        Ok(if observed == journal.expected {
-            Status::Owned(journal.port)
-        } else if observed == journal.original {
-            Status::RecoveryPending
-        } else {
-            Status::InterruptedOrChanged
-        })
+        let observed = self.backend.read_recorded(&journal.original)?;
+        Ok(
+            if observed == journal.expected && self.backend.is_effective(&journal.expected)? {
+                Status::Owned(journal.port)
+            } else if observed == journal.original {
+                Status::RecoveryPending
+            } else {
+                Status::InterruptedOrChanged
+            },
+        )
     }
 
     /// Whether this instance durably recorded its own operation and still

@@ -9,6 +9,7 @@ struct Fake {
     state: Rc<RefCell<Snapshot>>,
     writes: Rc<Cell<usize>>,
     interrupt: Rc<Cell<bool>>,
+    unverified: Rc<Cell<bool>>,
 }
 impl Fake {
     fn new() -> Self {
@@ -16,6 +17,7 @@ impl Fake {
             state: Rc::new(RefCell::new(initial())),
             writes: Rc::default(),
             interrupt: Rc::default(),
+            unverified: Rc::default(),
         }
     }
 }
@@ -28,6 +30,9 @@ impl Backend for Fake {
     }
     fn read(&self) -> Result<Snapshot, ProxyError> {
         Ok(self.state.borrow().clone())
+    }
+    fn is_effective(&self, _expected: &Snapshot) -> Result<bool, ProxyError> {
+        Ok(!self.unverified.get())
     }
     fn desired(&self, before: &Snapshot, port: NonZeroU16) -> Result<Snapshot, ProxyError> {
         let mut after = before.clone();
@@ -191,4 +196,21 @@ fn corrupt_expected_state_is_rejected_even_when_it_matches_the_live_state() {
     drop(lease);
     assert!(matches!(p.restore(), Err(ProxyError::InvalidJournal)));
     assert_eq!(f.writes.get(), 0);
+}
+
+#[test]
+fn persisted_but_ineffective_proxy_fails_activation_and_can_be_restored() {
+    let (_dir, fake, proxy) = fixture();
+    fake.unverified.set(true);
+    assert!(matches!(
+        proxy.activate(port(), Consent::GrantedByUser),
+        Err(ProxyError::Conflict)
+    ));
+    assert_eq!(proxy.status().unwrap(), Status::InterruptedOrChanged);
+    assert_eq!(fake.writes.get(), 1);
+    assert!(proxy.owns_operation());
+    proxy.restore().unwrap();
+    assert_eq!(fake.read().unwrap(), initial());
+    assert_eq!(fake.writes.get(), 2);
+    assert_eq!(proxy.status().unwrap(), Status::Off);
 }
