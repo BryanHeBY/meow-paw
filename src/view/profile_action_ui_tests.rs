@@ -200,6 +200,10 @@ fn local_path_disclosure_is_compact_reversible_and_owned_by_exact_profile(cx: &m
 
         window.click("copy-path", cx);
         assert_eq!(
+            gpui_kit::component::WindowExt::notifications(window, cx).len(),
+            1
+        );
+        assert_eq!(
             cx.read_from_clipboard()
                 .and_then(|item| item.text())
                 .as_deref(),

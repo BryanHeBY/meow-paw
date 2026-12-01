@@ -31,6 +31,7 @@ mod home_routes;
 #[cfg(any(target_os = "linux", windows))]
 use crate::preferences::ProxyOrder;
 mod local_yaml_import;
+mod notice;
 mod page_search;
 mod page_shell;
 use page_shell::PageTools;
@@ -2495,13 +2496,17 @@ impl Paw {
                                         locale.message(Message::Copy),
                                     )
                                     .on_click(
-                                        move |event, _, cx| {
+                                        move |event, window, cx| {
                                             if matches!(event, ClickEvent::Keyboard(_)) {
                                                 cx.stop_propagation();
                                             }
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                            notice::copy(
                                                 details.clone(),
-                                            ));
+                                                locale,
+                                                Message::EngineErrorCopied,
+                                                window,
+                                                cx,
+                                            );
                                         },
                                     ),
                                 ),
@@ -2525,11 +2530,11 @@ impl Paw {
         let copy = port.map(|port| {
             themed_secondary_button(palette, "copy-listener", self.locale.message(Message::Copy))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    use gpui_kit::component::{WindowExt as _, notification::Notification};
-                    cx.write_to_clipboard(ClipboardItem::new_string(format!("127.0.0.1:{port}")));
-                    window.push_notification(
-                        Notification::success(this.locale.message(Message::ListenerAddressCopied))
-                            .id1::<Paw>("copy-listener"),
+                    notice::copy(
+                        format!("127.0.0.1:{port}"),
+                        this.locale,
+                        Message::ListenerAddressCopied,
+                        window,
                         cx,
                     );
                 }))
@@ -2973,6 +2978,7 @@ impl Paw {
 
         let display: SharedString = profile.to_string_lossy().into_owned().into();
         let clipboard = display.clone();
+        let locale = self.locale;
         div()
             .id(SharedString::from(format!(
                 "profile-path-details:{profile:?}"
@@ -3007,11 +3013,17 @@ impl Paw {
                     )
                     .text_xs()
                     .px_2()
-                    .on_click(move |event, _, cx| {
+                    .on_click(move |event, window, cx| {
                         if matches!(event, ClickEvent::Keyboard(_)) {
                             cx.stop_propagation();
                         }
-                        cx.write_to_clipboard(ClipboardItem::new_string(clipboard.to_string()));
+                        notice::copy(
+                            clipboard.to_string(),
+                            locale,
+                            Message::ProfilePathCopied,
+                            window,
+                            cx,
+                        );
                     }),
                 ),
             )
@@ -6518,9 +6530,13 @@ impl Paw {
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {
                                     this.engine_copy_focus.focus(window, cx);
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                    notice::copy(
                                         binary.clone(),
-                                    ));
+                                        this.locale,
+                                        Message::EnginePathCopied,
+                                        window,
+                                        cx,
+                                    );
                                 },
                             )),
                         )
@@ -6563,23 +6579,29 @@ impl Paw {
                             false,
                             cx,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
                             let value = this.mixed_port_input.read(cx).value();
-                            this.mixed_port_notice =
-                                Some(match value.trim().parse::<std::num::NonZeroU16>() {
-                                    Err(_) => Message::MixedProxyPortInvalid,
-                                    Ok(port) => match this.preferences.save_mixed_port(port) {
-                                        Err(_) => Message::MixedProxyPortSaveFailed,
-                                        Ok(()) => {
-                                            if !this.preferences.has_mixed_port_override()
-                                                && let Some(desktop) = &this.desktop
-                                            {
-                                                desktop.set_next_mixed_port(port);
-                                            }
-                                            Message::MixedProxyPortSaved
+                            let result = match value.trim().parse::<std::num::NonZeroU16>() {
+                                Err(_) => Err(Message::MixedProxyPortInvalid),
+                                Ok(port) => match this.preferences.save_mixed_port(port) {
+                                    Err(_) => Err(Message::MixedProxyPortSaveFailed),
+                                    Ok(()) => {
+                                        if !this.preferences.has_mixed_port_override()
+                                            && let Some(desktop) = &this.desktop
+                                        {
+                                            desktop.set_next_mixed_port(port);
                                         }
-                                    },
-                                });
+                                        Ok(Message::MixedProxyPortSaved)
+                                    }
+                                },
+                            };
+                            this.mixed_port_notice = Some(notice::report(
+                                "save-mixed-port",
+                                this.locale,
+                                result,
+                                window,
+                                cx,
+                            ));
                             cx.notify();
                         })),
                     ),
@@ -10159,6 +10181,8 @@ mod tests {
             "icons/chevron-down.svg",
             "icons/chevron-right.svg",
             "icons/circle-check.svg",
+            "icons/circle-x.svg",
+            "icons/close.svg",
             "icons/target.svg",
             "icons/gauge.svg",
             "icons/square.svg",

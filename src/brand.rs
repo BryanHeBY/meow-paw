@@ -31,6 +31,8 @@ gpui_kit::assets::icon_assets!(
         Search,
         SearchX,
         CircleCheck,
+        CircleX,
+        Close,
         ArrowUpRight,
         ArrowDownLeft,
     ]

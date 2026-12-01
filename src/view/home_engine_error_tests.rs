@@ -1,8 +1,12 @@
 use super::{Page, open};
 use crate::preferences::Preferences;
+use gpui_kit::component::WindowExt;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{ClipboardItem, Focusable, TestAppContext, px, size};
-use meow_paw::{app::EngineStatus, i18n::Locale};
+use meow_paw::{
+    app::EngineStatus,
+    i18n::{Locale, Message},
+};
 use std::{cell::RefCell, rc::Rc};
 
 extern crate gpui_kit as gpui;
@@ -64,6 +68,7 @@ fn home_error_details_copy_with_keyboard_and_restore_trigger_focus(cx: &mut Test
                 Some(ERROR),
                 "{key} must copy the exact diagnosis"
             );
+            assert_eq!(window.notifications(cx).len(), 1);
             assert_eq!(window.find(COPY).focused(), Some(true));
         }
 
@@ -152,6 +157,18 @@ fn home_has_no_lifecycle_button_and_conflict_opens_the_port_setting(cx: &mut Tes
             assert!(window.try_find("mixed-proxy-port-settings").is_none());
             assert!(window.try_find("settings-session-control").is_none());
             assert_eq!(paw.read(cx).preferences.saved_mixed_port(), before);
+            let port_input = paw.read(cx).mixed_port_input.clone();
+            for (value, message, saved) in [
+                ("0", Message::MixedProxyPortInvalid, before),
+                ("12345", Message::MixedProxyPortSaved, 12345),
+            ] {
+                port_input.update(cx, |input, cx| input.set_value(value, window, cx));
+                window.click("save-mixed-port", cx);
+                window.render_frame(cx);
+                assert_eq!(paw.read(cx).mixed_port_notice, Some(message));
+                assert_eq!(paw.read(cx).preferences.saved_mixed_port(), saved);
+                assert_eq!(window.notifications(cx).len(), 1);
+            }
         });
     }
 }
