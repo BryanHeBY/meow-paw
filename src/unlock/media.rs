@@ -5,10 +5,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
-const MAX_BODY_BYTES: u64 = 64 * 1024;
-const MAX_JSON_BYTES: u64 = 16 * 1024;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+const MAX_BODY_BYTES: u64 = 1024 * 1024;
+const MAX_JSON_BYTES: u64 = 64 * 1024;
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+const AI_BLOCKED_CODES: &[&str] = &["AF", "BY", "CN", "CU", "HK", "IR", "KP", "MO", "RU", "SY"];
+const GEMINI_BLOCKED_ISO3: &[&str] = &[
+    "CHN", "RUS", "BLR", "CUB", "IRN", "PRK", "SYR", "HKG", "MAC",
+];
+const DISNEY_AUTH_HEADER: &str =
+    "Bearer ZGlzbmV5JmJyb3dzZXImMS4wLjA.Cu56AgSfBTDag5NiRA81oLHkDZfu5L3CKadnefEAY84";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaCategory {
@@ -56,13 +62,13 @@ pub const MEDIA_SERVICES: [MediaService; 13] = [
         id: "netflix",
         name: "Netflix",
         category: MediaCategory::Streaming,
-        url: "https://www.netflix.com/title/80018499",
+        url: "https://www.netflix.com/title/81280792",
     },
     MediaService {
         id: "youtube",
         name: "YouTube Premium",
         category: MediaCategory::Streaming,
-        url: "https://www.youtube.com/premium",
+        url: "https://www.youtube.com/premium?hl=en",
     },
     MediaService {
         id: "disney",
@@ -80,13 +86,13 @@ pub const MEDIA_SERVICES: [MediaService; 13] = [
         id: "dazn",
         name: "DAZN",
         category: MediaCategory::Streaming,
-        url: "https://www.dazn.com/",
+        url: "https://startup.core.indazn.com/misl/v5/Startup",
     },
     MediaService {
         id: "spotify",
         name: "Spotify",
         category: MediaCategory::Streaming,
-        url: "https://open.spotify.com/",
+        url: "https://www.spotify.com/api/content/v1/country-selector?platform=web&format=json",
     },
     MediaService {
         id: "bilibili",
@@ -98,7 +104,7 @@ pub const MEDIA_SERVICES: [MediaService; 13] = [
         id: "tiktok",
         name: "TikTok",
         category: MediaCategory::Streaming,
-        url: "https://www.tiktok.com/",
+        url: "https://www.tiktok.com/cdn-cgi/trace",
     },
     MediaService {
         id: "chatgpt",
@@ -122,7 +128,7 @@ pub const MEDIA_SERVICES: [MediaService; 13] = [
         id: "copilot",
         name: "GitHub Copilot",
         category: MediaCategory::Ai,
-        url: "https://api.github.com/meta",
+        url: "https://api.githubcopilot.com/_ping",
     },
     MediaService {
         id: "steam",
@@ -183,17 +189,59 @@ fn utc_timestamp_now() -> String {
     )
 }
 
-fn proxy_agent(port: u16) -> Option<ureq::Agent> {
+fn proxy_agent_with_redirects(port: u16, max_redirects: u32) -> Option<ureq::Agent> {
     let proxy = ureq::Proxy::new(&format!("http://127.0.0.1:{port}")).ok()?;
     Some(
         ureq::Agent::config_builder()
             .proxy(Some(proxy))
             .http_status_as_error(false)
-            .max_redirects(5)
+            .max_redirects(max_redirects)
             .timeout_global(Some(PROBE_TIMEOUT))
             .build()
             .into(),
     )
+}
+
+fn proxy_agent(port: u16) -> Option<ureq::Agent> {
+    proxy_agent_with_redirects(port, 5)
+}
+
+struct ProbeHttpResponse {
+    status: u16,
+    location: Option<String>,
+    set_cookies: Vec<String>,
+    body: String,
+}
+
+fn read_probe_response(
+    mut response: ureq::http::Response<ureq::Body>,
+    limit: u64,
+) -> ProbeHttpResponse {
+    let status = response.status().as_u16();
+    let location = response
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let set_cookies = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_owned))
+        .collect();
+    let mut bytes = Vec::new();
+    let _ = response
+        .body_mut()
+        .as_reader()
+        .take(limit)
+        .read_to_end(&mut bytes);
+    let body = String::from_utf8_lossy(&bytes).into_owned();
+    ProbeHttpResponse {
+        status,
+        location,
+        set_cookies,
+        body,
+    }
 }
 
 fn read_bounded_text(mut response: ureq::http::Response<ureq::Body>, limit: u64) -> (u16, String) {
@@ -219,108 +267,171 @@ pub fn parse_cloudflare_trace_loc(body: &str) -> Option<String> {
     })
 }
 
-fn extract_region_marker(body: &str, key: &str) -> Option<String> {
-    let idx = body.find(key)?;
-    let rest = &body[idx + key.len()..];
-    let code: String = rest
-        .chars()
-        .skip_while(|c| !c.is_ascii_alphabetic())
-        .take(2)
-        .collect();
-    if code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()) {
-        Some(code.to_ascii_uppercase())
+/// Strictly extract `"<key>":"<value>"` stopping at the closing quote so empty values
+/// (`""`) never leak into the next JSON key.
+fn extract_quoted_field<'a>(body: &'a str, key: &str) -> Option<&'a str> {
+    let pattern = format!("\"{key}\":\"");
+    let (_, rest) = body.split_once(&pattern)?;
+    let (value, _) = rest.split_once('"')?;
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+fn extract_country_code_from_html(body: &str) -> Option<String> {
+    let rest = body
+        .split_once("id=\"country-code\"")
+        .or_else(|| body.split_once("id='country-code'"))?
+        .1;
+    let value = rest.split_once('>')?.1.split_once('<')?.0.trim();
+    if (2..=3).contains(&value.len()) && value.chars().all(|c| c.is_ascii_alphabetic()) {
+        Some(value.to_ascii_uppercase())
     } else {
         None
     }
 }
 
-fn classify_service(id: &str, status: u16, body: &str) -> (MediaStatus, Option<String>) {
-    match id {
-        "chatgpt" | "claude" => {
-            let loc = parse_cloudflare_trace_loc(body);
-            let blocked_region = matches!(
-                loc.as_deref(),
-                Some("CN" | "HK" | "MO" | "RU" | "BY" | "KP" | "IR" | "SY")
-            );
-            if status == 200 && !blocked_region {
-                (MediaStatus::Unlocked, loc)
-            } else if status == 403 || blocked_region {
-                (MediaStatus::Blocked, loc)
-            } else {
-                (MediaStatus::Failed, loc)
+fn extract_steam_cookie_region(set_cookies: &[String]) -> Option<String> {
+    for cookie in set_cookies {
+        if let Some((_, rest)) = cookie.split_once("steamCountry=") {
+            let code = rest.split(['%', '|', ';']).next().unwrap_or("").trim();
+            if code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()) {
+                return Some(code.to_ascii_uppercase());
             }
         }
-        "netflix" => {
-            let region = extract_region_marker(body, "\"country\":\"")
-                .or_else(|| extract_region_marker(body, "locale\":\""));
-            match status {
-                200 => (MediaStatus::Unlocked, region),
-                404 => (MediaStatus::OriginalsOnly, region),
-                403 => (MediaStatus::Blocked, region),
-                _ => (MediaStatus::Failed, region),
+    }
+    None
+}
+
+fn extract_netflix_location_region(location: Option<&str>) -> String {
+    location
+        .and_then(|loc| loc.split('/').nth(3))
+        .and_then(|seg| seg.split('-').next())
+        .filter(|code| code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(str::to_ascii_uppercase)
+        .unwrap_or_else(|| "US".into())
+}
+
+fn classify_service(id: &str, status: u16, body: &str) -> (MediaStatus, Option<String>) {
+    let lower = body.to_ascii_lowercase();
+    match id {
+        "chatgpt" | "claude" => {
+            let Some(loc) = parse_cloudflare_trace_loc(body) else {
+                return if status == 403 {
+                    (MediaStatus::Blocked, None)
+                } else {
+                    (MediaStatus::Failed, None)
+                };
+            };
+            let blocked_region = AI_BLOCKED_CODES.contains(&loc.as_str());
+            if status == 200 && !blocked_region {
+                (MediaStatus::Unlocked, Some(loc))
+            } else if status == 403 || blocked_region {
+                (MediaStatus::Blocked, Some(loc))
+            } else {
+                (MediaStatus::Failed, Some(loc))
             }
         }
         "youtube" => {
-            let region = extract_region_marker(body, "\"countryCode\":\"");
-            if status == 200 {
-                if body.contains("Premium is not available in your country")
-                    || body.contains("not available in your country")
-                {
-                    (MediaStatus::Blocked, region)
-                } else {
-                    (MediaStatus::Unlocked, region)
-                }
-            } else if status == 403 {
+            let region = ["GL", "countryCode", "country_code"]
+                .iter()
+                .find_map(|key| extract_quoted_field(body, key))
+                .filter(|v| v.len() == 2 && v.chars().all(|c| c.is_ascii_alphabetic()))
+                .map(str::to_ascii_uppercase)
+                .or_else(|| extract_country_code_from_html(body));
+            if [
+                "youtube premium is not available in your country",
+                "premium is not available in your country",
+                "premium is not available in your region",
+            ]
+            .iter()
+            .any(|text| lower.contains(text))
+                || status == 403
+            {
                 (MediaStatus::Blocked, region)
+            } else if (200..=299).contains(&status)
+                && ["youtube premium", "ad-free", "\"browseid\":\"spunlimited\""]
+                    .iter()
+                    .any(|text| lower.contains(text))
+            {
+                (MediaStatus::Unlocked, region)
             } else {
                 (MediaStatus::Failed, region)
             }
         }
         "bilibili" => {
+            #[derive(Deserialize)]
+            struct BiliReply {
+                code: i64,
+            }
             if status == 200 {
-                if body.contains("\"code\":0") {
-                    (MediaStatus::Unlocked, Some("CN".into()))
-                } else {
-                    (MediaStatus::Blocked, None)
+                match serde_json::from_str::<BiliReply>(body) {
+                    Ok(reply) if reply.code == 0 => (MediaStatus::Unlocked, Some("CN".into())),
+                    Ok(reply) if reply.code == -10403 => (MediaStatus::Blocked, None),
+                    _ => (MediaStatus::Failed, None),
                 }
             } else {
                 (MediaStatus::Failed, None)
             }
         }
         "gemini" => {
-            let region = extract_region_marker(body, "\"countryCode\":\"");
-            if status == 200 {
-                if body.contains("isn't currently supported in your country")
-                    || body.contains("not available in your country")
-                {
-                    (MediaStatus::Blocked, region)
-                } else {
-                    (MediaStatus::Unlocked, region)
+            let code = body
+                .split_once(",2,1,200,\"")
+                .and_then(|(_, rest)| rest.get(..3))
+                .filter(|code| code.bytes().all(|b| b.is_ascii_uppercase()));
+            match code {
+                Some(iso3) if GEMINI_BLOCKED_ISO3.contains(&iso3) => {
+                    (MediaStatus::Blocked, Some(iso3.to_owned()))
                 }
-            } else if status == 403 {
-                (MediaStatus::Blocked, region)
+                Some(iso3) => (MediaStatus::Unlocked, Some(iso3.to_owned())),
+                None if status == 403 => (MediaStatus::Blocked, None),
+                None => (MediaStatus::Failed, None),
+            }
+        }
+        "prime" => {
+            if lower.contains("isservicerestricted") || status == 403 || status == 451 {
+                return (MediaStatus::Blocked, None);
+            }
+            let region = extract_quoted_field(body, "currentTerritory")
+                .filter(|v| v.len() == 2 && v.chars().all(|c| c.is_ascii_alphabetic()))
+                .map(str::to_ascii_uppercase);
+            match region {
+                Some(code) if (200..=299).contains(&status) => (MediaStatus::Unlocked, Some(code)),
+                _ => (MediaStatus::Failed, None),
+            }
+        }
+        "spotify" => {
+            if matches!(status, 403 | 451) || lower.contains("not available in your country") {
+                return (MediaStatus::Blocked, None);
+            }
+            let region = extract_quoted_field(body, "countryCode")
+                .filter(|v| v.len() == 2 && v.chars().all(|c| c.is_ascii_alphabetic()))
+                .map(str::to_ascii_uppercase);
+            if (200..=299).contains(&status) && region.is_some() {
+                (MediaStatus::Unlocked, region)
             } else {
                 (MediaStatus::Failed, region)
             }
         }
-        "steam" => {
-            let region = extract_region_marker(body, "steamCountry=");
-            if status == 200 {
-                (MediaStatus::Unlocked, region)
-            } else if status == 403 {
-                (MediaStatus::Blocked, region)
+        "copilot" => {
+            if matches!(status, 403 | 451) {
+                (MediaStatus::Blocked, None)
+            } else if status == 200 && body.contains("\"now\"") {
+                (MediaStatus::Unlocked, None)
             } else {
-                (MediaStatus::Failed, region)
+                (MediaStatus::Failed, None)
             }
         }
         _ => {
-            let region = extract_region_marker(body, "\"countryCode\":\"")
-                .or_else(|| extract_region_marker(body, "\"country\":\""));
+            let region = extract_quoted_field(body, "countryCode")
+                .or_else(|| extract_quoted_field(body, "country"))
+                .filter(|v| v.len() == 2 && v.chars().all(|c| c.is_ascii_alphabetic()))
+                .map(str::to_ascii_uppercase);
             match status {
                 200..=299 => {
-                    if body.contains("not available in your region")
-                        || body.contains("not available in your country")
-                        || body.contains("service is not available")
+                    if lower.contains("not available in your region")
+                        || lower.contains("not available in your country")
+                        || lower.contains("service is not available")
+                        || lower.contains("access denied")
                     {
                         (MediaStatus::Blocked, region)
                     } else {
@@ -331,6 +442,279 @@ fn classify_service(id: &str, status: u16, body: &str) -> (MediaStatus, Option<S
                 _ => (MediaStatus::Failed, region),
             }
         }
+    }
+}
+
+fn find_json_str<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    match value {
+        serde_json::Value::Object(map) => map
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| map.values().find_map(|v| find_json_str(v, key))),
+        serde_json::Value::Array(arr) => arr.iter().find_map(|v| find_json_str(v, key)),
+        _ => None,
+    }
+}
+
+fn find_json_bool(value: &serde_json::Value, key: &str) -> Option<bool> {
+    match value {
+        serde_json::Value::Object(map) => map
+            .get(key)
+            .and_then(serde_json::Value::as_bool)
+            .or_else(|| map.values().find_map(|v| find_json_bool(v, key))),
+        serde_json::Value::Array(arr) => arr.iter().find_map(|v| find_json_bool(v, key)),
+        _ => None,
+    }
+}
+
+fn probe_netflix(port: u16) -> Result<(MediaStatus, Option<String>), ureq::Error> {
+    let Some(no_redirect) = proxy_agent_with_redirects(port, 0) else {
+        return Ok((MediaStatus::Failed, None));
+    };
+    let s1 = no_redirect
+        .get("https://www.netflix.com/title/81280792")
+        .header("User-Agent", USER_AGENT)
+        .call()?
+        .status()
+        .as_u16();
+    let s2 = no_redirect
+        .get("https://www.netflix.com/title/70143836")
+        .header("User-Agent", USER_AGENT)
+        .call()?
+        .status()
+        .as_u16();
+    if s1 == 404 && s2 == 404 {
+        return Ok((MediaStatus::OriginalsOnly, None));
+    }
+    if s1 == 403 || s2 == 403 {
+        return Ok((MediaStatus::Blocked, None));
+    }
+    if matches!(s1, 200 | 301 | 302) || matches!(s2, 200 | 301 | 302) {
+        let region_resp = no_redirect
+            .get("https://www.netflix.com/title/80018499")
+            .header("User-Agent", USER_AGENT)
+            .call();
+        let region = region_resp.ok().map(|r| {
+            let loc = r
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
+            extract_netflix_location_region(loc.as_deref())
+        });
+        return Ok((MediaStatus::Unlocked, region));
+    }
+    Ok((MediaStatus::Failed, None))
+}
+
+fn probe_chatgpt(agent: &ureq::Agent) -> Result<(MediaStatus, Option<String>), ureq::Error> {
+    let trace_resp = agent
+        .get("https://chatgpt.com/cdn-cgi/trace")
+        .header("User-Agent", USER_AGENT)
+        .call()?;
+    let (trace_status, trace_body) = read_bounded_text(trace_resp, MAX_JSON_BYTES);
+    let loc = parse_cloudflare_trace_loc(&trace_body);
+    if trace_status == 403 {
+        return Ok((MediaStatus::Blocked, loc));
+    }
+    if let Some(code) = loc.as_deref()
+        && AI_BLOCKED_CODES.contains(&code)
+    {
+        return Ok((MediaStatus::Blocked, loc));
+    }
+    let comp_resp = agent
+        .get("https://api.openai.com/compliance/cookie_requirements")
+        .header("User-Agent", USER_AGENT)
+        .call()?;
+    let (comp_status, comp_body) = read_bounded_text(comp_resp, MAX_JSON_BYTES);
+    if comp_status == 403
+        || comp_body
+            .to_ascii_lowercase()
+            .contains("unsupported_country")
+    {
+        return Ok((MediaStatus::Blocked, loc));
+    }
+    if comp_status == 200 && loc.is_some() {
+        Ok((MediaStatus::Unlocked, loc))
+    } else {
+        Ok((MediaStatus::Failed, loc))
+    }
+}
+
+fn probe_disney(agent: &ureq::Agent) -> Result<(MediaStatus, Option<String>), ureq::Error> {
+    let dev_resp = agent
+        .post("https://disney.api.edge.bamgrid.com/devices")
+        .header("User-Agent", USER_AGENT)
+        .header("Authorization", DISNEY_AUTH_HEADER)
+        .send_json(serde_json::json!({
+            "deviceFamily": "browser",
+            "applicationRuntime": "chrome",
+            "deviceProfile": "windows",
+            "attributes": {}
+        }))?;
+    let (dev_status, dev_body) = read_bounded_text(dev_resp, MAX_JSON_BYTES);
+    if dev_status == 403 {
+        return Ok((MediaStatus::Blocked, None));
+    }
+    let Some(assertion) = serde_json::from_str::<serde_json::Value>(&dev_body)
+        .ok()
+        .and_then(|v| {
+            v.get("assertion")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+    else {
+        return Ok((MediaStatus::Failed, None));
+    };
+    let tok_resp = agent
+        .post("https://disney.api.edge.bamgrid.com/token")
+        .header("User-Agent", USER_AGENT)
+        .header("Authorization", DISNEY_AUTH_HEADER)
+        .send_form([
+            (
+                "grant_type",
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+            ),
+            ("latitude", "0"),
+            ("longitude", "0"),
+            ("platform", "browser"),
+            ("subject_token", assertion.as_str()),
+            (
+                "subject_token_type",
+                "urn:bamtech:params:oauth:token-type:device",
+            ),
+        ])?;
+    let (tok_status, tok_body) = read_bounded_text(tok_resp, MAX_JSON_BYTES);
+    if tok_status == 403
+        || tok_body.contains("forbidden-location")
+        || tok_body.contains("403 ERROR")
+    {
+        return Ok((MediaStatus::Blocked, None));
+    }
+    let Some(refresh_token) = serde_json::from_str::<serde_json::Value>(&tok_body)
+        .ok()
+        .and_then(|v| {
+            v.get("refresh_token")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+    else {
+        return Ok((MediaStatus::Failed, None));
+    };
+    let gql_resp = agent
+        .post("https://disney.api.edge.bamgrid.com/graph/v1/device/graphql")
+        .header("User-Agent", USER_AGENT)
+        .header("Authorization", DISNEY_AUTH_HEADER)
+        .send_json(serde_json::json!({
+            "query": "mutation refreshToken($input: RefreshTokenInput!) { refreshToken(refreshToken: $input) { activeSession { sessionId } } }",
+            "variables": { "input": { "refreshToken": refresh_token } }
+        }))?;
+    let (gql_status, gql_body) = read_bounded_text(gql_resp, MAX_JSON_BYTES);
+    if !(200..=299).contains(&gql_status) {
+        return Ok((MediaStatus::Failed, None));
+    }
+    let Ok(data) = serde_json::from_str::<serde_json::Value>(&gql_body) else {
+        return Ok((MediaStatus::Failed, None));
+    };
+    let Some(region) = find_json_str(&data, "countryCode").map(str::to_ascii_uppercase) else {
+        return Ok((MediaStatus::Blocked, None));
+    };
+    if region == "JP" {
+        return Ok((MediaStatus::Unlocked, Some(region)));
+    }
+    match find_json_bool(&data, "inSupportedLocation") {
+        Some(true) => Ok((MediaStatus::Unlocked, Some(region))),
+        Some(false) => Ok((MediaStatus::Blocked, Some(region))),
+        None => Ok((MediaStatus::Failed, Some(region))),
+    }
+}
+
+fn probe_dazn(agent: &ureq::Agent) -> Result<(MediaStatus, Option<String>), ureq::Error> {
+    let resp = agent
+        .post("https://startup.core.indazn.com/misl/v5/Startup")
+        .header("User-Agent", USER_AGENT)
+        .send_json(serde_json::json!({
+            "LandingPageKey": "generic",
+            "Languages": "en",
+            "Platform": "web",
+            "PlatformAttributes": {},
+            "Manufacturer": "",
+            "PromoCode": "",
+            "Version": "2"
+        }))?;
+    let (status, body) = read_bounded_text(resp, MAX_JSON_BYTES);
+    if matches!(status, 403 | 451) {
+        return Ok((MediaStatus::Blocked, None));
+    }
+    let Ok(data) = serde_json::from_str::<serde_json::Value>(&body) else {
+        return Ok((MediaStatus::Failed, None));
+    };
+    let region = find_json_str(&data, "GeolocatedCountry")
+        .filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(str::to_ascii_uppercase);
+    match find_json_bool(&data, "isAllowed") {
+        Some(true) => Ok((MediaStatus::Unlocked, region)),
+        Some(false) => Ok((MediaStatus::Blocked, region)),
+        None => Ok((MediaStatus::Failed, region)),
+    }
+}
+
+fn probe_tiktok(agent: &ureq::Agent) -> Result<(MediaStatus, Option<String>), ureq::Error> {
+    let trace_resp = agent
+        .get("https://www.tiktok.com/cdn-cgi/trace")
+        .header("User-Agent", USER_AGENT)
+        .call()?;
+    let (trace_status, trace_body) = read_bounded_text(trace_resp, MAX_JSON_BYTES);
+    let trace_loc = parse_cloudflare_trace_loc(&trace_body);
+    if matches!(trace_status, 403 | 451) || matches!(trace_loc.as_deref(), Some("CN" | "HK" | "MO"))
+    {
+        return Ok((MediaStatus::Blocked, trace_loc));
+    }
+    let home_resp = agent
+        .get("https://www.tiktok.com/")
+        .header("User-Agent", USER_AGENT)
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .call()?;
+    let (home_status, home_body) = read_bounded_text(home_resp, MAX_BODY_BYTES);
+    let lower = home_body.to_ascii_lowercase();
+    let region = extract_quoted_field(&home_body, "region")
+        .and_then(|v| v.split('-').next())
+        .filter(|v| v.len() == 2 && v.chars().all(|c| c.is_ascii_alphabetic()))
+        .map(str::to_ascii_uppercase)
+        .or(trace_loc);
+    if matches!(home_status, 403 | 451)
+        || [
+            "access denied",
+            "not available in your region",
+            "tiktok is not available",
+        ]
+        .iter()
+        .any(|m| lower.contains(m))
+    {
+        Ok((MediaStatus::Blocked, region))
+    } else if (200..=299).contains(&home_status) && region.is_some() {
+        Ok((MediaStatus::Unlocked, region))
+    } else {
+        Ok((MediaStatus::Failed, region))
+    }
+}
+
+fn probe_steam(agent: &ureq::Agent) -> Result<(MediaStatus, Option<String>), ureq::Error> {
+    let resp = agent
+        .get("https://store.steampowered.com/")
+        .header("User-Agent", USER_AGENT)
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .call()?;
+    let parsed = read_probe_response(resp, MAX_BODY_BYTES);
+    let region = extract_steam_cookie_region(&parsed.set_cookies);
+    if matches!(parsed.status, 403 | 451) {
+        Ok((MediaStatus::Blocked, region))
+    } else if parsed.status == 200
+        && (region.is_some() || parsed.body.to_ascii_lowercase().contains("steampowered"))
+    {
+        Ok((MediaStatus::Unlocked, region))
+    } else {
+        Ok((MediaStatus::Failed, region))
     }
 }
 
@@ -355,16 +739,27 @@ pub fn probe_service(port: u16, service_id: &str) -> MediaResult {
         };
     };
     let started = Instant::now();
-    match agent
-        .get(service.url)
-        .header("User-Agent", USER_AGENT)
-        .header("Accept-Language", "en-US,en;q=0.9")
-        .call()
-    {
-        Ok(response) => {
+    let outcome: Result<(MediaStatus, Option<String>), ureq::Error> = match service.id {
+        "netflix" => probe_netflix(port),
+        "chatgpt" => probe_chatgpt(&agent),
+        "disney" => probe_disney(&agent),
+        "dazn" => probe_dazn(&agent),
+        "tiktok" => probe_tiktok(&agent),
+        "steam" => probe_steam(&agent),
+        _ => agent
+            .get(service.url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .call()
+            .map(|response| {
+                let parsed = read_probe_response(response, MAX_BODY_BYTES);
+                let _ = parsed.location;
+                classify_service(service.id, parsed.status, &parsed.body)
+            }),
+    };
+    match outcome {
+        Ok((status, region)) => {
             let elapsed_ms = Some(started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32);
-            let (code, body) = read_bounded_text(response, MAX_BODY_BYTES);
-            let (status, region) = classify_service(service.id, code, &body);
             MediaResult {
                 id: service.id.to_owned(),
                 status,

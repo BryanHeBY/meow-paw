@@ -1611,6 +1611,7 @@ fn run(
     let mut rule_provider_update = rule_provider_refresh::Worker::new();
     let (probe_tx, probe_rx) = mpsc::channel();
     let (unlock_tx, unlock_rx) = mpsc::channel();
+    let (unlock_progress_tx, unlock_progress_rx) = mpsc::channel();
     let mut probe_inflight = false;
     let cancelled = || stop.load(Ordering::Acquire) || quit.load(Ordering::Acquire);
     loop {
@@ -1706,7 +1707,14 @@ fn run(
             Ok(Command::RunUnlock(epoch, job)) => {
                 let result = match &session {
                     Some(active) if epoch == generation && !cancelled() => {
-                        job.dispatch(active.controller.unlock_client(), unlock_tx.clone())
+                        let progress_tx = unlock_progress_tx.clone();
+                        job.dispatch_with_progress(
+                            active.controller.unlock_client(),
+                            unlock_tx.clone(),
+                            move |ticket, rows| {
+                                let _ = progress_tx.send((ticket, rows));
+                            },
+                        )
                     }
                     _ => Err(job.without_checks(unlock::Phase::Unavailable)),
                 };
@@ -2367,6 +2375,10 @@ fn run(
                     refresh_job = None;
                 }
             }
+        }
+
+        while let Ok((ticket, rows)) = unlock_progress_rx.try_recv() {
+            change(snapshot, |s| s.unlock.update_progress(&ticket, rows));
         }
 
         while let Ok(completion) = unlock_rx.try_recv() {

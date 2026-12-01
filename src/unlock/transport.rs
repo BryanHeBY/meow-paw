@@ -69,7 +69,7 @@ fn valid_label(label: &str) -> bool {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Ticket(Arc<AtomicBool>);
+pub(crate) struct Ticket(Arc<AtomicBool>);
 
 impl Ticket {
     fn cancel(&self) {
@@ -120,6 +120,17 @@ impl State {
         self.rows.clear();
     }
 
+    pub(crate) fn update_progress(&mut self, ticket: &Ticket, rows: Vec<Row>) {
+        if self.phase == Phase::Checking
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(&active.0, &ticket.0))
+        {
+            self.rows = rows;
+        }
+    }
+
     pub(crate) fn finish(&mut self, result: Completion) {
         if self
             .active
@@ -157,16 +168,31 @@ fn pending_rows(routes: &[Route]) -> Vec<Row> {
 }
 
 impl Job {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn dispatch(
         self,
         client: Client,
         sender: Sender<Completion>,
     ) -> Result<(), Completion> {
+        self.dispatch_with_progress(client, sender, |_, _| {})
+    }
+
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos", windows)),
+        allow(dead_code)
+    )]
+    pub(crate) fn dispatch_with_progress(
+        self,
+        client: Client,
+        sender: Sender<Completion>,
+        on_progress: impl Fn(Ticket, Vec<Row>) + Send + 'static,
+    ) -> Result<(), Completion> {
         let failure = self.without_checks(Phase::Unavailable);
         thread::Builder::new()
             .name("paw-unlock".into())
             .spawn(move || {
-                let _ = sender.send(self.run(&client));
+                let final_completion = self.run_with_progress(&client, &on_progress);
+                let _ = sender.send(final_completion);
             })
             .map(|_| ())
             .map_err(|_| failure)
@@ -180,7 +206,16 @@ impl Job {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     fn run(self, client: &Client) -> Completion {
+        self.run_with_progress(client, &|_, _| {})
+    }
+
+    fn run_with_progress(
+        self,
+        client: &Client,
+        on_progress: &impl Fn(Ticket, Vec<Row>),
+    ) -> Completion {
         if self.ticket.cancelled() {
             return self.without_checks(Phase::Cancelled);
         }
@@ -199,8 +234,8 @@ impl Job {
 
         let mut rows = pending_rows(&self.routes);
         let mut phase = Phase::Complete;
-        'routes: for (route, row) in self.routes.iter().zip(&mut rows) {
-            for (check, status) in CHECKS.into_iter().zip(&mut row.checks) {
+        'routes: for (route_idx, route) in self.routes.iter().enumerate() {
+            for (check_idx, check) in CHECKS.into_iter().enumerate() {
                 if self.ticket.cancelled() {
                     phase = Phase::Cancelled;
                     break 'routes;
@@ -211,9 +246,12 @@ impl Job {
                     break 'routes;
                 }
                 match result {
-                    Ok(value) => *status = value,
+                    Ok(value) => {
+                        rows[route_idx].checks[check_idx] = value;
+                        on_progress(self.ticket.clone(), rows.clone());
+                    }
                     Err(error) => {
-                        *status = match error {
+                        rows[route_idx].checks[check_idx] = match error {
                             RequestError::Timeout => Status::TimedOut,
                             RequestError::Invalid => Status::Failed,
                         };
