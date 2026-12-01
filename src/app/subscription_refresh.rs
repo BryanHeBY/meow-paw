@@ -243,6 +243,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(false)),
             quit: Arc::new(AtomicBool::new(false)),
             next_mixed_port: Arc::new(AtomicU16::new(0)),
+            probe_timeout_ms: Arc::new(std::sync::atomic::AtomicU32::new(2_000)),
             enhance: Arc::default(),
             worker: None,
         };

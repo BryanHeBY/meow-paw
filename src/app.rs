@@ -34,7 +34,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU16, Ordering},
+        atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread::{self, JoinHandle},
@@ -1040,12 +1040,14 @@ pub struct Desktop {
     stop: Arc<AtomicBool>,
     quit: Arc<AtomicBool>,
     next_mixed_port: Arc<AtomicU16>,
+    probe_timeout_ms: Arc<AtomicU32>,
     enhance: Arc<Mutex<crate::profile::enhance::EnhanceConfig>>,
     worker: Option<JoinHandle<()>>,
 }
 
 struct WorkerControl {
     next_mixed_port: Arc<AtomicU16>,
+    probe_timeout_ms: Arc<AtomicU32>,
     enhance: Arc<Mutex<crate::profile::enhance::EnhanceConfig>>,
     stop: Arc<AtomicBool>,
     quit: Arc<AtomicBool>,
@@ -1070,11 +1072,13 @@ impl Desktop {
         let stop = Arc::new(AtomicBool::new(false));
         let quit = Arc::new(AtomicBool::new(false));
         let next_mixed_port = Arc::new(AtomicU16::new(mixed_port));
+        let probe_timeout_ms = Arc::new(AtomicU32::new(2_000));
         let enhance = Arc::new(Mutex::new(crate::profile::enhance::EnhanceConfig::default()));
         let worker = {
             let snapshot = snapshot.clone();
             let control = WorkerControl {
                 next_mixed_port: Arc::clone(&next_mixed_port),
+                probe_timeout_ms: Arc::clone(&probe_timeout_ms),
                 enhance: Arc::clone(&enhance),
                 stop: Arc::clone(&stop),
                 quit: Arc::clone(&quit),
@@ -1092,6 +1096,7 @@ impl Desktop {
             stop,
             quit,
             next_mixed_port,
+            probe_timeout_ms,
             enhance,
             worker: Some(worker),
         })
@@ -1101,6 +1106,11 @@ impl Desktop {
         if let Ok(mut guard) = self.enhance.lock() {
             *guard = config;
         }
+    }
+
+    pub fn set_probe_timeout_ms(&self, timeout_ms: u32) {
+        self.probe_timeout_ms
+            .store(timeout_ms.clamp(500, 15_000), Ordering::Release);
     }
 
     /// Change the port for future starts without touching the running session.
@@ -1786,11 +1796,18 @@ fn run(
                             active.apply_profile(profile)?;
                             change(snapshot, |s| s.enhanced_active = false);
                         }
-                        Ok(if cancelled() {
+                        let updated_cfg = if cancelled() {
                             None
                         } else {
-                            active.controller.mode().ok()
-                        })
+                            active.controller.runtime_config().ok()
+                        };
+                        let mode = updated_cfg.as_ref().and_then(|c| c.mode).or_else(|| {
+                            (!cancelled())
+                                .then(|| active.controller.mode().ok())
+                                .flatten()
+                        });
+                        change(snapshot, |s| s.runtime_config = updated_cfg);
+                        Ok(mode)
                     },
                 ) {
                     telemetry.invalidate();
@@ -1810,11 +1827,16 @@ fn run(
                     );
                 }
             }
-            Ok(Command::PatchRuntimeConfig { epoch, patch }) => {
+            Ok(Command::PatchRuntimeConfig { epoch, mut patch }) => {
                 if epoch == generation
                     && !cancelled()
                     && let Some(active) = session.as_ref()
                 {
+                    if let Some(allow_lan) = patch.allow_lan
+                        && patch.bind_address.is_none()
+                    {
+                        patch.bind_address = Some(if allow_lan { "*" } else { "127.0.0.1" }.into());
+                    }
                     match active.controller.patch_runtime_config(&patch) {
                         Ok(()) => {
                             let updated = active.controller.runtime_config().ok();
@@ -2012,15 +2034,23 @@ fn run(
                         change(snapshot, |s| s.diagnostics = profile.diagnostics());
                         active.apply_profile(&profile)
                     });
-                let mode = if result.is_ok() && !cancelled() {
-                    active.controller.mode().ok()
+                let runtime_config = if result.is_ok() && !cancelled() {
+                    active.controller.runtime_config().ok()
                 } else {
                     None
                 };
+                let mode = runtime_config.as_ref().and_then(|c| c.mode).or_else(|| {
+                    if result.is_ok() && !cancelled() {
+                        active.controller.mode().ok()
+                    } else {
+                        None
+                    }
+                });
                 let ok = result.is_ok();
                 change(snapshot, |s| {
                     if ok {
                         s.enhanced_active = enhanced_flag;
+                        s.runtime_config = runtime_config;
                     }
                     finish_apply(s, reservation, path, mode, result);
                 });
@@ -2180,6 +2210,7 @@ fn run(
                     let controller = active.controller.clone();
                     let tx = probe_tx.clone();
                     let requested = target.clone();
+                    let timeout_ms = control.probe_timeout_ms.load(Ordering::Acquire);
                     s.probes.begin(url.clone(), target.clone());
                     s.probe_busy = true;
                     probe_inflight = true;
@@ -2187,7 +2218,12 @@ fn run(
                         .name("paw-proxy-probe".into())
                         .spawn(move || {
                             let status = controller
-                                .delay(&requested.origin, &requested.name, &url)
+                                .delay_with_timeout(
+                                    &requested.origin,
+                                    &requested.name,
+                                    &url,
+                                    timeout_ms,
+                                )
                                 .ok()
                                 .filter(|ms| *ms > 0)
                                 .map_or(ProxyProbeStatus::Unavailable, ProxyProbeStatus::Measured);
@@ -2422,11 +2458,17 @@ fn run(
                         let tx = probe_tx.clone();
                         let requested = target.clone();
                         let request_url = url.clone();
+                        let timeout_ms = control.probe_timeout_ms.load(Ordering::Acquire);
                         if thread::Builder::new()
                             .name("paw-group-probe".into())
                             .spawn(move || {
                                 let status = controller
-                                    .delay(&requested.origin, &requested.name, &request_url)
+                                    .delay_with_timeout(
+                                        &requested.origin,
+                                        &requested.name,
+                                        &request_url,
+                                        timeout_ms,
+                                    )
                                     .ok()
                                     .filter(|ms| *ms > 0)
                                     .map_or(
@@ -2887,6 +2929,8 @@ fn clear_telemetry(snapshot: &Mutex<Snapshot>, generation: u64, engine: EngineSt
         s.memory = None;
         s.core_version = None;
         s.started_at = None;
+        s.enhanced_active = false;
+        s.runtime_config = None;
         s.traffic_history = TrafficHistory::default();
         s.last_update = None;
     });
@@ -3040,6 +3084,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(false)),
             quit: Arc::new(AtomicBool::new(false)),
             next_mixed_port: Arc::new(AtomicU16::new(0)),
+            probe_timeout_ms: Arc::new(AtomicU32::new(2_000)),
             enhance: Arc::default(),
             worker: None,
         };
@@ -4108,6 +4153,7 @@ mod tests {
             stop: Arc::new(AtomicBool::new(false)),
             quit: Arc::new(AtomicBool::new(false)),
             next_mixed_port: Arc::new(AtomicU16::new(0)),
+            probe_timeout_ms: Arc::new(AtomicU32::new(2_000)),
             enhance: Arc::default(),
             worker: None,
         };

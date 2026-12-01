@@ -82,7 +82,7 @@ fn main() {
             Some("--fixture-proxies") => proxy_fixture = true,
             _ => {
                 eprintln!(
-                    "Usage: meow-paw [--profile FILE] [--mixed-port PORT] [--start | --no-start] [--page PAGE] [--locale LOCALE] [--no-preferences] [--no-tray] [--dark-preview]"
+                    "Usage: meow-paw [--profile FILE] [--mixed-port PORT] [--start | --no-start] [--page PAGE] [--locale LOCALE] [--silent] [--no-preferences] [--no-tray] [--dark-preview]"
                 );
                 std::process::exit(2);
             }
@@ -151,31 +151,41 @@ fn main() {
             cx.set_global(tray::SettingsSignals(Arc::clone(signals)));
         }
         let initial_tray = tray.clone();
-        let (_handle, paw) = gpui_kit::open_window(window_options(cx), cx, move |window, cx| {
-            window.set_window_title(locale.message(Message::AppTitle));
-            let paw = view::open(
-                binary,
-                profile,
-                (page, locale),
-                start,
-                (prefs, warning),
-                window,
-                cx,
-            );
-            paw.update(cx, |paw, cx| paw.set_dark_preview(dark_preview, cx));
-            install_close_guard(window, cx, &paw, initial_tray);
-            #[cfg(feature = "visual-test")]
-            if proxy_fixture {
-                view::seed_proxy_fixture(&paw, cx);
-            }
-            paw
-        })
+        let (_handle, paw) = gpui_kit::open_window(
+            window_options_with_show(cx, !silent_launch),
+            cx,
+            move |window, cx| {
+                window.set_window_title(locale.message(Message::AppTitle));
+                let paw = view::open(
+                    binary,
+                    profile,
+                    (page, locale),
+                    start,
+                    (prefs, warning),
+                    window,
+                    cx,
+                );
+                paw.update(cx, |paw, cx| paw.set_dark_preview(dark_preview, cx));
+                install_close_guard(window, cx, &paw, initial_tray);
+                #[cfg(feature = "visual-test")]
+                if proxy_fixture {
+                    view::seed_proxy_fixture(&paw, cx);
+                }
+                paw
+            },
+        )
         .expect("could not open Meow Paw");
-        if !silent_launch {
+        let initial_visible = if silent_launch {
+            // Keep Paw alive in tray mode without showing a window on screen;
+            // tray activation opens a fresh visible window cleanly on all platforms.
+            let _ = _handle.update(cx, |_, window, _| window.remove_window());
+            None
+        } else {
             cx.activate(true);
-        }
+            Some(_handle)
+        };
         if let Some(tray) = tray {
-            retain_when_tray_is_ready(_handle, paw, tray, cx);
+            retain_when_tray_is_ready(initial_visible, silent_launch, paw, tray, cx);
         }
         #[cfg(feature = "visual-test")]
         if let Some(path) = screenshot {
@@ -247,10 +257,16 @@ fn engine_beside(exe: &std::path::Path) -> Option<PathBuf> {
 }
 
 fn window_options(cx: &mut App) -> WindowOptions {
+    window_options_with_show(cx, true)
+}
+
+fn window_options_with_show(cx: &mut App, show: bool) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(1120.), px(738.)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(640.), px(480.))),
+        focus: show,
+        show,
         ..Default::default()
     }
 }
@@ -335,19 +351,26 @@ fn update_pending_destination(
 }
 
 fn retain_when_tray_is_ready(
-    initial: AnyWindowHandle,
+    initial: Option<AnyWindowHandle>,
+    silent_launch: bool,
     paw: gpui_kit::Entity<view::Paw>,
     signals: Arc<tray::Signals>,
     cx: &mut App,
 ) {
-    let visible = Rc::new(Cell::new(Some(initial)));
+    let visible = Rc::new(Cell::new(initial));
     let closed = visible.clone();
     let observer = cx.on_window_closed(move |_, id| {
         if closed.get().is_some_and(|handle| handle.window_id() == id) {
             closed.set(None);
         }
     });
-    let mut retry_reopen = Instant::now();
+    // Give the tray backend a brief startup window during silent launch before
+    // falling back to showing the main window if no tray host is available.
+    let mut retry_reopen = if silent_launch {
+        Instant::now() + Duration::from_secs(3)
+    } else {
+        Instant::now()
+    };
     let mut observed_tray = None;
     let mut pending_destination = None;
     cx.spawn(async move |cx| {

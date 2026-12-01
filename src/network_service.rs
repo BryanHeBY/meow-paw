@@ -40,14 +40,37 @@ impl NetworkAdvancedPrefs {
     }
 }
 
+fn parse_ipv4_cidr(entry: &str) -> Option<(Ipv4Addr, Ipv4Addr)> {
+    let (addr_str, prefix_str) = entry.split_once('/')?;
+    let addr: Ipv4Addr = addr_str.parse().ok()?;
+    let prefix: u32 = prefix_str.parse().ok()?;
+    if prefix > 32 {
+        return None;
+    }
+    let mask_bits = if prefix == 0 {
+        0u32
+    } else {
+        !0u32 << (32 - prefix)
+    };
+    let mask = Ipv4Addr::from(mask_bits);
+    let net = Ipv4Addr::from(u32::from(addr) & mask_bits);
+    Some((net, mask))
+}
+
 pub fn generate_pac_script(port: u16, bypass: &[String]) -> String {
     let checks: Vec<String> = bypass
         .iter()
         .map(|raw| raw.trim())
         .filter(|entry| !entry.is_empty() && !entry.chars().any(char::is_control))
         .map(|entry| {
-            let escaped = entry.replace('\\', "\\\\").replace('"', "\\\"");
-            format!("    if (shExpMatch(host, \"{escaped}\")) return \"DIRECT\";")
+            if let Some((net, mask)) = parse_ipv4_cidr(entry) {
+                format!("    if (isInNet(host, \"{net}\", \"{mask}\")) return \"DIRECT\";")
+            } else if entry.parse::<std::net::Ipv6Addr>().is_ok() {
+                format!("    if (host === \"{entry}\") return \"DIRECT\";")
+            } else {
+                let escaped = entry.replace('\\', "\\\\").replace('"', "\\\"");
+                format!("    if (shExpMatch(host, \"{escaped}\")) return \"DIRECT\";")
+            }
         })
         .collect();
     let bypass_block = checks.join("\n");
@@ -180,11 +203,21 @@ mod tests {
 
     #[test]
     fn generates_loopback_pac_with_bypass_entries() {
-        let pac = generate_pac_script(7890, &["localhost".into(), "10.*".into()]);
+        let pac = generate_pac_script(
+            7890,
+            &[
+                "localhost".into(),
+                "10.*".into(),
+                "192.168.0.0/16".into(),
+                "::1".into(),
+            ],
+        );
         assert!(pac.contains("FindProxyForURL"));
         assert!(pac.contains("PROXY 127.0.0.1:7890; DIRECT"));
         assert!(pac.contains("shExpMatch(host, \"localhost\")"));
         assert!(pac.contains("shExpMatch(host, \"10.*\")"));
+        assert!(pac.contains("isInNet(host, \"192.168.0.0\", \"255.255.0.0\")"));
+        assert!(pac.contains("host === \"::1\""));
     }
 
     #[test]

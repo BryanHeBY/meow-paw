@@ -153,6 +153,10 @@ impl Paw {
                     self.probe_url.update(cx, |input, cx| {
                         input.set_value(effective, window, cx);
                     });
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                    if let Some(desktop) = &self.desktop {
+                        desktop.set_probe_timeout_ms(timeout);
+                    }
                     Ok(Message::DefaultProbeSaved)
                 } else {
                     Err(Message::DefaultProbeInvalid)

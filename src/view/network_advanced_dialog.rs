@@ -23,8 +23,6 @@ struct NetworkAdvancedPanel {
     owner: Entity<Paw>,
     tab: NetTab,
     bypass_input: Entity<TextareaState>,
-    proxy_guard: bool,
-    pac_enabled: bool,
     inspection: ServiceInspection,
 }
 
@@ -52,10 +50,11 @@ impl NetworkAdvancedPanel {
             .filter(|line| !line.is_empty())
             .map(str::to_owned)
             .collect();
+        let existing = self.owner.read(cx).preferences.network_advanced().clone();
         let next = NetworkAdvancedPrefs {
             bypass,
-            proxy_guard: self.proxy_guard,
-            pac_enabled: self.pac_enabled,
+            proxy_guard: existing.proxy_guard,
+            pac_enabled: existing.pac_enabled,
         };
         self.owner.update(cx, |paw, cx| {
             let res = paw
@@ -357,26 +356,6 @@ impl Render for NetworkAdvancedPanel {
                     .gap_2()
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(locale.message(Message::NetAdvProxyGuard)),
-                            )
-                            .child(
-                                Switch::new("net-proxy-guard")
-                                    .checked(self.proxy_guard)
-                                    .on_change(cx.listener(|this, next: &bool, _, cx| {
-                                        this.proxy_guard = *next;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(palette.muted))
@@ -576,8 +555,6 @@ impl Paw {
                 owner,
                 tab: NetTab::Runtime,
                 bypass_input,
-                proxy_guard: prefs.proxy_guard,
-                pac_enabled: prefs.pac_enabled,
                 inspection,
             }
         });

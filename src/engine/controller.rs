@@ -312,6 +312,8 @@ pub struct RuntimeConfig {
 pub struct RuntimeConfigPatch {
     #[serde(rename = "allow-lan", skip_serializing_if = "Option::is_none")]
     pub allow_lan: Option<bool>,
+    #[serde(rename = "bind-address", skip_serializing_if = "Option::is_none")]
+    pub bind_address: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipv6: Option<bool>,
     #[serde(rename = "log-level", skip_serializing_if = "Option::is_none")]
@@ -359,11 +361,28 @@ impl Controller {
     }
 
     fn get<T: DeserializeOwned>(&self, url: Url) -> Result<T, ControllerError> {
+        self.get_with_timeout(url, None)
+    }
+
+    fn get_with_timeout<T: DeserializeOwned>(
+        &self,
+        url: Url,
+        timeout: Option<Duration>,
+    ) -> Result<T, ControllerError> {
         let mut request = self.agent.get(url.as_str());
         if !self.secret.is_empty() {
             request = request.header("Authorization", format!("Bearer {}", self.secret));
         }
-        let mut response = request.call().map_err(http_error)?;
+        let mut response = if let Some(timeout) = timeout {
+            request
+                .config()
+                .timeout_global(Some(timeout))
+                .build()
+                .call()
+                .map_err(http_error)?
+        } else {
+            request.call().map_err(http_error)?
+        };
         if response.status().as_u16() != 200 {
             return Err(ControllerError::Status(response.status().as_u16()));
         }
@@ -511,10 +530,22 @@ impl Controller {
     }
 
     pub fn delay(&self, origin: &Origin, name: &str, probe: &Url) -> Result<u32, ControllerError> {
+        self.delay_with_timeout(origin, name, probe, 2000)
+    }
+
+    pub fn delay_with_timeout(
+        &self,
+        origin: &Origin,
+        name: &str,
+        probe: &Url,
+        timeout_ms: u32,
+    ) -> Result<u32, ControllerError> {
         #[derive(Deserialize)]
         struct Delay {
             delay: u32,
         }
+        let clamped_ms = timeout_ms.clamp(500, 15_000);
+        let timeout_str = clamped_ms.to_string();
         let mut url = match origin {
             Origin::Local => self.endpoint(&["proxies", name, "delay"]),
             Origin::Provider(provider) => {
@@ -523,8 +554,12 @@ impl Controller {
         };
         url.query_pairs_mut()
             .append_pair("url", probe.as_str())
-            .append_pair("timeout", "2000");
-        Ok(self.get::<Delay>(url)?.delay)
+            .append_pair("timeout", &timeout_str);
+        // Allow extra headroom beyond the controller probe timeout so longer probes are not cut off early.
+        let http_timeout = Duration::from_millis(u64::from(clamped_ms) + 1_500);
+        Ok(self
+            .get_with_timeout::<Delay>(url, Some(http_timeout))?
+            .delay)
     }
 
     pub fn mode(&self) -> Result<RoutingMode, ControllerError> {

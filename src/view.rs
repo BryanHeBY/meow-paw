@@ -1505,6 +1505,7 @@ pub fn open(
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(desktop) = &paw.desktop {
             desktop.set_enhance_config(paw.preferences.enhance_config().clone());
+            desktop.set_probe_timeout_ms(paw.preferences.default_probe_timeout_ms());
         }
         paw.load_subscription_metadata(cx);
         paw.start_subscription_scheduler(cx);
@@ -2773,6 +2774,7 @@ impl Paw {
             match desktop {
                 Ok(desktop) => {
                     desktop.set_enhance_config(self.preferences.enhance_config().clone());
+                    desktop.set_probe_timeout_ms(self.preferences.default_probe_timeout_ms());
                     self.desktop = Some(desktop);
                     self.remember_selection(true, &path);
                     self.binary = Some(path);

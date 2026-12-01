@@ -449,6 +449,7 @@ impl Paw {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(desktop) = &self.desktop {
             desktop.set_enhance_config(self.preferences.enhance_config().clone());
+            desktop.set_probe_timeout_ms(self.preferences.default_probe_timeout_ms());
         }
         self.media_unlock =
             pages::unlock::MediaUnlockState::from_saved(self.preferences.unlock_media_results());
