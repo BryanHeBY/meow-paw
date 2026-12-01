@@ -1,4 +1,4 @@
-use super::{connection_transport, destination_label, route_matches};
+use super::{connection_transport, destination_label, page_search::Pattern};
 use meow_paw::{
     engine::controller::Connection,
     i18n::{Locale, Message},
@@ -98,29 +98,27 @@ fn labels(c: &Connection) -> (String, String) {
     )
 }
 
-fn matches_labels(c: &Connection, destination: &str, route: &str, query: &str) -> bool {
-    route_matches(destination, query)
-        || route_matches(route, query)
-        || route_matches(&c.rule, query)
-        || route_matches(&c.metadata.process, query)
-        || route_matches(&c.metadata.process_path, query)
-        || route_matches(
-            connection_transport(c.metadata.network.as_deref(), ""),
-            query,
-        )
+fn matches_labels(c: &Connection, destination: &str, route: &str, pattern: &Pattern) -> bool {
+    [
+        destination,
+        route,
+        &c.rule,
+        &c.metadata.process,
+        &c.metadata.process_path,
+        connection_transport(c.metadata.network.as_deref(), ""),
+    ]
+    .into_iter()
+    .any(|label| !label.is_empty() && pattern.matches(label))
 }
 
-pub(super) fn matches_connection(c: &Connection, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
-    }
+pub(super) fn matches_connection(c: &Connection, pattern: &Pattern) -> bool {
     let (destination, route) = labels(c);
-    matches_labels(c, &destination, &route, query)
+    matches_labels(c, &destination, &route, pattern)
 }
 
 pub(super) fn matching_connections<'a>(
     connections: impl Iterator<Item = &'a Connection>,
-    query: &str,
+    pattern: &Pattern,
     order: ConnectionOrder,
     protocol: ConnectionProtocol,
 ) -> Vec<ConnectionListRow<'a>> {
@@ -129,7 +127,7 @@ pub(super) fn matching_connections<'a>(
         .filter_map(|(index, connection)| {
             let (destination, route) = labels(connection);
             (protocol.matches(connection)
-                && matches_labels(connection, &destination, &route, query))
+                && matches_labels(connection, &destination, &route, pattern))
             .then_some(ConnectionListRow {
                 index,
                 connection,
@@ -192,10 +190,15 @@ mod tests {
             row("unspecified", "", None, None),
         ];
         let indices = |order| {
-            matching_connections(sample.iter(), "", order, ConnectionProtocol::All)
-                .into_iter()
-                .map(|row| row.index)
-                .collect::<Vec<_>>()
+            matching_connections(
+                sample.iter(),
+                &Pattern::plain(""),
+                order,
+                ConnectionProtocol::All,
+            )
+            .into_iter()
+            .map(|row| row.index)
+            .collect::<Vec<_>>()
         };
         assert_eq!(indices(ConnectionOrder::Original), [0, 1, 2, 3]);
         assert_eq!(indices(ConnectionOrder::Destination), [1, 2, 0, 3]);
@@ -203,7 +206,7 @@ mod tests {
 
         let filtered = matching_connections(
             sample.iter(),
-            "alpha",
+            &Pattern::plain("alpha"),
             ConnectionOrder::Destination,
             ConnectionProtocol::All,
         );
@@ -226,7 +229,7 @@ mod tests {
         ];
         let mut rows = matching_connections(
             sample.iter(),
-            "match",
+            &Pattern::plain("match"),
             ConnectionOrder::LiveRate,
             ConnectionProtocol::All,
         );
@@ -255,9 +258,18 @@ mod tests {
             r#"{"id":"unknown","metadata":{"process":null,"processPath":null}}"#,
         )
         .unwrap();
-        assert!(matches_connection(&attributed, "mediaplayer"));
-        assert!(matches_connection(&attributed, "player.app"));
-        assert!(!matches_connection(&not_attributed, "player"));
+        assert!(matches_connection(
+            &attributed,
+            &Pattern::plain("mediaplayer")
+        ));
+        assert!(matches_connection(
+            &attributed,
+            &Pattern::plain("player.app")
+        ));
+        assert!(!matches_connection(
+            &not_attributed,
+            &Pattern::plain("player")
+        ));
     }
 
     #[test]
@@ -283,7 +295,7 @@ mod tests {
         {
             let rows = &sample[..];
             let indices = |query, protocol, order| {
-                matching_connections(rows.iter(), query, order, protocol)
+                matching_connections(rows.iter(), &Pattern::plain(query), order, protocol)
                     .iter()
                     .map(|row| row.index)
                     .collect::<Vec<_>>()
@@ -330,7 +342,7 @@ mod tests {
         ];
         let ordered = matching_connections(
             sample.iter(),
-            "",
+            &Pattern::plain(""),
             ConnectionOrder::TotalData,
             ConnectionProtocol::All,
         );

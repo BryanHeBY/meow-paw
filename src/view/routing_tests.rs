@@ -38,7 +38,9 @@ struct Connections(Entity<Paw>);
 impl Render for Connections {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.0.update(cx, |paw, cx| {
-            paw.connections(window.viewport_size().width, cx)
+            let mut tools = super::PageTools::default();
+            let body = paw.connections(window.viewport_size().width, &mut tools, cx);
+            div().children(tools.toolbar).child(body)
         });
         div().size_full().tab_group().child(rows)
     }
@@ -149,7 +151,7 @@ fn proxy_panel_preserves_settings_and_does_not_refresh_or_probe(cx: &mut TestApp
         let test_settings = "proxy-probe-settings-toggle";
         assert_eq!(
             window.find(test_settings).label().unwrap(),
-            "Set latency test URL"
+            "Latency test settings"
         );
         assert!(!paw.read(cx).proxy_probe_settings_open);
         window.click(test_settings, cx);
@@ -591,6 +593,10 @@ fn proxy_group_actions_align_across_states_and_apply_locally(cx: &mut TestAppCon
         window.render_frame(cx);
         assert!(paw.read(cx).group_route_tools["Work"].open == Some(GroupRouteField::Url));
         assert!(paw.read(cx).snapshot.group_probe.is_none());
+        // A missing test URL should open the group editor instead of making a request.
+        let global_url = paw.read(cx).probe_url.clone();
+        global_url.update(cx, |input, cx| input.set_value("", window, cx));
+        window.render_frame(cx);
         window.click("group-compare:Daily Proxy", cx);
         window.render_frame(cx);
         assert!(paw.read(cx).group_route_tools["Daily Proxy"].open == Some(GroupRouteField::Url));
@@ -1225,7 +1231,7 @@ fn connection_row_fences_delayed_apply_and_pointer_closes_once(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn routing_segments_are_focusable_and_activate_without_a_controller(cx: &mut TestAppContext) {
+fn routing_segments_are_focusable_and_inert_without_a_controller(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for locale in [Locale::En, Locale::ZhCn] {
         let holder = Rc::new(RefCell::new(None));
@@ -1241,6 +1247,7 @@ fn routing_segments_are_focusable_and_activate_without_a_controller(cx: &mut Tes
                 cx,
             );
             paw.update(cx, |paw, _| {
+                paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
                 paw.snapshot.mode = Some(RoutingMode::Direct);
                 paw.error = Some("sentinel".into());
             });
@@ -1289,11 +1296,10 @@ fn routing_segments_are_focusable_and_activate_without_a_controller(cx: &mut Tes
                 assert_eq!(window.focused(cx).as_ref(), Some(&focuses[index]));
                 window.press(key, cx);
             });
-            ui.update(|_, cx| assert_eq!(paw.read(cx).error, None));
-            paw.update(ui, |paw, _| paw.error = Some("sentinel".into()));
+            ui.update(|_, cx| assert_eq!(paw.read(cx).error.as_deref(), Some("sentinel")));
         }
         ui.update(|window, cx| window.click(("routing-mode", 0usize), cx));
-        ui.update(|_, cx| assert_eq!(paw.read(cx).error, None));
+        ui.update(|_, cx| assert_eq!(paw.read(cx).error.as_deref(), Some("sentinel")));
     }
 }
 
@@ -1335,7 +1341,8 @@ fn routing_keyboard_activates_once_and_selected_segments_are_inert(cx: &mut Test
                 !matches!(snapshot.engine, EngineStatus::Error(_)),
                 "{snapshot:?}"
             );
-            snapshot.mode == Some(RoutingMode::Direct)
+            super::home_dashboard::mode_receipt(&snapshot)
+                .is_some_and(|(_, _, mode)| mode == RoutingMode::Direct)
         });
         let snapshot = desktop.snapshot();
         let holder = Rc::new(RefCell::new(None));
@@ -1422,7 +1429,10 @@ fn routing_keyboard_activates_once_and_selected_segments_are_inert(cx: &mut Test
         }
         wait_for(|| {
             ui.update(|_, cx| {
-                paw.read(cx).desktop.as_ref().unwrap().snapshot().mode == Some(target)
+                super::home_dashboard::mode_receipt(
+                    &paw.read(cx).desktop.as_ref().unwrap().snapshot(),
+                )
+                .is_some_and(|(_, _, mode)| mode == target)
             })
         });
         paw.update(ui, |paw, cx| {
@@ -1995,7 +2005,10 @@ fn logs_severity_and_search_share_a_responsive_filter_row(cx: &mut TestAppContex
             let error = window.find(("log-level-filter", 4usize)).bounds();
             let filter = window.find("logs-filter-field").bounds();
             assert!(filter.size.width >= px(130.), "{width}px: {filter:?}");
-            assert!(error.origin.x + error.size.width <= filter.origin.x);
+            assert!(
+                error.origin.x + error.size.width <= filter.origin.x,
+                "{width}px: {error:?} {filter:?}"
+            );
             assert!(error.origin.y <= filter.origin.y + px(6.));
             assert!(filter.origin.y <= error.origin.y + px(6.));
 
@@ -2161,17 +2174,20 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
     });
     let paw = holder.borrow_mut().take().unwrap();
 
-    for width in [1120., 760.] {
+    for width in [1120., 760., 640.] {
         ui.simulate_resize(size(px(width), px(738.)));
         ui.update(|window, cx| {
             paw.update(cx, |paw, cx| {
                 paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
                 paw.snapshot.rules = Some(
-                    vec![Rule {
-                        kind: "Domain".into(),
-                        payload: "fixture.example".into(),
-                        proxy: "DIRECT".into(),
-                    }]
+                    vec![
+                        Rule {
+                            kind: "Domain".into(),
+                            payload: "fixture.example".into(),
+                            proxy: "DIRECT".into(),
+                        };
+                        100
+                    ]
                     .into(),
                 );
                 paw.rule_sets_open = false;
@@ -2187,20 +2203,26 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
                 Some(Locale::En.message(Message::RulePayloadFilter)),
             );
             let refresh = window.find("refresh-rules").bounds();
-            assert!(sets.origin.x + sets.size.width <= filter.origin.x);
-            assert!(filter.origin.x + filter.size.width <= refresh.origin.x);
-            assert!(
-                filter.size.width >= px(128.),
-                "{width}px: filter {filter:?}, sets {sets:?}, refresh {refresh:?}"
-            );
-            let filter_center = filter.origin.y + filter.size.height / 2.;
-            let refresh_center = refresh.origin.y + refresh.size.height / 2.;
-            assert!(
-                filter_center <= refresh_center + px(12.)
-                    && refresh_center <= filter_center + px(12.),
-                "{width}px: filter {filter:?}, refresh {refresh:?}",
-            );
+            let header = window.find("page-header").bounds();
+            let toolbar = window.find("page-toolbar").bounds();
+            assert!(header.contains(&refresh.center()));
+            assert!(toolbar.contains(&sets.center()) && toolbar.contains(&filter.center()));
+            assert!(filter.size.width >= px(128.));
             assert!(refresh.origin.x + refresh.size.width <= px(width));
+            assert!(filter.origin.x + filter.size.width <= px(width));
+            assert!(window.try_find("page-scroll-top").is_none());
+            window.scroll(
+                ("paw-page", Page::Rules as usize),
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-560.))),
+                cx,
+            );
+            window.render_frame(cx);
+            assert!(paw.read(cx).active_page_scroll().offset().y < px(-120.));
+            assert_eq!(window.find("rules-payload-search").bounds(), filter);
+            assert_eq!(window.find("refresh-rules").bounds(), refresh);
+            window.click("page-scroll-top", cx);
+            window.render_frame(cx);
+            assert_eq!(paw.read(cx).active_page_scroll().offset().y, px(0.));
 
             window.press("ctrl-f", cx);
             window.render_frame(cx);
@@ -2220,6 +2242,7 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
             window.render_frame(cx);
             assert_eq!(input.read(cx).value().as_ref(), "missing");
             assert!(window.try_find("rules-payload-search").is_some());
+            input.update(cx, |input, cx| input.set_value("", window, cx));
         });
     }
 }
@@ -2240,6 +2263,9 @@ fn compact_proxy_toolbar_search_opens_clears_and_restores_focus(cx: &mut TestApp
             cx,
         );
         super::seed_proxy_fixture(&paw, cx);
+        paw.update(cx, |paw, _| {
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 }
+        });
         *holder2.borrow_mut() = Some(paw.clone());
         gpui_kit::base::Root::new(paw, window, cx)
     });

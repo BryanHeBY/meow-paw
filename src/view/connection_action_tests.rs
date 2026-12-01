@@ -18,7 +18,9 @@ struct ConnectionRows(Entity<Paw>);
 impl Render for ConnectionRows {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.0.update(cx, |paw, cx| {
-            paw.connections(window.viewport_size().width, cx)
+            let mut tools = super::PageTools::default();
+            let body = paw.connections(window.viewport_size().width, &mut tools, cx);
+            div().children(tools.toolbar).child(body)
         });
         div().size_full().tab_group().child(rows)
     }

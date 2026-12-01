@@ -2,7 +2,7 @@ use crate::preferences::{LanguagePreference, Preferences, ThemePreference};
 use gpui_kit::base::{Button as SemanticButton, Disableable, Selectable, TestTextExt};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use gpui_kit::component::Sizable;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -31,6 +31,9 @@ mod home_routes;
 #[cfg(any(target_os = "linux", windows))]
 use crate::preferences::ProxyOrder;
 mod local_yaml_import;
+mod page_search;
+mod page_shell;
+use page_shell::PageTools;
 mod profile_editor;
 mod profiles_layout;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -71,7 +74,7 @@ const FAINT: u32 = LIGHT.muted;
 const BLUE: u32 = LIGHT.accent;
 const GREEN: u32 = LIGHT.good;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
     Overview,
     Proxies,
@@ -144,7 +147,7 @@ impl Page {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn page_filter_rendered(
     page: Page,
     snapshot: &meow_paw::app::Snapshot,
@@ -154,8 +157,8 @@ fn page_filter_rendered(
     use meow_paw::app::EngineStatus;
     let running = matches!(snapshot.engine, EngineStatus::Running { .. });
     match page {
-        Page::Profiles => true,
-        Page::Proxies => snapshot.inventory.is_some(),
+        Page::Profiles | Page::Settings => true,
+        Page::Proxies => cfg!(any(target_os = "linux", windows)) && snapshot.inventory.is_some(),
         Page::Rules => running && !rule_sets_open && snapshot.rules.is_some(),
         Page::Connections => running && (closed_connections_open || snapshot.connections.is_some()),
         Page::Logs => snapshot.logs.is_some(),
@@ -342,11 +345,6 @@ fn provider_date(timestamp: i64) -> Option<String> {
         date.month() as u8,
         date.day()
     ))
-}
-
-// Only the card title is searchable; callers supply no paths or metadata fields.
-fn profile_name_matches(name: &str, query: &str) -> bool {
-    name.to_lowercase().contains(&query.trim().to_lowercase())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -661,9 +659,10 @@ pub struct Paw {
     system_appearance: WindowAppearance,
     theme_save_failed: bool,
     theme_choice_focus: [FocusHandle; 3],
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     _page_filter_shortcut: Subscription,
     page: Page,
+    body_scroll: [ScrollHandle; Page::ALL.len()],
     locale: Locale,
     profile: Option<PathBuf>,
     binary: Option<PathBuf>,
@@ -741,6 +740,7 @@ pub struct Paw {
     settings_query: Entity<InputState>,
     _settings_query_changes: Subscription,
     rule_page: usize,
+    page_search: HashMap<Page, page_search::Search>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rule_sets_open: bool,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -869,7 +869,7 @@ fn subscribe_probe_url(input: &Entity<InputState>, cx: &mut Context<Paw>) -> Sub
     })
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn register_page_filter_shortcut(
     paw: WeakEntity<Paw>,
     window: &Window,
@@ -887,12 +887,14 @@ fn register_page_filter_shortcut(
         let handled = match event.keystroke.key.as_str() {
             "f" if modifiers
                 == (Modifiers {
-                    control: true,
+                    control: !cfg!(target_os = "macos"),
+                    platform: cfg!(target_os = "macos"),
                     ..Modifiers::default()
                 }) =>
             {
                 paw.update(cx, |paw, cx| paw.focus_page_filter(window, cx))
             }
+            #[cfg(any(target_os = "linux", windows))]
             "escape" if modifiers == Modifiers::default() => {
                 paw.update(cx, |paw, cx| paw.dismiss_proxy_search_shortcut(window, cx))
             }
@@ -1036,6 +1038,9 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
                     }
                 }
             }
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        {
             state._page_filter_shortcut =
                 register_page_filter_shortcut(cx.weak_entity(), window, cx);
         }
@@ -1112,9 +1117,10 @@ pub fn open(
             system_appearance: window.appearance(),
             theme_save_failed: false,
             theme_choice_focus: std::array::from_fn(|_| cx.focus_handle()),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             _page_filter_shortcut: register_page_filter_shortcut(cx.weak_entity(), window, cx),
             page,
+            body_scroll: Default::default(),
             locale,
             profile,
             #[cfg(any(
@@ -1238,6 +1244,7 @@ pub fn open(
             _settings_query_changes: subscribe_search(&settings_query, cx),
             settings_query,
             rule_page: 0,
+            page_search: HashMap::new(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rule_sets_open: false,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1660,7 +1667,7 @@ impl Paw {
         }
     }
 
-    fn rules(&self, width: Pixels, cx: &mut Context<Self>) -> Div {
+    fn rules(&self, width: Pixels, tools: &mut PageTools, cx: &mut Context<Self>) -> Div {
         let palette = self.content_palette();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot) {
@@ -1720,13 +1727,26 @@ impl Paw {
                         .child(rule_sets_tab),
                 );
             if self.rule_sets_open {
-                return page.child(actions).child(self.rule_sets(cx));
+                tools.toolbar = Some(actions.into_any_element());
+                return page.child(self.rule_sets(cx));
             }
             return match &self.snapshot.rules {
                 Some(rules) => {
                     const PAGE_SIZE: usize = 100;
                     let value = self.rule_filter.read(cx).value();
-                    let results = meow_paw::rule_inspection::matching_rules(rules, &value);
+                    let pattern = self.search_pattern(Page::Rules, &value);
+                    let results = match &pattern {
+                        page_search::Pattern::Plain(_) => {
+                            meow_paw::rule_inspection::matching_rules(rules, &value)
+                        }
+                        page_search::Pattern::Advanced(regex) => rules
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, rule)| regex.is_match(&rule.payload))
+                            .map(|(index, rule)| (index + 1, rule))
+                            .collect(),
+                        page_search::Pattern::Invalid => Vec::new(),
+                    };
                     let (current, start, end) = meow_paw::rule_inspection::page_bounds(
                         results.len(),
                         self.rule_page,
@@ -1739,21 +1759,21 @@ impl Paw {
                         .min_w_0()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .id("rules-payload-search")
-                                .test_support()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&self.rule_filter).cleanable(true)),
-                        )
+                        .child(page_shell::search_field(
+                            "rules-payload-search",
+                            &self.rule_filter,
+                        ))
+                        .child(page_search::options_menu(self, Page::Rules, cx))
                         .child(chip(
                             self.locale.rule_match_count(results.len(), rules.len()),
                             palette.accent,
                             palette.accent_fill,
                         ));
-                    let toolbar = actions.child(filter).child(button);
-                    let table = if results.is_empty() {
+                    tools.actions = Some(button.into_any_element());
+                    tools.toolbar = Some(actions.child(filter).into_any_element());
+                    let table = if matches!(pattern, page_search::Pattern::Invalid) {
+                        page_search::invalid_message(self.locale, self.content_palette())
+                    } else if results.is_empty() {
                         let (title, detail) = rule_empty_copy(rules.len());
                         empty_state::themed_panel(
                             palette,
@@ -1863,19 +1883,21 @@ impl Paw {
                                 .border_color(rgb(palette.line))
                             }))
                     };
-                    page.child(toolbar).child(table)
+                    page.child(table)
                 }
-                None => page.child(actions.justify_between().child(button)).child(
-                    empty_state::themed_panel(
+                None => {
+                    tools.actions = Some(button.into_any_element());
+                    tools.toolbar = Some(actions.into_any_element());
+                    page.child(empty_state::themed_panel(
                         palette,
                         EmptyArt::Unavailable,
                         self.locale.message(Message::NoRuleSnapshot),
                         self.locale.message(Message::RefreshRulesDetail),
-                    ),
-                ),
+                    ))
+                }
             };
         }
-        let _ = (width, cx);
+        let _ = (width, tools, cx);
         self.telemetry_placeholder(Message::NoRunningSession, Message::StartToViewRules)
     }
 
@@ -2015,7 +2037,7 @@ impl Paw {
         }
     }
 
-    fn logs(&self, viewport: Pixels, cx: &mut Context<Self>) -> Div {
+    fn logs(&self, viewport: Pixels, tools: &mut PageTools, cx: &mut Context<Self>) -> Div {
         let palette = self.content_palette();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot)
@@ -2023,7 +2045,26 @@ impl Paw {
         {
             let entries = self.log_review.entries(|| history.recent());
             let query = self.log_filter.read(cx).value();
-            let visible = self.log_review.visible(&entries, &query, self.log_level);
+            let pattern = self.search_pattern(Page::Logs, &query);
+            let visible = match &pattern {
+                page_search::Pattern::Plain(_) => {
+                    self.log_review.visible(&entries, &query, self.log_level)
+                }
+                page_search::Pattern::Advanced(regex) => {
+                    let mut found: Vec<_> = entries
+                        .iter()
+                        .filter(|entry| {
+                            self.log_level.matches(&entry.level)
+                                && regex.is_match(&log_row_text(entry))
+                        })
+                        .collect();
+                    if self.log_review.order == LogOrder::OldestFirst {
+                        found.reverse();
+                    }
+                    found
+                }
+                page_search::Pattern::Invalid => Vec::new(),
+            };
             let paused = self.log_review.paused.is_some();
             let guidance = log_stream_guidance(history.state(), self.locale);
             let retry_context = self.snapshot.clone();
@@ -2103,25 +2144,20 @@ impl Paw {
                 }
                 cx.notify();
             }));
+            tools.actions = Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(pause)
+                    .child(order)
+                    .child(clear)
+                    .into_any_element(),
+            );
             let panel = div()
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(chip(
-                            self.locale.visible_log_count(visible.len(), entries.len()),
-                            palette.accent,
-                            palette.accent_fill,
-                        ))
-                        .child(pause)
-                        .child(order)
-                        .child(clear),
-                )
                 .when(paused, |panel| {
                     panel.child(
                         div()
@@ -2137,7 +2173,7 @@ impl Paw {
                     history.state() == meow_paw::app::LogStreamState::Unavailable,
                     |panel| panel.child(retry),
                 );
-            let level_filters = div().flex().flex_wrap().gap_2().children(
+            let level_filters = div().flex().flex_wrap().gap_1().children(
                 LogLevelFilter::ALL
                     .into_iter()
                     .enumerate()
@@ -2150,7 +2186,7 @@ impl Paw {
                             cx,
                         )
                         .toggled(selected)
-                        .px_3()
+                        .px_2()
                         .py_1()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.log_level = level;
@@ -2158,23 +2194,40 @@ impl Paw {
                         }))
                     }),
             );
-            let panel = panel.child(
+            tools.toolbar = Some(
                 div()
                     .id("log-filters-toolbar")
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap_2()
+                    .child(level_filters)
                     .child(
                         div()
-                            .id("logs-filter-field")
-                            .test_support()
+                            .flex()
                             .flex_1()
-                            .min_w(px(132.))
-                            .child(Input::new(&self.log_filter).cleanable(true)),
+                            .min_w(px(175.))
+                            .items_center()
+                            .gap_1()
+                            .when(viewport < px(740.), |row| {
+                                row.flex_basis(gpui_kit::relative(1.))
+                            })
+                            .child(page_shell::search_field(
+                                "logs-filter-field",
+                                &self.log_filter,
+                            ))
+                            .child(page_search::options_menu(self, Page::Logs, cx)),
                     )
-                    .child(level_filters),
+                    .child(chip(
+                        self.locale.visible_log_count(visible.len(), entries.len()),
+                        palette.accent,
+                        palette.accent_fill,
+                    ))
+                    .into_any_element(),
             );
+            if matches!(pattern, page_search::Pattern::Invalid) {
+                return panel.child(page_search::invalid_message(self.locale, palette));
+            }
             if entries.is_empty() && (paused || guidance.is_none()) {
                 return panel.child(empty_state::themed_panel(
                     palette,
@@ -2216,8 +2269,12 @@ impl Paw {
                         "debug" => palette.muted,
                         _ => palette.accent,
                     };
-                    let [time_matches, level_matches, message_matches] =
-                        log_match_ranges(entry, &query);
+                    let [time_matches, level_matches, message_matches] = match &pattern {
+                        page_search::Pattern::Advanced(regex) => {
+                            page_search::log_highlights(regex, entry)
+                        }
+                        _ => log_match_ranges(entry, &query),
+                    };
                     let metadata = div()
                         .id(("log-entry-metadata", index))
                         .test_support()
@@ -2278,7 +2335,7 @@ impl Paw {
                 }),
             ));
         }
-        let _ = (viewport, cx);
+        let _ = (viewport, tools, cx);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot) {
             return empty_state::themed_panel(
@@ -2970,7 +3027,12 @@ impl Paw {
         }
     }
 
-    fn profiles(&self, layout: profiles_layout::Layout, cx: &mut Context<Self>) -> Div {
+    fn profiles(
+        &self,
+        layout: profiles_layout::Layout,
+        tools: &mut PageTools,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let palette = self.content_palette();
         let browse = secondary_button(
             palette,
@@ -3037,7 +3099,9 @@ impl Paw {
                         .id("profiles-filter-field")
                         .cleanable(true),
                 ),
-            );
+            )
+            .child(page_search::options_menu(self, Page::Profiles, cx));
+        let pattern = self.search_pattern(Page::Profiles, &self.profile_filter.read(cx).value());
         let toolbar = profiles_layout::toolbar()
             .id("profiles-toolbar")
             .test_support()
@@ -3050,7 +3114,12 @@ impl Paw {
                     .child(source_actions)
                     .child(filter),
             )
+            .when(
+                matches!(pattern, page_search::Pattern::Invalid),
+                |toolbar| toolbar.child(page_search::invalid_message(self.locale, palette)),
+            )
             .children(self.local_yaml_import_panel(cx));
+        tools.toolbar = Some(toolbar.into_any_element());
         let selected = self.profile.as_ref();
         let mut profiles = self.preferences.profiles().iter().collect::<Vec<_>>();
         if let Some(path) = selected
@@ -3067,7 +3136,6 @@ impl Paw {
             .flex()
             .flex_col()
             .gap_3()
-            .child(toolbar)
             .children(self.file_picker_status(file_picker::Kind::Profile))
             .children(self.local_profile_editor_panel(cx))
             .children(self.subscription_batch_summary(cx));
@@ -3217,14 +3285,14 @@ impl Paw {
                 ),
             ));
         } else {
-            let query = self.profile_filter.read(cx).value();
             let total = profiles.len();
             let mut matching = 0;
             let profiles = profiles
                 .into_iter()
                 .filter_map(|profile| {
                     let name = self.profiles_display_name(profile);
-                    let matches = profile_name_matches(&name, &query);
+                    // Match only the displayed card title, never file paths or metadata.
+                    let matches = pattern.matches(&name);
                     matching += usize::from(matches);
                     profile_card_visible(
                         matches,
@@ -3237,7 +3305,9 @@ impl Paw {
                     .then_some((profile, name))
                 })
                 .collect::<Vec<_>>();
-            if profile_list_state(total, matching) == ProfileListState::NoMatches {
+            if !matches!(pattern, page_search::Pattern::Invalid)
+                && profile_list_state(total, matching) == ProfileListState::NoMatches
+            {
                 page = page.child(
                     div().id("profiles-no-matches").test_support().child(
                         empty_state::themed_panel(
@@ -4609,6 +4679,7 @@ impl Paw {
         cx: &mut Context<Self>,
         navigator: &mut Option<Div>,
         header_tools: &mut Option<Div>,
+        tools: &mut PageTools,
     ) -> Div {
         let palette = self.content_palette();
         #[cfg(any(target_os = "linux", windows))]
@@ -4616,7 +4687,8 @@ impl Paw {
         #[cfg(any(target_os = "linux", windows))]
         if let Some(inventory) = self.snapshot.inventory.as_ref() {
             let value = self.search.read(cx).value();
-            let query = value.trim().to_lowercase();
+            let query = value.trim();
+            let pattern = self.search_pattern(Page::Proxies, &value);
             let mut count = 0;
             let mut group_anchors = Vec::new();
             let columns = route_columns(window.viewport_size().width);
@@ -4651,10 +4723,10 @@ impl Paw {
                 .filter_map(|(name, group)| {
                     let all = unique_route_members(group.all.as_deref().unwrap_or_default());
                     let route_count = all.len();
-                    let show_all = route_matches(name, &query);
+                    let show_all = pattern.matches(name);
                     let mut members: Vec<_> = all
                         .into_iter()
-                        .filter(|(_, member)| show_all || route_matches(member, &query))
+                        .filter(|(_, member)| show_all || pattern.matches(member))
                         .collect();
                     if !show_all && members.is_empty() {
                         return None;
@@ -5330,13 +5402,16 @@ impl Paw {
                 )
                 .children(jump_menu),
             );
+            if self.proxy_search_open || !query.is_empty() {
+                tools.toolbar = Some(
+                    self.proxy_search_row(count, !query.is_empty(), cx)
+                        .into_any_element(),
+                );
+            }
             let page = div()
                 .flex()
                 .flex_col()
                 .gap_3()
-                .when(self.proxy_search_open || !query.is_empty(), |page| {
-                    page.child(self.proxy_search_row(count, !query.is_empty(), cx))
-                })
                 .when_some(self.snapshot.refreshing_provider.as_ref(), |page, name| {
                     page.child(div().text_sm().text_color(rgb(palette.muted)).child(format!(
                         "{} {name}",
@@ -5354,7 +5429,9 @@ impl Paw {
                     ))
                 })
                 .when(self.proxy_probe_settings_open, |page| page.child(probe_settings()));
-            return if self.snapshot.apply_pending() {
+            return if matches!(pattern, page_search::Pattern::Invalid) {
+                page.child(page_search::invalid_message(self.locale, palette))
+            } else if self.snapshot.apply_pending() {
                 page.child(proxy_apply_pending(palette, self.locale))
             } else if proxy_direct_active(&self.snapshot) {
                 page.child(direct_proxy_explanation(palette, self.locale))
@@ -5395,7 +5472,7 @@ impl Paw {
         if let Some(page) = self.macos_proxy_routes(cx) {
             return page;
         }
-        let _ = (window, cx, navigator, header_tools);
+        let _ = (window, cx, navigator, header_tools, tools);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if self.snapshot.apply_pending() {
             return proxy_apply_pending(palette, self.locale);
@@ -5451,14 +5528,10 @@ impl Paw {
                             .as_ref()
                             .and_then(|rows| rows.get(index))
                     };
-                    let query = self
-                        .connection_filter
-                        .read(cx)
-                        .value()
-                        .trim()
-                        .to_lowercase();
+                    let value = self.connection_filter.read(cx).value();
+                    let pattern = self.search_pattern(Page::Connections, &value);
                     row.is_some_and(|row| {
-                        self.connection_protocol.matches(row) && matches_connection(row, &query)
+                        self.connection_protocol.matches(row) && matches_connection(row, &pattern)
                     })
                 });
         if !visible {
@@ -5467,7 +5540,7 @@ impl Paw {
         }
     }
 
-    fn connections(&self, viewport: Pixels, cx: &mut Context<Self>) -> Div {
+    fn connections(&self, viewport: Pixels, tools: &mut PageTools, cx: &mut Context<Self>) -> Div {
         let palette = self.content_palette();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot) {
@@ -5538,21 +5611,21 @@ impl Paw {
             } else if let Some(list) = &self.snapshot.connections {
                 list.iter().map(|row| (None, row)).collect()
             } else {
-                return page
-                    .child(toolbar.child(tabs))
-                    .child(empty_state::themed_panel(
-                        palette,
-                        EmptyArt::Unavailable,
-                        self.locale.message(Message::LiveConnectionsUnavailable),
-                        self.locale
-                            .message(Message::LiveConnectionsUnavailableDetail),
-                    ));
+                tools.toolbar = Some(toolbar.child(tabs).into_any_element());
+                return page.child(empty_state::themed_panel(
+                    palette,
+                    EmptyArt::Unavailable,
+                    self.locale.message(Message::LiveConnectionsUnavailable),
+                    self.locale
+                        .message(Message::LiveConnectionsUnavailableDetail),
+                ));
             };
             let value = self.connection_filter.read(cx).value();
-            let query = value.trim().to_lowercase();
+            let query = value.trim();
+            let pattern = self.search_pattern(Page::Connections, &value);
             let mut results = matching_connections(
                 rows.iter().map(|(_, row)| *row),
-                &query,
+                &pattern,
                 self.connection_order,
                 self.connection_protocol,
             );
@@ -5608,14 +5681,11 @@ impl Paw {
                 .items_center()
                 .gap_2()
                 .child(tabs)
-                .child(
-                    div()
-                        .id("connections-filter-field")
-                        .test_support()
-                        .flex_1()
-                        .min_w(px(132.))
-                        .child(Input::new(&self.connection_filter).cleanable(true)),
-                );
+                .child(page_shell::search_field(
+                    "connections-filter-field",
+                    &self.connection_filter,
+                ))
+                .child(page_search::options_menu(self, Page::Connections, cx));
             let filter_actions = div()
                 .flex()
                 .flex_shrink_0()
@@ -5644,7 +5714,7 @@ impl Paw {
                         ))
                     },
                 )
-                .children(self.matching_close_action(&query, &results, cx));
+                .children(self.matching_close_action(query, &results, cx));
             let layout = connection_table::Layout::for_viewport(viewport).with_palette(palette);
             let selected_index = self.connection_detail.as_ref().and_then(|selection| {
                 detail_row_index(selection, &self.snapshot, self.closed_connections_open)
@@ -5655,7 +5725,9 @@ impl Paw {
                 .and_then(|selection| {
                     detail_row_index(selection, &self.snapshot, self.closed_connections_open)
                 });
-            let table = if results.is_empty() {
+            let table = if matches!(pattern, page_search::Pattern::Invalid) {
+                page_search::invalid_message(self.locale, palette)
+            } else if results.is_empty() {
                 let (title, detail) =
                     connection_empty_messages(self.closed_connections_open, rows.len());
                 empty_state::themed_panel(
@@ -5769,8 +5841,8 @@ impl Paw {
                         item
                     }))
             };
+            tools.toolbar = Some(toolbar.into_any_element());
             return page
-                .child(toolbar)
                 .children(
                     self.matching_close_panel(cx)
                         .map(|panel| div().child(panel)),
@@ -5784,7 +5856,7 @@ impl Paw {
                 })
                 .child(table);
         }
-        let _ = (viewport, cx);
+        let _ = (viewport, tools, cx);
         self.telemetry_placeholder(
             Message::NoActiveConnections,
             Message::StartToViewConnections,
@@ -6608,12 +6680,6 @@ impl Paw {
             .flex()
             .flex_col()
             .gap_3()
-            .child(
-                div()
-                    .id("settings-search")
-                    .test_support()
-                    .child(Input::new(&self.settings_query).cleanable(true)),
-            )
             .when(no_matches, |page| {
                 page.child(
                     themed_card(palette)
@@ -7089,33 +7155,59 @@ impl Render for Paw {
         }
         let mut proxy_navigator = None;
         let mut proxy_header_tools = None;
+        let mut tools = PageTools::default();
         let body = match self.page {
             Page::Overview => self.overview(
                 home_dashboard::Layout::from_viewport(window.viewport_size().width, sidebar),
                 cx,
             ),
-            Page::Proxies => {
-                self.proxies(window, cx, &mut proxy_navigator, &mut proxy_header_tools)
-            }
+            Page::Proxies => self.proxies(
+                window,
+                cx,
+                &mut proxy_navigator,
+                &mut proxy_header_tools,
+                &mut tools,
+            ),
             Page::Profiles => self.profiles(
                 profiles_layout::Layout::from_viewport(window.viewport_size().width, sidebar),
+                &mut tools,
                 cx,
             ),
-            Page::Connections => self.connections(window.viewport_size().width, cx),
-            Page::Rules => self.rules(window.viewport_size().width, cx),
-            Page::Logs => self.logs(window.viewport_size().width, cx),
+            Page::Connections => self.connections(window.viewport_size().width, &mut tools, cx),
+            Page::Rules => self.rules(window.viewport_size().width, &mut tools, cx),
+            Page::Logs => self.logs(window.viewport_size().width, &mut tools, cx),
             Page::Unlock => self.unlock(cx),
-            Page::Settings => self.settings(window.viewport_size().width >= px(960.), cx),
+            Page::Settings => {
+                tools.actions = Some(
+                    page_shell::search_field("settings-search", &self.settings_query)
+                        .max_w(px(300.))
+                        .into_any_element(),
+                );
+                self.settings(window.viewport_size().width >= px(960.), cx)
+            }
         };
         let pane = div()
             .id(("paw-page", self.page as usize))
             .test_support()
             .bg(rgb(content.canvas))
             .text_color(rgb(content.text));
-        #[cfg(any(target_os = "linux", windows))]
-        let pane = pane.when(self.page == Page::Proxies, |pane| {
-            pane.track_scroll(&self.proxy_group_scroll)
-        });
+        if self.page == Page::Proxies {
+            tools.actions = Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(self.proxy_header(cx))
+                    .children(proxy_header_tools)
+                    .into_any_element(),
+            );
+        }
+        let scroll = self.active_page_scroll().clone();
+        let top_button = page_shell::scroll_top(&scroll, self.locale, chrome, cx);
+        let dense = matches!(
+            self.page,
+            Page::Proxies | Page::Connections | Page::Rules | Page::Logs
+        );
         div()
             .id(("paw-dark-chrome", usize::from(chrome == DARK)))
             .test_support()
@@ -7131,37 +7223,17 @@ impl Render for Paw {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .h(px(65.))
-                            .flex_shrink_0()
-                            .bg(rgb(chrome.chrome))
-                            .border_b_1()
-                            .border_color(rgb(chrome.line))
-                            .px_5()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(self.locale.message(self.page.message())),
-                            )
-                            .child(if self.page == Page::Proxies {
-                                div()
-                                    .flex()
-                                    .flex_shrink_0()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(self.proxy_header(cx))
-                                    .children(proxy_header_tools)
-                            } else {
-                                self.session_header_status()
-                            }),
+                    .child(page_shell::header(
+                        self.locale.message(self.page.message()),
+                        chrome,
+                        tools
+                            .actions
+                            .unwrap_or_else(|| self.session_header_status().into_any_element()),
+                    ))
+                    .children(
+                        tools
+                            .toolbar
+                            .map(|toolbar| page_shell::toolbar(toolbar, content)),
                     )
                     .child(
                         div()
@@ -7170,41 +7242,57 @@ impl Render for Paw {
                             .min_h_0()
                             .min_w_0()
                             .child(
-                                pane.flex_1()
-                                    .min_h_0()
+                                div()
+                                    .flex_1()
                                     .min_w_0()
-                                    .overflow_y_scroll()
-                                    .p_4()
-                                    .when(
-                                        self.page == Page::Proxies && !compact_proxy_layout,
-                                        |pane| {
-                                            // The 32 px jump rail already separates the card
-                                            // edge from its hit targets. Keep their full size.
-                                            pane.pl_3().pr(if proxy_navigator.is_some() {
-                                                px(4.)
-                                            } else {
-                                                px(12.)
-                                            })
-                                        },
-                                    )
-                                    .children(self.page_issue_banner(cx))
-                                    .when_some(self.preference_warning.as_ref(), |pane, warning| {
-                                        pane.child(
-                                            div()
-                                                .p_3()
-                                                .mb_3()
-                                                .rounded_md()
-                                                .bg(rgb(content.warn_fill))
-                                                .text_color(rgb(content.warn))
-                                                .child(warning.clone()),
-                                        )
-                                    })
+                                    .relative()
+                                    .flex()
                                     .child(
-                                        div()
-                                            .id(("paw-dark-content", usize::from(content == DARK)))
-                                            .test_support()
-                                            .child(body),
-                                    ),
+                                        pane.flex_1()
+                                            .track_scroll(&scroll)
+                                            .min_h_0()
+                                            .min_w_0()
+                                            .overflow_y_scroll()
+                                            .p_4()
+                                            .when(dense, |pane| pane.p_2())
+                                            .when(
+                                                self.page == Page::Proxies && !compact_proxy_layout,
+                                                |pane| {
+                                                    // The 32 px jump rail already separates the card
+                                                    // edge from its hit targets. Keep their full size.
+                                                    pane.pl_3().pr(if proxy_navigator.is_some() {
+                                                        px(4.)
+                                                    } else {
+                                                        px(12.)
+                                                    })
+                                                },
+                                            )
+                                            .children(self.page_issue_banner(cx))
+                                            .when_some(
+                                                self.preference_warning.as_ref(),
+                                                |pane, warning| {
+                                                    pane.child(
+                                                        div()
+                                                            .p_3()
+                                                            .mb_3()
+                                                            .rounded_md()
+                                                            .bg(rgb(content.warn_fill))
+                                                            .text_color(rgb(content.warn))
+                                                            .child(warning.clone()),
+                                                    )
+                                                },
+                                            )
+                                            .child(
+                                                div()
+                                                    .id((
+                                                        "paw-dark-content",
+                                                        usize::from(content == DARK),
+                                                    ))
+                                                    .test_support()
+                                                    .child(body),
+                                            ),
+                                    )
+                                    .children(top_button),
                             )
                             .children(proxy_navigator),
                     ),
@@ -7212,7 +7300,7 @@ impl Render for Paw {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Paw {
     fn focus_page_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !page_filter_rendered(
@@ -7239,25 +7327,31 @@ impl Paw {
                 &self.connection_filter,
                 &self.log_filter,
                 &self.probe_url,
+                &self.settings_query,
                 &self.subscription_name,
             ]
             .iter()
             .any(|input| input.focus_handle(cx).is_focused(window))
-            || self.group_route_tools.values().any(|tools| {
-                [tools.url.as_ref(), tools.filter.as_ref()]
-                    .into_iter()
-                    .flatten()
-                    .any(|field| field.input.focus_handle(cx).is_focused(window))
-            })
         {
             return false;
         }
+        #[cfg(any(target_os = "linux", windows))]
+        if self.group_route_tools.values().any(|tools| {
+            [tools.url.as_ref(), tools.filter.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|field| field.input.focus_handle(cx).is_focused(window))
+        }) {
+            return false;
+        }
         let input = match self.page {
+            #[cfg(any(target_os = "linux", windows))]
             Page::Proxies => {
                 self.open_proxy_search(window, cx);
                 return true;
             }
             Page::Profiles => &self.profile_filter,
+            Page::Settings => &self.settings_query,
             Page::Rules => &self.rule_filter,
             Page::Connections => &self.connection_filter,
             Page::Logs => &self.log_filter,
@@ -8230,7 +8324,7 @@ fn sort_route_members(
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(target_os = "linux", windows))]
 fn route_matches(name: &str, normalized_query: &str) -> bool {
     normalized_query.is_empty() || name.to_lowercase().contains(normalized_query)
 }
@@ -8687,7 +8781,7 @@ mod tests {
         for page in Page::ALL {
             assert_eq!(
                 visible(page, &snapshot, false, false),
-                page == Page::Profiles
+                matches!(page, Page::Profiles | Page::Settings)
             );
         }
         snapshot.inventory = Some(Arc::new(Inventory::default()));
@@ -8708,7 +8802,7 @@ mod tests {
         assert!(!visible(Page::Connections, &snapshot, false, false));
         assert!(visible(Page::Connections, &snapshot, false, true));
         assert!(visible(Page::Profiles, &snapshot, false, false));
-        for page in [Page::Overview, Page::Unlock, Page::Settings] {
+        for page in [Page::Overview, Page::Unlock] {
             assert!(!visible(page, &snapshot, false, false));
         }
     }
@@ -8738,7 +8832,7 @@ mod tests {
     fn profile_filter_uses_only_displayed_names_and_preserves_editors() {
         use super::{
             Locale, ProfileListState, SubscriptionMetadata, local_profile_display_name,
-            profile_card_visible, profile_list_state, profile_name_matches,
+            page_search::Pattern, profile_card_visible, profile_list_state,
             subscription_display_name,
         };
         use std::path::Path;
@@ -8759,7 +8853,7 @@ mod tests {
         let count = |query| {
             names
                 .iter()
-                .filter(|name| profile_name_matches(name, query))
+                .filter(|name| Pattern::plain(query).matches(name))
                 .count()
         };
         assert_eq!(count(""), 4);
@@ -9508,6 +9602,7 @@ mod tests {
     #[test]
     #[cfg(any(target_os = "linux", windows))]
     fn connection_filter_matches_destination_route_rule_and_transport_for_any_pane() {
+        use super::page_search::Pattern;
         use super::{
             ConnectionOrder, ConnectionProtocol, matches_connection, matching_connections,
         };
@@ -9540,7 +9635,7 @@ mod tests {
         let search = |query| {
             matching_connections(
                 rows.iter(),
-                query,
+                &Pattern::plain(query),
                 ConnectionOrder::Original,
                 ConnectionProtocol::All,
             )
@@ -9549,20 +9644,20 @@ mod tests {
             let results = search(query);
             assert_eq!(results.len(), 1);
             assert_eq!(results[0].index, 0);
-            assert!(matches_connection(&rows[0], query));
+            assert!(matches_connection(&rows[0], &Pattern::plain(query)));
         }
         for query in ["[2001:db8::1]:80", "udp"] {
             assert_eq!(search(query)[0].index, 1);
-            assert!(matches_connection(&rows[1], query));
+            assert!(matches_connection(&rows[1], &Pattern::plain(query)));
         }
         assert!(search("192.0.2.1").is_empty());
         assert!(search("missing").is_empty());
         assert_eq!(search("").len(), 2);
         let mut invalid = rows[1].clone();
         invalid.metadata.network = Some("UDP\nsecret".into());
-        assert!(!matches_connection(&invalid, "udp"));
+        assert!(!matches_connection(&invalid, &Pattern::plain("udp")));
         invalid.metadata.network = None;
-        assert!(!matches_connection(&invalid, "unknown"));
+        assert!(!matches_connection(&invalid, &Pattern::plain("unknown")));
     }
 
     #[test]

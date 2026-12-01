@@ -5,35 +5,41 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) struct MatchingReview {
-    query: String,
-    protocol: ConnectionProtocol,
+    scope: MatchingScope,
     command: CloseMatching,
     destinations: Vec<String>,
 }
 
-fn matching_scope_is_current(
-    active: bool,
-    query: &str,
+#[derive(Clone)]
+struct MatchingScope {
+    query: String,
     protocol: ConnectionProtocol,
-    reviewed_query: &str,
-    reviewed_protocol: ConnectionProtocol,
-) -> bool {
-    active && !query.is_empty() && query == reviewed_query && protocol == reviewed_protocol
+    options: page_search::Options,
+}
+
+impl MatchingScope {
+    fn is_current(
+        &self,
+        active: bool,
+        query: &str,
+        protocol: ConnectionProtocol,
+        options: page_search::Options,
+    ) -> bool {
+        active
+            && !query.is_empty()
+            && query == self.query
+            && protocol == self.protocol
+            && options == self.options
+    }
 }
 
 impl Paw {
     fn can_confirm_matching(&self, review: &MatchingReview, cx: &App) -> bool {
-        matching_scope_is_current(
+        review.scope.is_current(
             self.page == Page::Connections && !self.closed_connections_open && !self.quit_pending(),
-            &self
-                .connection_filter
-                .read(cx)
-                .value()
-                .trim()
-                .to_lowercase(),
+            self.connection_filter.read(cx).value().trim(),
             self.connection_protocol,
-            &review.query,
-            review.protocol,
+            self.search_options(Page::Connections),
         ) && self
             .snapshot
             .can_confirm_matching_connections(&review.command)
@@ -75,8 +81,11 @@ impl Paw {
             .review_matching_connections(results.iter().map(|row| row.connection));
         let pending = self.snapshot.close_matching == Some(CloseMatchingProgress::Running);
         let review = command.map(|command| MatchingReview {
-            query: query.to_owned(),
-            protocol: self.connection_protocol,
+            scope: MatchingScope {
+                query: query.to_owned(),
+                protocol: self.connection_protocol,
+                options: self.search_options(Page::Connections),
+            },
             command,
             destinations: results.iter().map(|row| row.destination.clone()).collect(),
         });
@@ -244,18 +253,150 @@ impl Paw {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConnectionProtocol, matching_scope_is_current};
+    use super::{ConnectionProtocol, MatchingScope};
 
     #[test]
     fn review_scope_requires_same_active_nonblank_query_and_protocol() {
-        let current = |active, query, protocol| {
-            matching_scope_is_current(active, query, protocol, "example", ConnectionProtocol::Tcp)
+        let scope = MatchingScope {
+            query: "example".into(),
+            protocol: ConnectionProtocol::Tcp,
+            options: Default::default(),
         };
+        let current =
+            |active, query, protocol| scope.is_current(active, query, protocol, Default::default());
+        assert!(!current(true, "EXAMPLE", ConnectionProtocol::Tcp));
         assert!(current(true, "example", ConnectionProtocol::Tcp));
         assert!(!current(false, "example", ConnectionProtocol::Tcp));
         assert!(!current(true, "", ConnectionProtocol::Tcp));
         assert!(!current(true, "other", ConnectionProtocol::Tcp));
         assert!(!current(true, "example", ConnectionProtocol::All));
         assert!(!current(true, "example", ConnectionProtocol::Udp));
+    }
+}
+
+#[cfg(all(test, feature = "visual-test", target_os = "linux"))]
+mod native_tests {
+    use super::{MatchingReview, MatchingScope};
+    use crate::{
+        preferences::Preferences,
+        view::{Page, open},
+    };
+    use gpui_kit::{
+        MouseButton, TestAppContext, px, size,
+        test::{TestEventExt, TestQueryExt, TestWindowExt},
+    };
+    use meow_paw::{
+        app::EngineStatus,
+        engine::controller::{Connection, Metadata},
+        i18n::Locale,
+    };
+    use std::{cell::RefCell, rc::Rc, sync::Arc};
+    extern crate gpui_kit as gpui;
+
+    #[gpui_kit::test]
+    fn advanced_connection_search_bounds_and_invalidates_the_review(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let holder = Rc::new(RefCell::new(None));
+        let capture = holder.clone();
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                None,
+                None,
+                (Page::Connections, Locale::En),
+                false,
+                (Preferences::discover(false).0, None),
+                window,
+                cx,
+            );
+            paw.update(cx, |paw, cx| {
+                paw.snapshot.engine = EngineStatus::Running { mixed_port: 7890 };
+                paw.snapshot.profile = Some("fixture.yaml".into());
+                paw.snapshot.connections = Some(Arc::new(
+                    (0..13)
+                        .map(|index| Connection {
+                            id: format!("00000000-0000-4000-8000-{index:012}"),
+                            start: Some("fixture-start".into()),
+                            metadata: Metadata {
+                                host: if index == 0 { "Exact" } else { "exact" }.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        })
+                        .collect(),
+                ));
+                paw.connection_filter
+                    .update(cx, |input, cx| input.set_value("^Exact$", window, cx));
+            });
+            capture.replace(Some(paw.clone()));
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        let paw = holder.take().unwrap();
+        ui.simulate_resize(size(px(1120.), px(738.)));
+        ui.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            assert!(window.try_find(("connection-details", 0usize)).is_none());
+        });
+        for option in ["Regular expression", "Match case", "Whole words"] {
+            ui.run_until_parked();
+            ui.update(|window, cx| {
+                window.click("page-search-options", cx);
+                let point = window.find_by_label(option).bounds().center();
+                window.pointer_down(point, MouseButton::Left, cx);
+                window.pointer_up(point, MouseButton::Left, cx);
+                window.render_frame(cx);
+                match option {
+                    "Regular expression" => {
+                        assert!(
+                            window
+                                .try_find("connections-close-matching-limit")
+                                .is_some()
+                        );
+                        assert!(window.try_find("connections-close-matching").is_none());
+                    }
+                    "Match case" => {
+                        assert!(window.try_find(("connection-details", 0usize)).is_some());
+                        assert!(window.try_find(("connection-details", 1usize)).is_none());
+                        assert!(window.try_find("connections-close-matching").is_some());
+                        paw.update(cx, |paw, cx| {
+                            let row = &paw.snapshot.connections.as_ref().unwrap()[0];
+                            let command = paw
+                                .snapshot
+                                .review_matching_connections([row].into_iter())
+                                .unwrap();
+                            let receipt = MatchingReview {
+                                scope: MatchingScope {
+                                    query: "^Exact$".into(),
+                                    protocol: paw.connection_protocol,
+                                    options: paw.search_options(Page::Connections),
+                                },
+                                command,
+                                destinations: vec![row.metadata.host.clone()],
+                            };
+                            assert!(paw.can_confirm_matching(&receipt, cx));
+                            paw.connection_close_review = Some(Arc::new(receipt));
+                        });
+                    }
+                    _ => {
+                        assert!(paw.read(cx).connection_close_review.is_none());
+                        assert!(paw.read(cx).search_options(Page::Profiles) == Default::default());
+                    }
+                }
+            });
+        }
+        ui.update(|window, cx| {
+            paw.read(cx)
+                .connection_filter
+                .clone()
+                .update(cx, |input, cx| input.set_value("[", window, cx));
+            window.render_frame(cx);
+            assert!(window.try_find(("connection-details", 0usize)).is_none());
+            assert!(window.try_find("connections-close-matching").is_none());
+            assert!(
+                window
+                    .try_find("connections-close-matching-limit")
+                    .is_none()
+            );
+        });
     }
 }

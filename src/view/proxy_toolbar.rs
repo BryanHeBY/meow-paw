@@ -94,6 +94,7 @@ impl Paw {
             .child(div().flex_1().min_w_0().child(
                 Input::new(&self.search).aria_label(self.locale.message(Message::ProxySearch)),
             ))
+            .child(page_search::options_menu(self, Page::Proxies, cx))
             .child(chip(
                 format!("{count} {}", self.locale.message(Message::Groups)),
                 palette.accent,

@@ -4304,6 +4304,7 @@ dependencies = [
  "getrandom 0.4.3",
  "gpui-kit",
  "libc",
+ "regex",
  "serde",
  "serde-saphyr 2.0.0",
  "serde_json",

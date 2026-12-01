@@ -95,7 +95,7 @@ impl LocateRoute {
 #[cfg(any(target_os = "linux", windows))]
 impl Paw {
     fn route_visible(&self, selection: &Selection, cx: &Context<Self>) -> bool {
-        let query = self.search.read(cx).value().trim().to_lowercase();
+        let query = self.search_pattern(Page::Proxies, &self.search.read(cx).value());
         let local_query = self.effective_group_filter(&selection.group, cx);
         route_matches_filters(selection, &query, &local_query)
     }
@@ -169,8 +169,12 @@ impl Paw {
 }
 
 #[cfg(any(target_os = "linux", windows))]
-fn route_matches_filters(selection: &Selection, query: &str, group_filter: &str) -> bool {
-    (route_matches(&selection.group, query) || route_matches(&selection.member, query))
+fn route_matches_filters(
+    selection: &Selection,
+    query: &page_search::Pattern,
+    group_filter: &str,
+) -> bool {
+    (query.matches(&selection.group) || query.matches(&selection.member))
         && route_matches(&selection.member, group_filter)
 }
 
@@ -341,7 +345,7 @@ pub(super) fn overview_route_summary(
 mod tests {
     use super::{
         Inventory, LocateRoute, Mode, Selection, Snapshot, overview_route_summary,
-        route_matches_filters,
+        page_search::Pattern, route_matches_filters,
     };
     use meow_paw::{app::EngineStatus, engine::controller::Proxy};
     use std::sync::Arc;
@@ -392,16 +396,24 @@ mod tests {
             target.selection,
             Selection::new("Rule Two", "fixture-shared")
         );
-        assert!(route_matches_filters(&target.selection, "rule two", ""));
-        assert!(!route_matches_filters(&target.selection, "rule one", ""));
+        assert!(route_matches_filters(
+            &target.selection,
+            &Pattern::plain("rule two"),
+            ""
+        ));
         assert!(!route_matches_filters(
             &target.selection,
-            "rule two",
+            &Pattern::plain("rule one"),
+            ""
+        ));
+        assert!(!route_matches_filters(
+            &target.selection,
+            &Pattern::plain("rule two"),
             "alternative"
         ));
         assert!(route_matches_filters(
             &target.selection,
-            "shared",
+            &Pattern::plain("shared"),
             "fixture"
         ));
 
