@@ -9573,6 +9573,8 @@ mod tests {
     fn startup_pages_match_the_nav() {
         assert_eq!(Page::ALL.len(), 8);
         assert!(Page::from_name("Overview") == Some(Page::Overview));
+        assert!(Page::from_name("route-diagnostics") == Some(Page::Unlock));
+        assert!(Page::from_name("unlock") == Some(Page::Unlock));
         for expected in Page::ALL {
             assert!(Page::from_name(expected.cli_name()) == Some(expected));
         }

@@ -1,5 +1,5 @@
 # Proxy endpoint checks
-Paw's Unlock page runs two opt-in HTTPS 204 connectivity checks through selected
+Paw's Route diagnostics page runs two opt-in HTTPS 204 connectivity checks through selected
 concrete proxy nodes. A successful 204 shows reachability to that endpoint
 through that proxy; it is not proof of streaming access or geographic region.
 Tests do not select a connected node, change routing, or update latency history.

@@ -73,7 +73,8 @@ The shell currently supports English and Simplified Chinese (`zh-CN`). Use
 `meow-paw --locale zh-CN --page proxies`. The override is temporary and does
 not change saved preferences. Page identifiers for `--page` remain English:
 `home` (also `overview`), `proxies`, `profiles`, `connections`, `rules`,
-`logs`, `unlock`, and `settings`.
+`logs`, `route-diagnostics` (also `unlock` for compatibility), and `settings`.
+Settings search filters groups by their title and the settings they contain.
 
 Settings offers System, English, and 简体中文 as the saved language choice.
 Changes take effect after restarting Paw, including the tray; the current launch
