@@ -18,6 +18,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod empty_state;
+use empty_state::{Art as EmptyArt, panel as empty_state_panel};
 mod file_picker;
 #[cfg(any(target_os = "linux", windows))]
 mod group_view_preferences;
@@ -1693,7 +1695,17 @@ impl Paw {
     fn telemetry_placeholder(&self, title: Message, detail: Message) -> Div {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let (title, detail) = telemetry_status_copy(&self.snapshot).unwrap_or((title, detail));
-        telemetry_empty_state(self.locale.message(title), self.locale.message(detail))
+        empty_state_panel(
+            match title {
+                Message::Applying | Message::OverviewStarting | Message::Stopping => {
+                    EmptyArt::Waiting
+                }
+                Message::OverviewEngineError => EmptyArt::Unavailable,
+                _ => EmptyArt::NoTelemetry,
+            },
+            self.locale.message(title),
+            self.locale.message(detail),
+        )
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1811,7 +1823,12 @@ impl Paw {
                     let toolbar = actions.child(filter).child(button);
                     let table = if results.is_empty() {
                         let (title, detail) = rule_empty_copy(rules.len());
-                        telemetry_empty_state(
+                        empty_state_panel(
+                            if rules.is_empty() {
+                                EmptyArt::NoTelemetry
+                            } else {
+                                EmptyArt::NoMatches
+                            },
                             self.locale.message(title),
                             self.locale.message(detail),
                         )
@@ -1904,12 +1921,14 @@ impl Paw {
                     };
                     page.child(toolbar).child(table)
                 }
-                None => page.child(actions.justify_between().child(button)).child(
-                    telemetry_empty_state(
-                        self.locale.message(Message::NoRuleSnapshot),
-                        self.locale.message(Message::RefreshRulesDetail),
-                    ),
-                ),
+                None => {
+                    page.child(actions.justify_between().child(button))
+                        .child(empty_state_panel(
+                            EmptyArt::Unavailable,
+                            self.locale.message(Message::NoRuleSnapshot),
+                            self.locale.message(Message::RefreshRulesDetail),
+                        ))
+                }
             };
         }
         let _ = (width, cx);
@@ -2206,7 +2225,12 @@ impl Paw {
                     .child(level_filters),
             );
             if entries.is_empty() && (paused || guidance.is_none()) {
-                return panel.child(telemetry_empty_state(
+                return panel.child(empty_state_panel(
+                    if paused {
+                        EmptyArt::NoTelemetry
+                    } else {
+                        EmptyArt::Waiting
+                    },
                     self.locale.message(if paused {
                         Message::PausedLogsEmpty
                     } else {
@@ -2223,7 +2247,8 @@ impl Paw {
                 return panel;
             }
             if visible.is_empty() {
-                return panel.child(telemetry_empty_state(
+                return panel.child(empty_state_panel(
+                    EmptyArt::NoMatches,
                     self.locale.message(Message::NoMatchingLogs),
                     self.locale.message(Message::LogFilterDetail),
                 ));
@@ -2290,7 +2315,8 @@ impl Paw {
         let _ = (viewport, cx);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot) {
-            return telemetry_empty_state(
+            return empty_state_panel(
+                EmptyArt::Waiting,
                 self.locale.message(Message::WaitingForLogs),
                 self.locale.message(Message::WaitingForLogsDetail),
             );
@@ -3145,10 +3171,16 @@ impl Paw {
             );
         }
         if profile_list_state(profiles.len(), 0) == ProfileListState::Empty {
-            page = page.child(div().id("profiles-empty").test_support().child(empty_state(
-                self.locale.message(Message::NoLocalProfiles),
-                self.locale.message(Message::ImportYamlDetail),
-            )));
+            page = page.child(
+                div()
+                    .id("profiles-empty")
+                    .test_support()
+                    .child(empty_state_panel(
+                        EmptyArt::MissingConfig,
+                        self.locale.message(Message::NoLocalProfiles),
+                        self.locale.message(Message::ImportYamlDetail),
+                    )),
+            );
         } else {
             let query = self.profile_filter.read(cx).value();
             let total = profiles.len();
@@ -3172,7 +3204,8 @@ impl Paw {
                 .collect::<Vec<_>>();
             if profile_list_state(total, matching) == ProfileListState::NoMatches {
                 page = page.child(div().id("profiles-no-matches").test_support().child(
-                    empty_state(
+                    empty_state_panel(
+                        EmptyArt::NoMatches,
                         self.locale.message(Message::NoMatchingProfiles),
                         self.locale.message(Message::ProfileFilterDetail),
                     ),
@@ -5277,15 +5310,27 @@ impl Paw {
             } else if groups.is_empty()
                 && self.snapshot.mode == Some(meow_paw::engine::controller::RoutingMode::Direct)
             {
-                page.child(empty_state(
-                    self.locale.message(Message::OverviewRouteUnavailable),
-                    match self.locale {
-                        Locale::En => "Waiting for current route information.",
-                        Locale::ZhCn => "正在等待当前路线信息。",
-                    },
+                let (art, title, detail) = if self.snapshot.inventory_stale {
+                    (
+                        EmptyArt::Unavailable,
+                        Message::OverviewRouteUnavailable,
+                        Message::ProxyRoutesRetry,
+                    )
+                } else {
+                    (
+                        EmptyArt::Waiting,
+                        Message::ProxyRoutesWaiting,
+                        Message::ProxyRoutesWaitingDetail,
+                    )
+                };
+                page.child(empty_state_panel(
+                    art,
+                    self.locale.message(title),
+                    self.locale.message(detail),
                 ))
             } else if groups.is_empty() {
-                page.child(empty_state(
+                page.child(empty_state_panel(
+                    EmptyArt::NoMatches,
                     self.locale.message(Message::NoMatchingGroups),
                     self.locale.message(Message::TryAnotherRoute),
                 ))
@@ -5308,9 +5353,18 @@ impl Paw {
         }
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some((title, detail)) = proxy_missing_inventory_messages(&self.snapshot) {
-            return empty_state(self.locale.message(title), self.locale.message(detail));
+            return empty_state_panel(
+                if title == Message::ProxyRoutesWaiting {
+                    EmptyArt::Waiting
+                } else {
+                    EmptyArt::Unavailable
+                },
+                self.locale.message(title),
+                self.locale.message(detail),
+            );
         }
-        empty_state(
+        empty_state_panel(
+            EmptyArt::NoRoutes,
             self.locale.message(Message::NoProxyGroups),
             self.locale.message(Message::StartToViewGroups),
         )
@@ -5428,7 +5482,8 @@ impl Paw {
             } else if let Some(list) = &self.snapshot.connections {
                 list.iter().map(|row| (None, row)).collect()
             } else {
-                return page.child(toolbar.child(tabs)).child(telemetry_empty_state(
+                return page.child(toolbar.child(tabs)).child(empty_state_panel(
+                    EmptyArt::Unavailable,
                     self.locale.message(Message::LiveConnectionsUnavailable),
                     self.locale
                         .message(Message::LiveConnectionsUnavailableDetail),
@@ -5542,7 +5597,15 @@ impl Paw {
             let table = if results.is_empty() {
                 let (title, detail) =
                     connection_empty_messages(self.closed_connections_open, rows.len());
-                telemetry_empty_state(self.locale.message(title), self.locale.message(detail))
+                empty_state_panel(
+                    if rows.is_empty() {
+                        EmptyArt::NoTelemetry
+                    } else {
+                        EmptyArt::NoMatches
+                    },
+                    self.locale.message(title),
+                    self.locale.message(detail),
+                )
             } else {
                 card()
                     .p_0()
@@ -6014,17 +6077,10 @@ impl Paw {
         #[cfg(not(any(target_os = "linux", windows)))]
         {
             let _ = cx;
-            settings_card(
-                self.locale.message(Message::Unlock),
-                "icons/radio-tower.svg",
-            )
-            .child(
-                div()
-                    .px_4()
-                    .pb_4()
-                    .text_sm()
-                    .text_color(rgb(FAINT))
-                    .child(self.locale.message(Message::UnlockPlatformUnavailable)),
+            empty_state_panel(
+                EmptyArt::Unsupported,
+                self.locale.message(Message::Unavailable),
+                self.locale.message(Message::UnlockPlatformUnavailable),
             )
         }
     }
@@ -7340,24 +7396,6 @@ fn telemetry_empty_state(title: &'static str, detail: &'static str) -> Div {
         .px_3()
         .py_3()
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-        .child(div().text_sm().text_color(rgb(FAINT)).child(detail))
-}
-
-fn empty_state(title: &'static str, detail: &'static str) -> Div {
-    card()
-        .min_h(px(174.))
-        .flex()
-        .flex_col()
-        .justify_center()
-        .items_start()
-        .gap_2()
-        .child(paw_badge(42.))
-        .child(
-            div()
-                .text_lg()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
         .child(div().text_sm().text_color(rgb(FAINT)).child(detail))
 }
 

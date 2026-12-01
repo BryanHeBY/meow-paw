@@ -735,6 +735,7 @@ fn real_profile_apply_starts_and_reloads_owned_meow(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn profiles_distinguishes_no_profiles_from_filtered_out_profiles(cx: &mut TestAppContext) {
+    use super::EmptyArt;
     use gpui_kit::{SharedString, px, size};
     use std::path::Path;
 
@@ -745,6 +746,8 @@ fn profiles_distinguishes_no_profiles_from_filtered_out_profiles(cx: &mut TestAp
 
     for locale in [Locale::En, Locale::ZhCn] {
         for selected in [None, Some(path.as_path())] {
+            let missing_config = ("empty-state-art", EmptyArt::MissingConfig as usize);
+            let no_matches = ("empty-state-art", EmptyArt::NoMatches as usize);
             let card = SharedString::from(format!("profile-card:{path:?}"));
             let selected = selected.map(Path::to_path_buf);
             let mut preferences = Preferences::default();
@@ -782,11 +785,25 @@ fn profiles_distinguishes_no_profiles_from_filtered_out_profiles(cx: &mut TestAp
                         input.set_value("fixture-does-not-match", window, cx);
                     });
                     window.render_frame(cx);
-                    assert!(window.find("profiles-no-matches").visible());
+                    let panel = window.find("profiles-no-matches");
+                    assert!(panel.visible());
+                    assert!(panel.bounds().size.height < px(110.));
+                    assert_eq!(
+                        window.find(no_matches).bounds().size,
+                        size(px(28.), px(28.))
+                    );
+                    assert!(window.try_find(missing_config).is_none());
                     assert!(window.try_find("profiles-empty").is_none());
                     assert!(window.try_find(card.clone()).is_none());
                 } else {
-                    assert!(window.find("profiles-empty").visible());
+                    let panel = window.find("profiles-empty");
+                    assert!(panel.visible());
+                    assert!(panel.bounds().size.height < px(110.));
+                    assert_eq!(
+                        window.find(missing_config).bounds().size,
+                        size(px(28.), px(28.))
+                    );
+                    assert!(window.try_find(no_matches).is_none());
                     assert!(window.try_find("profiles-no-matches").is_none());
                 }
             });
