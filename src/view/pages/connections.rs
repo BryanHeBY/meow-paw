@@ -1,0 +1,1342 @@
+//! Connections workspace page with List/Table views, virtual table, column manager, and 13-field details.
+use super::super::*;
+use crate::preferences::{ConnectionColumn, ConnectionTablePrefs};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use gpui_kit::component::switch::Switch;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use std::sync::Arc;
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn column_message(col: ConnectionColumn) -> Message {
+    match col {
+        ConnectionColumn::Host => Message::ConnectionColHost,
+        ConnectionColumn::Process => Message::ConnectionColProcess,
+        ConnectionColumn::Download => Message::Download,
+        ConnectionColumn::Upload => Message::Upload,
+        ConnectionColumn::DlSpeed => Message::ConnectionColDlSpeed,
+        ConnectionColumn::UlSpeed => Message::ConnectionColUlSpeed,
+        ConnectionColumn::Chains => Message::RouteColumn,
+        ConnectionColumn::Rule => Message::RuleColumn,
+        ConnectionColumn::Source => Message::ConnectionColSource,
+        ConnectionColumn::Destination => Message::ConnectionColDestination,
+        ConnectionColumn::Type => Message::ConnectionColType,
+        ConnectionColumn::Start => Message::ConnectionColStart,
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn connection_rule_label(c: &meow_paw::engine::controller::Connection) -> String {
+    if c.rule_payload.is_empty() {
+        c.rule.clone()
+    } else if c.rule.is_empty() {
+        c.rule_payload.clone()
+    } else {
+        format!("{} ({})", c.rule, c.rule_payload)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn connection_type_label(c: &meow_paw::engine::controller::Connection) -> String {
+    let net = connection_transport(c.metadata.network.as_deref(), "");
+    match (c.metadata.conn_type.is_empty(), net.is_empty()) {
+        (true, true) => "—".into(),
+        (false, true) => c.metadata.conn_type.clone(),
+        (true, false) => net.to_owned(),
+        (false, false) => format!("{} / {net}", c.metadata.conn_type),
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn connection_source_label(c: &meow_paw::engine::controller::Connection) -> String {
+    destination_label(&c.metadata.source_ip, &c.metadata.source_port)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn connection_dest_ip_label(c: &meow_paw::engine::controller::Connection) -> String {
+    destination_label(&c.metadata.destination_ip, &c.metadata.destination_port)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn column_cell_text(
+    col: ConnectionColumn,
+    c: &meow_paw::engine::controller::Connection,
+    destination: &str,
+    route: &str,
+    rate: Option<meow_paw::app::ConnectionRate>,
+) -> (String, Option<u32>, bool) {
+    // Returns (text, custom_color_kind: None=text/muted, Some(0)=down, Some(1)=up, right_aligned)
+    let fallback = |s: &str| {
+        if s.is_empty() || s == "—" {
+            "—".to_owned()
+        } else {
+            s.to_owned()
+        }
+    };
+    match col {
+        ConnectionColumn::Host => (fallback(destination), None, false),
+        ConnectionColumn::Process => (fallback(&c.metadata.process), None, false),
+        ConnectionColumn::Download => (
+            c.download.map(bytes).unwrap_or_else(|| "—".into()),
+            c.download.map(|_| 0),
+            true,
+        ),
+        ConnectionColumn::Upload => (
+            c.upload.map(bytes).unwrap_or_else(|| "—".into()),
+            c.upload.map(|_| 1),
+            true,
+        ),
+        ConnectionColumn::DlSpeed => (
+            rate.map(|r| format!("{}/s", bytes(r.download)))
+                .unwrap_or_else(|| "—".into()),
+            rate.map(|_| 0),
+            true,
+        ),
+        ConnectionColumn::UlSpeed => (
+            rate.map(|r| format!("{}/s", bytes(r.upload)))
+                .unwrap_or_else(|| "—".into()),
+            rate.map(|_| 1),
+            true,
+        ),
+        ConnectionColumn::Chains => (fallback(route), None, false),
+        ConnectionColumn::Rule => (fallback(&connection_rule_label(c)), None, false),
+        ConnectionColumn::Source => (fallback(&connection_source_label(c)), None, false),
+        ConnectionColumn::Destination => (fallback(&connection_dest_ip_label(c)), None, false),
+        ConnectionColumn::Type => (connection_type_label(c), None, false),
+        ConnectionColumn::Start => (
+            c.start
+                .as_deref()
+                .map(fallback)
+                .unwrap_or_else(|| "—".into()),
+            None,
+            false,
+        ),
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+struct ColumnsDialog {
+    owner: Entity<Paw>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+impl Render for ColumnsDialog {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.owner.read(cx);
+        let palette = state.content_palette();
+        let locale = state.locale;
+        let prefs = state.preferences.connection_table().clone();
+        let ordered = prefs.ordered_columns();
+        let owner = self.owner.clone();
+
+        div()
+            .id("connections-columns-dialog")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .children(ordered.into_iter().enumerate().map(|(idx, col)| {
+                let owner_vis = owner.clone();
+                let owner_up = owner.clone();
+                let owner_down = owner.clone();
+                let owner_narrow = owner.clone();
+                let owner_wide = owner.clone();
+                let label = locale.message(column_message(col));
+                let visible = prefs.is_visible(col);
+                let width = prefs.width(col);
+                let is_first = idx == 0;
+                let is_last = idx + 1 == ConnectionColumn::ALL.len();
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(rgb(palette.line))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                Switch::new(("conn-col-vis", idx))
+                                    .accessibility_label(label)
+                                    .checked(visible)
+                                    .on_click(move |checked, _, cx| {
+                                        owner_vis.update(cx, |paw, cx| {
+                                            let _ = paw.preferences.update_connection_table(|t| {
+                                                t.set_visible(col, *checked);
+                                            });
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(rgb(palette.text))
+                                    .child(label),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                semantic_secondary_button(
+                                    palette,
+                                    SharedString::from(format!("conn-col-w-minus:{idx}")),
+                                    "−",
+                                )
+                                .text_xs()
+                                .px_2()
+                                .on_click(move |_, _, cx| {
+                                    owner_narrow.update(cx, |paw, cx| {
+                                        let _ = paw
+                                            .preferences
+                                            .update_connection_table(|t| t.adjust_width(col, -20));
+                                        cx.notify();
+                                    });
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .w(px(42.))
+                                    .text_xs()
+                                    .text_center()
+                                    .text_color(rgb(palette.muted))
+                                    .child(format!("{width}px")),
+                            )
+                            .child(
+                                semantic_secondary_button(
+                                    palette,
+                                    SharedString::from(format!("conn-col-w-plus:{idx}")),
+                                    "+",
+                                )
+                                .text_xs()
+                                .px_2()
+                                .on_click(move |_, _, cx| {
+                                    owner_wide.update(cx, |paw, cx| {
+                                        let _ = paw
+                                            .preferences
+                                            .update_connection_table(|t| t.adjust_width(col, 20));
+                                        cx.notify();
+                                    });
+                                }),
+                            )
+                            .child(
+                                semantic_secondary_button(
+                                    palette,
+                                    SharedString::from(format!("conn-col-up:{idx}")),
+                                    "↑",
+                                )
+                                .text_xs()
+                                .px_2()
+                                .disabled(is_first)
+                                .on_click(move |_, _, cx| {
+                                    owner_up.update(cx, |paw, cx| {
+                                        let _ = paw
+                                            .preferences
+                                            .update_connection_table(|t| t.move_column(col, true));
+                                        cx.notify();
+                                    });
+                                }),
+                            )
+                            .child(
+                                semantic_secondary_button(
+                                    palette,
+                                    SharedString::from(format!("conn-col-down:{idx}")),
+                                    "↓",
+                                )
+                                .text_xs()
+                                .px_2()
+                                .disabled(is_last)
+                                .on_click(move |_, _, cx| {
+                                    owner_down.update(cx, |paw, cx| {
+                                        let _ = paw
+                                            .preferences
+                                            .update_connection_table(|t| t.move_column(col, false));
+                                        cx.notify();
+                                    });
+                                }),
+                            ),
+                    )
+            }))
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[derive(Clone)]
+struct TableRowData {
+    index: usize,
+    connection: meow_paw::engine::controller::Connection,
+    destination: String,
+    route: String,
+    rate: Option<meow_paw::app::ConnectionRate>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(in crate::view) fn rich_connection_detail_fields(
+    palette: Palette,
+    connection: &meow_paw::engine::controller::Connection,
+    destination: &str,
+    route: &str,
+    rate: Option<meow_paw::app::ConnectionRate>,
+    closed: bool,
+    locale: Locale,
+) -> Div {
+    let unknown = locale.message(Message::UnknownValue);
+    let field = |label: &'static str, value: String| {
+        div()
+            .flex()
+            .gap_3()
+            .items_start()
+            .text_sm()
+            .child(
+                div()
+                    .w(px(124.))
+                    .flex_shrink_0()
+                    .text_color(rgb(palette.muted))
+                    .child(label),
+            )
+            .child(div().flex_1().min_w_0().child(value))
+    };
+    let value = |text: &str| {
+        if text.is_empty() || text == "—" {
+            unknown.to_owned()
+        } else {
+            text.to_owned()
+        }
+    };
+    let mut rows = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(field(
+            locale.message(Message::DestinationColumn),
+            value(destination),
+        ))
+        .child(field(locale.message(Message::RouteColumn), value(route)))
+        .child(field(
+            locale.message(Message::RuleColumn),
+            value(&connection.rule),
+        ));
+    if !connection.rule_payload.is_empty() {
+        rows = rows.child(field(
+            locale.message(Message::ConnectionFieldRulePayload),
+            connection.rule_payload.clone(),
+        ));
+    }
+    rows = rows
+        .child(field(
+            locale.message(Message::Transport),
+            value(&connection_type_label(connection)),
+        ))
+        .child(field(
+            locale.message(Message::ConnectionColSource),
+            value(&connection_source_label(connection)),
+        ))
+        .child(field(
+            locale.message(Message::ConnectionColDestination),
+            value(&connection_dest_ip_label(connection)),
+        ));
+    if !connection.metadata.sniff_host.is_empty() {
+        rows = rows.child(field(
+            locale.message(Message::ConnectionFieldSniffHost),
+            connection.metadata.sniff_host.clone(),
+        ));
+    }
+    if !connection.metadata.remote_destination.is_empty() {
+        rows = rows.child(field(
+            locale.message(Message::ConnectionFieldRemoteDestination),
+            connection.metadata.remote_destination.clone(),
+        ));
+    }
+    if !connection.metadata.process.is_empty() {
+        rows = rows.child(field(
+            locale.message(Message::ConnectionColProcess),
+            connection.metadata.process.clone(),
+        ));
+    }
+    if !connection.metadata.process_path.is_empty() {
+        rows = rows.child(field(
+            locale.message(Message::ConnectionFieldProcessPath),
+            connection.metadata.process_path.clone(),
+        ));
+    }
+    if !connection.metadata.dns_mode.is_empty() {
+        rows = rows.child(field(
+            locale.message(Message::ConnectionFieldDnsMode),
+            connection.metadata.dns_mode.clone(),
+        ));
+    }
+    if let Some(start) = connection.start.as_deref() {
+        rows = rows.child(field(
+            locale.message(Message::ConnectionColStart),
+            start.to_owned(),
+        ));
+    }
+    if let Some(rate) = rate
+        && !closed
+    {
+        rows = rows
+            .child(field(
+                locale.message(Message::ConnectionColDlSpeed),
+                format!("{}/s", bytes(rate.download)),
+            ))
+            .child(field(
+                locale.message(Message::ConnectionColUlSpeed),
+                format!("{}/s", bytes(rate.upload)),
+            ));
+    }
+    rows.child(
+        div()
+            .mt_1()
+            .text_xs()
+            .text_color(rgb(palette.muted))
+            .child(locale.message(if closed {
+                Message::ClosedSampleTotals
+            } else {
+                Message::CurrentSampleTotals
+            })),
+    )
+    .child(field(
+        locale.message(Message::Upload),
+        connection_total(connection.upload, locale),
+    ))
+    .child(field(
+        locale.message(Message::Download),
+        connection_total(connection.download, locale),
+    ))
+}
+
+impl Paw {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn open_connection_columns_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let palette = self.content_palette();
+        let locale = self.locale;
+        let owner = cx.entity();
+        let panel = cx.new(|cx| {
+            cx.observe(&owner, |_: &mut ColumnsDialog, _, cx| cx.notify())
+                .detach();
+            ColumnsDialog {
+                owner: owner.clone(),
+            }
+        });
+        window.open_dialog(cx, move |dialog, _, _| {
+            let owner = owner.clone();
+            dialog::themed(
+                dialog,
+                locale.message(Message::ConnectionsColumns),
+                px(460.),
+                palette,
+            )
+            .child(panel.clone())
+            .footer(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        semantic_secondary_button(
+                            palette,
+                            "connections-columns-reset",
+                            locale.message(Message::HomeCardsReset),
+                        )
+                        .on_click(move |_, _, cx| {
+                            owner.update(cx, |paw, cx| {
+                                let _ = paw.preferences.update_connection_table(|t| {
+                                    let mode = t.table_mode;
+                                    *t = ConnectionTablePrefs {
+                                        table_mode: mode,
+                                        ..ConnectionTablePrefs::default()
+                                    };
+                                });
+                                cx.notify();
+                            });
+                        }),
+                    )
+                    .child(
+                        semantic_secondary_button(
+                            palette,
+                            "connections-columns-close",
+                            locale.message(Message::CloseConnection),
+                        )
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+            )
+        });
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn open_connection_detail_modal(
+        &mut self,
+        row: TableRowData,
+        closed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let TableRowData {
+            connection,
+            destination,
+            route,
+            rate,
+            ..
+        } = row;
+        let palette = self.content_palette();
+        let locale = self.locale;
+        let epoch = self.snapshot.probe_epoch;
+        let can_close = !closed
+            && self.desktop.is_some()
+            && self.snapshot.can_close_active_connection(epoch)
+            && !connection.id.is_empty();
+        let conn_id = connection.id.clone();
+        let owner = cx.entity();
+        window.open_dialog(cx, move |dialog, window, _| {
+            let body = rich_connection_detail_fields(
+                palette,
+                &connection,
+                &destination,
+                &route,
+                rate,
+                closed,
+                locale,
+            );
+            let owner = owner.clone();
+            let conn_id = conn_id.clone();
+            dialog::themed(
+                dialog,
+                locale.message(Message::ConnectionDetails),
+                px(540.),
+                palette,
+            )
+            .child(
+                div()
+                    .id("connection-detail-modal-body")
+                    .max_h(window.viewport_size().height * 0.55)
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+            .footer(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .when(can_close, |footer| {
+                        footer.child(
+                            semantic_secondary_button(
+                                palette,
+                                "connection-detail-modal-kill",
+                                locale.message(Message::CloseConnection),
+                            )
+                            .on_click(move |_, window, cx| {
+                                owner.update(cx, |paw, cx| {
+                                    if let Some(desktop) = paw.desktop.as_ref() {
+                                        paw.error = desktop
+                                            .close_connection(epoch, conn_id.clone())
+                                            .err()
+                                            .map(|e| e.to_string());
+                                    }
+                                    cx.notify();
+                                });
+                                window.close_dialog(cx);
+                            }),
+                        )
+                    })
+                    .child(
+                        semantic_secondary_button(
+                            palette,
+                            "connection-detail-modal-close",
+                            locale.message(Message::CloseDetails),
+                        )
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+            )
+        });
+    }
+
+    pub(in crate::view) fn connections(
+        &self,
+        viewport: Pixels,
+        tools: &mut PageTools,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let palette = self.content_palette();
+        let chrome = self.chrome_palette();
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if active_telemetry(&self.snapshot) {
+            let table_prefs = self.preferences.connection_table();
+            let table_mode = table_prefs.table_mode;
+
+            let (down_total, up_total) = if let Some(traffic) = self.snapshot.traffic.as_ref() {
+                (traffic.down_total, traffic.up_total)
+            } else {
+                let mut down = 0u64;
+                let mut up = 0u64;
+                if let Some(live) = self.snapshot.connections.as_deref() {
+                    for c in live {
+                        down = down.saturating_add(c.download.unwrap_or(0));
+                        up = up.saturating_add(c.upload.unwrap_or(0));
+                    }
+                }
+                (down, up)
+            };
+
+            let totals_pill = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(chrome.down))
+                        .child(format!("↓ {}", bytes(down_total))),
+                )
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(chrome.up))
+                        .child(format!("↑ {}", bytes(up_total))),
+                );
+
+            let view_toggle = themed_secondary_button(
+                chrome,
+                "connections-view-mode",
+                self.locale.message(if table_mode {
+                    Message::ConnectionsViewList
+                } else {
+                    Message::ConnectionsViewTable
+                }),
+            )
+            .on_click(cx.listener(move |paw, _, _, cx| {
+                let _ = paw
+                    .preferences
+                    .update_connection_table(|t| t.table_mode = !table_mode);
+                cx.notify();
+            }));
+
+            let columns_btn = table_mode.then(|| {
+                themed_secondary_button(
+                    chrome,
+                    "connections-columns-btn",
+                    self.locale.message(Message::ConnectionsColumns),
+                )
+                .on_click(cx.listener(|paw, _, window, cx| {
+                    paw.open_connection_columns_dialog(window, cx);
+                }))
+            });
+
+            let has_active = self
+                .snapshot
+                .connections
+                .as_ref()
+                .is_some_and(|list| !list.is_empty());
+            let has_closed = self.snapshot.connection_history.recent().len() > 0;
+            let epoch = self.snapshot.probe_epoch;
+            let can_close_all = !self.closed_connections_open
+                && has_active
+                && self.desktop.is_some()
+                && self.snapshot.can_close_active_connection(epoch);
+
+            let bulk_action = if self.closed_connections_open {
+                has_closed.then(|| {
+                    themed_secondary_button(
+                        chrome,
+                        "connections-clear-closed",
+                        self.locale.message(Message::ConnectionsClearClosed),
+                    )
+                    .on_click(cx.listener(|paw, _, _, cx| {
+                        if let Some(desktop) = paw.desktop.as_ref() {
+                            desktop.clear_closed_connections();
+                        }
+                        paw.connection_detail = None;
+                        paw.connection_detail_return = None;
+                        cx.notify();
+                    }))
+                })
+            } else {
+                can_close_all.then(|| {
+                    let locale = self.locale;
+                    let owner = cx.entity();
+                    themed_secondary_button(
+                        chrome,
+                        "connections-close-all",
+                        locale.message(Message::ConnectionsCloseAll),
+                    )
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        let owner = owner.clone();
+                        window.open_dialog(cx, move |dialog, _, _| {
+                            let owner = owner.clone();
+                            dialog::themed(
+                                dialog,
+                                locale.message(Message::ConnectionsCloseAll),
+                                px(380.),
+                                palette,
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(palette.text))
+                                    .child(locale.message(Message::ConnectionsCloseAllConfirm)),
+                            )
+                            .footer(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(
+                                        semantic_secondary_button(
+                                            palette,
+                                            "connections-close-all-cancel",
+                                            locale.message(Message::CancelSubscription),
+                                        )
+                                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                                    )
+                                    .child(
+                                        semantic_secondary_button(
+                                            palette,
+                                            "connections-close-all-confirm",
+                                            locale.message(Message::ConnectionsCloseAll),
+                                        )
+                                        .on_click(
+                                            move |_, window, cx| {
+                                                owner.update(cx, |paw, cx| {
+                                                    if let Some(desktop) = paw.desktop.as_ref() {
+                                                        paw.error = desktop
+                                                            .close_all_connections(epoch)
+                                                            .err()
+                                                            .map(|e| e.to_string());
+                                                    }
+                                                    cx.notify();
+                                                });
+                                                window.close_dialog(cx);
+                                            },
+                                        ),
+                                    ),
+                            )
+                        });
+                    }))
+                })
+            };
+
+            tools.actions = Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(totals_pill)
+                    .child(view_toggle)
+                    .children(columns_btn)
+                    .children(bulk_action)
+                    .into_any_element(),
+            );
+
+            let active_label = self.locale.message(Message::ActiveTab);
+            let active_label = self.snapshot.connections.as_ref().map_or_else(
+                || active_label.to_owned(),
+                |live| format!("{active_label} {}", live.len()),
+            );
+            let closed_count = self.snapshot.connection_history.recent().len();
+            let active_tab = subscription_button(
+                "connections-active-tab",
+                active_label,
+                !self.closed_connections_open,
+                cx,
+            )
+            .toggled(!self.closed_connections_open)
+            .track_focus(&self.active_connections_tab_focus)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.active_connections_tab_focus.focus(window, cx);
+                if this.closed_connections_open {
+                    this.connection_close_review = None;
+                    this.connection_detail = None;
+                    this.connection_detail_return = None;
+                }
+                this.closed_connections_open = false;
+                cx.notify();
+            }));
+            let closed_tab = subscription_button(
+                "connections-closed-tab",
+                format!("{} {closed_count}", self.locale.message(Message::ClosedTab)),
+                self.closed_connections_open,
+                cx,
+            )
+            .toggled(self.closed_connections_open)
+            .track_focus(&self.closed_connections_tab_focus)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.closed_connections_tab_focus.focus(window, cx);
+                if !this.closed_connections_open {
+                    this.connection_close_review = None;
+                    this.connection_detail = None;
+                    this.connection_detail_return = None;
+                }
+                this.closed_connections_open = true;
+                if this.connection_order == ConnectionOrder::LiveRate {
+                    this.connection_order = ConnectionOrder::TotalData;
+                }
+                cx.notify();
+            }));
+            let toolbar = div()
+                .id("connections-toolbar")
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2();
+            let tabs = div()
+                .flex()
+                .gap_2()
+                .flex_shrink_0()
+                .child(active_tab)
+                .child(closed_tab);
+            let page = div().flex().flex_col().gap_3();
+            let rows: Vec<_> = if self.closed_connections_open {
+                self.snapshot
+                    .connection_history
+                    .recent_keyed()
+                    .map(|(key, row)| (Some(key), row))
+                    .collect()
+            } else if let Some(list) = &self.snapshot.connections {
+                list.iter().map(|row| (None, row)).collect()
+            } else {
+                tools.toolbar = Some(toolbar.child(tabs).into_any_element());
+                return page.child(empty_state::themed_panel(
+                    palette,
+                    EmptyArt::Unavailable,
+                    self.locale.message(Message::LiveConnectionsUnavailable),
+                    self.locale
+                        .message(Message::LiveConnectionsUnavailableDetail),
+                ));
+            };
+            let value = self.connection_filter.read(cx).value();
+            let query = value.trim();
+            let pattern = self.search_pattern(Page::Connections, &value);
+            let mut results = matching_connections(
+                rows.iter().map(|(_, row)| *row),
+                &pattern,
+                self.connection_order,
+                self.connection_protocol,
+            );
+            if self.connection_order == ConnectionOrder::LiveRate && !self.closed_connections_open {
+                connection_order::sort_live_rates(&mut results, &self.snapshot.connection_rates);
+            }
+            let filtered_count = (!query.is_empty()
+                || self.connection_protocol != ConnectionProtocol::All)
+                .then(|| {
+                    if self.closed_connections_open {
+                        self.locale
+                            .closed_connection_count(results.len(), rows.len(), true)
+                    } else {
+                        self.locale
+                            .connection_match_count(results.len(), rows.len())
+                    }
+                });
+            let order = semantic_secondary_button(
+                palette,
+                "connection-order",
+                self.locale.message(self.connection_order.message()),
+            )
+            .flex_shrink_0()
+            .track_focus(&self.connection_order_focus)
+            .on_click(cx.listener(|this, event, window, cx| {
+                if matches!(event, ClickEvent::Keyboard(_)) {
+                    cx.stop_propagation();
+                }
+                this.connection_order_focus.focus(window, cx);
+                this.connection_order = this.connection_order.next(this.closed_connections_open);
+                cx.notify();
+            }));
+            let protocol = semantic_secondary_button(
+                palette,
+                "connection-protocol",
+                self.connection_protocol.label(self.locale),
+            )
+            .flex_shrink_0()
+            .track_focus(&self.connection_protocol_focus)
+            .on_click(cx.listener(|this, event, window, cx| {
+                if matches!(event, ClickEvent::Keyboard(_)) {
+                    cx.stop_propagation();
+                }
+                this.connection_protocol_focus.focus(window, cx);
+                this.connection_protocol = this.connection_protocol.next();
+                this.connection_close_review = None;
+                cx.notify();
+            }));
+            let search_and_tabs = div()
+                .flex()
+                .flex_1()
+                .min_w(px(328.))
+                .items_center()
+                .gap_2()
+                .child(tabs)
+                .child(page_shell::search_field(
+                    "connections-filter-field",
+                    &self.connection_filter,
+                ))
+                .child(page_search::options_menu(self, Page::Connections, cx));
+            let filter_actions = div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_2()
+                .when_some(filtered_count, |toolbar, count| {
+                    toolbar.child(chip(count, palette.accent, palette.accent_fill))
+                })
+                .child(protocol)
+                .child(order);
+            let toolbar = toolbar
+                .child(search_and_tabs)
+                .child(filter_actions)
+                .when(
+                    query.is_empty()
+                        && self.connection_protocol != ConnectionProtocol::All
+                        && !self.closed_connections_open,
+                    |toolbar| {
+                        toolbar.child(div().text_xs().text_color(rgb(palette.muted)).child(
+                            match self.locale {
+                                Locale::En => {
+                                    "Enter a search to review closing matching connections."
+                                }
+                                Locale::ZhCn => "输入搜索内容后可查看并关闭匹配的连接。",
+                            },
+                        ))
+                    },
+                )
+                .children(self.matching_close_action(query, &results, cx));
+            tools.toolbar = Some(toolbar.into_any_element());
+
+            if matches!(pattern, page_search::Pattern::Invalid) {
+                return page.child(page_search::invalid_message(self.locale, palette));
+            }
+            if results.is_empty() {
+                let (title, detail) =
+                    connection_empty_messages(self.closed_connections_open, rows.len());
+                return page
+                    .children(
+                        self.matching_close_panel(cx)
+                            .map(|panel| div().child(panel)),
+                    )
+                    .child(empty_state::themed_panel(
+                        palette,
+                        if rows.is_empty() {
+                            EmptyArt::NoTelemetry
+                        } else {
+                            EmptyArt::NoMatches
+                        },
+                        self.locale.message(title),
+                        self.locale.message(detail),
+                    ));
+            }
+
+            if table_mode {
+                let visible_cols = Arc::new(table_prefs.visible_columns());
+                let widths: Arc<Vec<u16>> =
+                    Arc::new(visible_cols.iter().map(|&c| table_prefs.width(c)).collect());
+                let total_width: f32 = widths.iter().map(|&w| f32::from(w)).sum::<f32>() + 84.0;
+                let closed = self.closed_connections_open;
+                let data: Arc<Vec<TableRowData>> = Arc::new(
+                    results
+                        .into_iter()
+                        .map(|row| TableRowData {
+                            index: row.index,
+                            connection: row.connection.clone(),
+                            destination: row.destination,
+                            route: row.route,
+                            rate: (!closed)
+                                .then(|| {
+                                    self.snapshot
+                                        .connection_direction_rates
+                                        .get(row.index)
+                                        .copied()
+                                        .flatten()
+                                })
+                                .flatten(),
+                        })
+                        .collect(),
+                );
+                let row_count = data.len();
+                let header = div()
+                    .id("connections-table-header")
+                    .test_support()
+                    .min_w(px(total_width))
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .bg(rgb(palette.chrome))
+                    .border_b_1()
+                    .border_color(rgb(palette.line))
+                    .children(visible_cols.iter().zip(widths.iter()).map(|(&col, &w)| {
+                        let label = self.locale.message(column_message(col));
+                        let target_order = match col {
+                            ConnectionColumn::Host => Some(ConnectionOrder::Destination),
+                            ConnectionColumn::Download | ConnectionColumn::Upload => {
+                                Some(ConnectionOrder::TotalData)
+                            }
+                            ConnectionColumn::DlSpeed | ConnectionColumn::UlSpeed if !closed => {
+                                Some(ConnectionOrder::LiveRate)
+                            }
+                            _ => None,
+                        };
+                        let active = target_order == Some(self.connection_order);
+                        div()
+                            .w(px(f32::from(w)))
+                            .flex_shrink_0()
+                            .pr_2()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(if active {
+                                palette.accent
+                            } else {
+                                palette.muted
+                            }))
+                            .truncate()
+                            .when_some(target_order, |cell, ord| {
+                                cell.cursor_pointer().on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |paw, _, _, cx| {
+                                        paw.connection_order = if paw.connection_order == ord {
+                                            ConnectionOrder::Original
+                                        } else {
+                                            ord
+                                        };
+                                        cx.notify();
+                                    }),
+                                )
+                            })
+                            .child(label)
+                    }))
+                    .child(div().w(px(64.)).flex_shrink_0());
+
+                let cols_for_list = visible_cols.clone();
+                let widths_for_list = widths.clone();
+                let data_for_list = data.clone();
+                let can_close_row = !closed
+                    && self.desktop.is_some()
+                    && self.snapshot.can_close_active_connection(epoch);
+                let locale = self.locale;
+                let list = gpui_kit::uniform_list(
+                    "connections-virtual-table",
+                    row_count,
+                    cx.processor(move |_paw, range: std::ops::Range<usize>, _window, cx| {
+                        range
+                            .map(|row_idx| {
+                                let row = &data_for_list[row_idx];
+                                let row_for_modal = row.clone();
+                                let conn_id = row.connection.id.clone();
+                                let dest_for_close = row.destination.clone();
+                                div()
+                                    .id(("conn-vrow", row.index))
+                                    .min_w(px(total_width))
+                                    .h(px(36.))
+                                    .px_3()
+                                    .flex()
+                                    .items_center()
+                                    .border_b_1()
+                                    .border_color(rgb(palette.line))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(rgb(palette.hover)))
+                                    .on_click(cx.listener(move |paw, _, window, cx| {
+                                        paw.open_connection_detail_modal(
+                                            row_for_modal.clone(),
+                                            closed,
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                    .children(cols_for_list.iter().zip(widths_for_list.iter()).map(
+                                        |(&col, &w)| {
+                                            let (text, color_kind, right) = column_cell_text(
+                                                col,
+                                                &row.connection,
+                                                &row.destination,
+                                                &row.route,
+                                                row.rate,
+                                            );
+                                            let color = match color_kind {
+                                                Some(0) => palette.down,
+                                                Some(1) => palette.up,
+                                                _ => palette.text,
+                                            };
+                                            div()
+                                                .w(px(f32::from(w)))
+                                                .flex_shrink_0()
+                                                .pr_2()
+                                                .text_xs()
+                                                .text_color(rgb(color))
+                                                .when(right, |d| d.text_right())
+                                                .truncate()
+                                                .child(text)
+                                        },
+                                    ))
+                                    .child(
+                                        div().w(px(64.)).flex_shrink_0().flex().justify_end().when(
+                                            !closed,
+                                            |slot| {
+                                                let id_copy = conn_id.clone();
+                                                slot.child(connection_close_button(
+                                                    palette,
+                                                    &conn_id,
+                                                    &dest_for_close,
+                                                    locale,
+                                                    !can_close_row,
+                                                    cx.listener(move |paw, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        if let Some(desktop) = paw.desktop.as_ref()
+                                                        {
+                                                            paw.error = desktop
+                                                                .close_connection(
+                                                                    epoch,
+                                                                    id_copy.clone(),
+                                                                )
+                                                                .err()
+                                                                .map(|e| e.to_string());
+                                                        }
+                                                        cx.notify();
+                                                    }),
+                                                ))
+                                            },
+                                        ),
+                                    )
+                            })
+                            .collect()
+                    }),
+                )
+                .track_scroll(&self.connections_scroll)
+                .h_full()
+                .w_full();
+
+                let scroll = self.connections_scroll.clone();
+                tools.body_mode = page_shell::BodyMode::FullBleed;
+                tools.scroll_top = page_shell::scroll_top_button(
+                    self.connections_scroll.0.borrow().base_handle.offset().y < px(-120.),
+                    self.locale,
+                    chrome,
+                    cx.listener(move |_, _, _, cx| {
+                        scroll.scroll_to_item(0, ScrollStrategy::Top);
+                        cx.notify();
+                    }),
+                );
+
+                return div()
+                    .size_full()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(
+                        self.matching_close_panel(cx)
+                            .map(|panel| div().child(panel)),
+                    )
+                    .child(
+                        themed_card(palette)
+                            .p_0()
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_hidden()
+                            .flex()
+                            .flex_col()
+                            .child(header)
+                            .child(div().flex_1().min_h_0().w_full().child(list)),
+                    );
+            }
+
+            let layout = connection_table::Layout::for_viewport(viewport).with_palette(palette);
+            let selected_index = self.connection_detail.as_ref().and_then(|selection| {
+                detail_row_index(selection, &self.snapshot, self.closed_connections_open)
+            });
+            let return_index = self
+                .connection_detail_return
+                .as_ref()
+                .and_then(|selection| {
+                    detail_row_index(selection, &self.snapshot, self.closed_connections_open)
+                });
+            let table = themed_card(palette)
+                .p_0()
+                .children(layout.header(self.locale, self.closed_connections_open))
+                .children(results.into_iter().map(|row| {
+                    let connection_order::ConnectionListRow {
+                        index,
+                        connection: c,
+                        destination,
+                        route,
+                    } = row;
+                    let selected = selected_index == Some(index);
+                    let return_focus =
+                        selected || (selected_index.is_none() && return_index == Some(index));
+                    let selection = if let Some(closed_key) = rows[index].0 {
+                        ConnectionDetailSelection::Closed(closed_key)
+                    } else {
+                        ConnectionDetailSelection::Active {
+                            sample: self.snapshot.connections.as_ref().unwrap().clone(),
+                            index,
+                        }
+                    };
+                    let close_selection = selection.clone();
+                    let details = small_connection_button(
+                        ("connection-details", index),
+                        self.locale.message(Message::ConnectionDetails),
+                        cx,
+                    )
+                    .aria_expanded(selected)
+                    .when(return_focus, |button| {
+                        button.track_focus(&self.connection_detail_focus)
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.connection_detail_focus.focus(window, cx);
+                        this.connection_detail_return = None;
+                        this.connection_detail = Some(selection.clone());
+                        cx.notify();
+                    }));
+                    let mut actions = div().flex().items_center().gap_1().child(details);
+                    if !self.closed_connections_open {
+                        let key = c.id.clone();
+                        let button_key = key.clone();
+                        let disabled = self.desktop.is_none()
+                            || !self.snapshot.can_close_active_connection(epoch);
+                        actions = actions.child(connection_close_button(
+                            palette,
+                            &button_key,
+                            &destination,
+                            self.locale,
+                            disabled,
+                            cx.listener(move |this, _, _, cx| {
+                                this.error = match this.desktop.as_ref() {
+                                    Some(desktop) => desktop
+                                        .close_connection(epoch, key.clone())
+                                        .err()
+                                        .map(|error| error.to_string()),
+                                    None => Some(
+                                        "Connection is no longer available or the session changed"
+                                            .into(),
+                                    ),
+                                };
+                                cx.notify();
+                            }),
+                        ));
+                    }
+                    let dir_rate = self
+                        .snapshot
+                        .connection_direction_rates
+                        .get(index)
+                        .copied()
+                        .flatten();
+                    let dest_cell = if c.metadata.process.is_empty() {
+                        connection_table::value(&destination).font_weight(FontWeight::MEDIUM)
+                    } else {
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                connection_table::value(&destination)
+                                    .flex_1()
+                                    .font_weight(FontWeight::MEDIUM),
+                            )
+                            .child(compact_chip(
+                                c.metadata.process.clone(),
+                                palette.muted,
+                                palette.canvas,
+                            ))
+                    };
+                    let rule_text = connection_rule_label(c);
+                    let row_el = layout.row(
+                        [
+                            dest_cell,
+                            connection_table::value(&route),
+                            connection_table::value(&rule_text),
+                            layout.transfers(
+                                index,
+                                c,
+                                (self.connection_order == ConnectionOrder::LiveRate)
+                                    .then_some(dir_rate),
+                            ),
+                        ],
+                        actions.into_any_element(),
+                        self.closed_connections_open,
+                        self.locale,
+                    );
+                    let mut item = div().child(row_el);
+                    if selected {
+                        let close = small_connection_button(
+                            "connection-details-close",
+                            self.locale.message(Message::CloseDetails),
+                            cx,
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.connection_detail_return = Some(close_selection.clone());
+                                this.connection_detail = None;
+                                this.connection_detail_focus.focus(window, cx);
+                                cx.notify();
+                            },
+                        ));
+                        item =
+                            item.child(
+                                div()
+                                    .px_4()
+                                    .py_3()
+                                    .border_b_1()
+                                    .border_color(rgb(palette.line))
+                                    .bg(rgb(palette.chrome))
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .child(div().font_weight(FontWeight::SEMIBOLD).child(
+                                                self.locale.message(Message::ConnectionDetails),
+                                            ))
+                                            .child(close),
+                                    )
+                                    .child(rich_connection_detail_fields(
+                                        palette,
+                                        c,
+                                        &destination,
+                                        &route,
+                                        dir_rate,
+                                        self.closed_connections_open,
+                                        self.locale,
+                                    )),
+                            );
+                    }
+                    item
+                }));
+            return page
+                .children(
+                    self.matching_close_panel(cx)
+                        .map(|panel| div().child(panel)),
+                )
+                .when(self.closed_connections_open, |page| {
+                    page.child(div().text_sm().text_color(rgb(palette.muted)).child(
+                        self.locale.closed_connection_history_detail(
+                            meow_paw::app::CLOSED_CONNECTION_LIMIT,
+                        ),
+                    ))
+                })
+                .child(table);
+        }
+        let _ = (viewport, tools, cx, chrome, palette);
+        self.telemetry_placeholder(
+            Message::NoActiveConnections,
+            Message::StartToViewConnections,
+        )
+    }
+}

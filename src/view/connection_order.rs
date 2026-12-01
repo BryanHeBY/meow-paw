@@ -103,8 +103,12 @@ fn matches_labels(c: &Connection, destination: &str, route: &str, pattern: &Patt
         destination,
         route,
         &c.rule,
+        &c.rule_payload,
         &c.metadata.process,
         &c.metadata.process_path,
+        &c.metadata.source_ip,
+        &c.metadata.sniff_host,
+        &c.metadata.conn_type,
         connection_transport(c.metadata.network.as_deref(), ""),
     ]
     .into_iter()

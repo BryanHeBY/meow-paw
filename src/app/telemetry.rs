@@ -1,6 +1,6 @@
 //! Read-only polling must not delay the controller owner or its Stop path.
 
-use super::{Snapshot, TrafficRate, retain_inventory};
+use super::{ConnectionRate, Snapshot, TrafficRate, retain_inventory};
 use crate::engine::controller::{Connection, Controller, Inventory, MemoryUsage, Traffic};
 use std::{
     io,
@@ -243,18 +243,25 @@ impl Sample {
         // Keep the last good inventory on a transient controller failure.
         retain_inventory(snapshot, inventory);
         snapshot.connection_history.record(connections.as_ref());
+        let directional_rates = match (
+            snapshot.connection_sample_at,
+            snapshot.connections.as_deref(),
+            connections.as_deref(),
+        ) {
+            (Some(previous_at), Some(previous), Some(current)) => connection_direction_rates(
+                previous,
+                current,
+                at.saturating_duration_since(previous_at),
+            ),
+            _ => Vec::new(),
+        };
         snapshot.connection_rates = Arc::new(
-            match (
-                snapshot.connection_sample_at,
-                snapshot.connections.as_deref(),
-                connections.as_deref(),
-            ) {
-                (Some(previous_at), Some(previous), Some(current)) => {
-                    connection_rates(previous, current, at.saturating_duration_since(previous_at))
-                }
-                _ => Vec::new(),
-            },
+            directional_rates
+                .iter()
+                .map(|rate| rate.map(ConnectionRate::total))
+                .collect(),
         );
+        snapshot.connection_direction_rates = Arc::new(directional_rates);
         snapshot.connection_sample_at = connections.as_ref().map(|_| at);
         snapshot.connections = connections;
         snapshot.traffic = traffic;
@@ -263,11 +270,11 @@ impl Sample {
     }
 }
 
-fn connection_rates(
+fn connection_direction_rates(
     previous: &[Connection],
     current: &[Connection],
     elapsed: Duration,
-) -> Vec<Option<u64>> {
+) -> Vec<Option<ConnectionRate>> {
     use std::collections::HashMap;
 
     let elapsed_nanos = elapsed.as_nanos();
@@ -292,11 +299,26 @@ fn connection_rates(
                 .get(&(row.id.as_str(), row.start.as_deref()?))
                 .copied()
                 .flatten()?;
-            let upload = u128::from(row.upload?.checked_sub(old.upload?)?);
-            let download = u128::from(row.download?.checked_sub(old.download?)?);
-            let bytes_per_second = (upload + download) * 1_000_000_000 / elapsed_nanos;
-            Some(u64::try_from(bytes_per_second).unwrap_or(u64::MAX))
+            let upload_delta = u128::from(row.upload?.checked_sub(old.upload?)?);
+            let download_delta = u128::from(row.download?.checked_sub(old.download?)?);
+            let upload =
+                u64::try_from(upload_delta * 1_000_000_000 / elapsed_nanos).unwrap_or(u64::MAX);
+            let download =
+                u64::try_from(download_delta * 1_000_000_000 / elapsed_nanos).unwrap_or(u64::MAX);
+            Some(ConnectionRate { upload, download })
         })
+        .collect()
+}
+
+#[cfg(test)]
+fn connection_rates(
+    previous: &[Connection],
+    current: &[Connection],
+    elapsed: Duration,
+) -> Vec<Option<u64>> {
+    connection_direction_rates(previous, current, elapsed)
+        .into_iter()
+        .map(|rate| rate.map(ConnectionRate::total))
         .collect()
 }
 

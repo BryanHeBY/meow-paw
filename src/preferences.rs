@@ -1,3 +1,5 @@
+mod connections;
+pub(crate) use connections::{ConnectionColumn, ConnectionTablePrefs};
 mod home;
 pub(crate) use home::{HomeCards, HomeRouteSort, HomeTrafficRange};
 mod navigation;
@@ -91,6 +93,8 @@ struct Selections {
     subscription_use_proxy: bool,
     #[serde(skip_serializing_if = "proxy_groups::GroupPreferences::is_empty")]
     proxy_groups: proxy_groups::GroupPreferences,
+    #[serde(skip_serializing_if = "connections::ConnectionTablePrefs::is_default")]
+    connection_table: connections::ConnectionTablePrefs,
 }
 
 #[derive(Default)]

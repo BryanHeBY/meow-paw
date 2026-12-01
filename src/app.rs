@@ -118,7 +118,20 @@ impl TrafficHistory {
     }
 }
 
-pub const CLOSED_CONNECTION_LIMIT: usize = 100;
+pub const CLOSED_CONNECTION_LIMIT: usize = 500;
+
+/// Per-direction live transfer rate (bytes/sec) for one active connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConnectionRate {
+    pub upload: u64,
+    pub download: u64,
+}
+
+impl ConnectionRate {
+    pub fn total(self) -> u64 {
+        self.upload.saturating_add(self.download)
+    }
+}
 
 /// An opaque, in-memory identity for one observed closed connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -149,6 +162,10 @@ impl ConnectionHistory {
         &self,
     ) -> impl ExactSizeIterator<Item = (ClosedConnectionKey, &Connection)> + '_ {
         self.closed.iter().rev().map(|(key, row)| (*key, row))
+    }
+
+    pub fn clear_closed(&mut self) {
+        Arc::make_mut(&mut self.closed).clear();
     }
 
     fn record(&mut self, sample: Option<&Arc<Vec<Connection>>>) {
@@ -567,6 +584,8 @@ pub struct Snapshot {
     connection_sample_at: Option<Instant>,
     /// Rates correspond by row index to the current connections receipt.
     pub connection_rates: Arc<Vec<Option<u64>>>,
+    /// Per-direction live speeds corresponding by row index to `connections`.
+    pub connection_direction_rates: Arc<Vec<Option<ConnectionRate>>>,
     pub close_matching: Option<CloseMatchingProgress>,
     close_matching_serial: u64,
     pub connection_history: ConnectionHistory,
@@ -985,6 +1004,9 @@ enum Command {
         epoch: u64,
         id: String,
     },
+    CloseAllConnections {
+        epoch: u64,
+    },
     CloseMatching(CloseMatching),
     RetryLogs(u64, LogHistory),
 }
@@ -1322,6 +1344,24 @@ impl Desktop {
         self.send(Command::CloseConnection { epoch, id })
     }
 
+    pub fn close_all_connections(&self, epoch: u64) -> io::Result<()> {
+        let s = self.snapshot.lock().expect("snapshot poisoned");
+        if self.stop.load(Ordering::Acquire)
+            || self.quit.load(Ordering::Acquire)
+            || !s.can_close_active_connection(epoch)
+        {
+            return Err(io::Error::other(STALE_CONNECTION_CLOSE));
+        }
+        drop(s);
+        self.send(Command::CloseAllConnections { epoch })
+    }
+
+    pub fn clear_closed_connections(&self) {
+        let mut s = self.snapshot.lock().expect("snapshot poisoned");
+        s.connection_history.clear_closed();
+        s.revision = s.revision.wrapping_add(1);
+    }
+
     pub fn enable_system_proxy(&self, consent: crate::system_proxy::Consent) -> io::Result<()> {
         #[cfg(all(target_os = "macos", feature = "macos-proxy-preview"))]
         {
@@ -1540,9 +1580,11 @@ fn run(
                         s.unlock
                             .finish(job.without_checks(unlock::Phase::Cancelled));
                     }),
-                    Command::CloseConnection { .. } => change(snapshot, |s| {
-                        s.action_error = Some(STALE_CONNECTION_CLOSE.into());
-                    }),
+                    Command::CloseConnection { .. } | Command::CloseAllConnections { .. } => {
+                        change(snapshot, |s| {
+                            s.action_error = Some(STALE_CONNECTION_CLOSE.into());
+                        })
+                    }
                     Command::ApplyRefreshedSubscription(request) => request.skip(),
                     _ => {}
                 }
@@ -1598,6 +1640,33 @@ fn run(
                 };
                 if let Err(completion) = result {
                     change(snapshot, |s| s.unlock.finish(completion));
+                }
+            }
+            Ok(Command::CloseAllConnections { epoch }) => {
+                let valid = {
+                    let s = snapshot.lock().expect("snapshot poisoned");
+                    session.is_some()
+                        && epoch == generation
+                        && !stop.load(Ordering::Acquire)
+                        && !quit.load(Ordering::Acquire)
+                        && s.can_close_active_connection(epoch)
+                };
+                if valid {
+                    if let Err(error) = session
+                        .as_ref()
+                        .expect("validated session")
+                        .controller
+                        .close_all_connections()
+                    {
+                        change(snapshot, |s| s.action_error = Some(error.to_string()));
+                    } else {
+                        change(snapshot, |s| s.action_error = None);
+                    }
+                    telemetry.invalidate();
+                } else {
+                    change(snapshot, |s| {
+                        s.action_error = Some(STALE_CONNECTION_CLOSE.into());
+                    });
                 }
             }
             Ok(Command::CloseConnection { epoch, id }) => {
@@ -2508,6 +2577,7 @@ fn route_selection_current(
 fn clear_connection_history(snapshot: &mut Snapshot) {
     snapshot.connection_sample_at = None;
     snapshot.connection_rates = Arc::default();
+    snapshot.connection_direction_rates = Arc::default();
     close_matching::expire(snapshot);
     snapshot.connection_history = ConnectionHistory {
         generation: snapshot.probe_epoch,
@@ -3636,18 +3706,21 @@ mod tests {
     #[test]
     fn connection_history_is_bounded_and_has_deterministic_batch_order() {
         let mut history = ConnectionHistory::default();
+        let count = CLOSED_CONNECTION_LIMIT + 3;
         connection_sample(
             &mut history,
-            (0..103)
+            (0..count)
                 .rev()
-                .map(|i| connection(&format!("{i:03}"), "host"))
+                .map(|i| connection(&format!("{i:04}"), "host"))
                 .collect(),
         );
         connection_sample(&mut history, vec![]);
         let ids = history.recent().map(|c| c.id.as_str()).collect::<Vec<_>>();
         assert_eq!(ids.len(), CLOSED_CONNECTION_LIMIT);
-        assert_eq!(ids[0], "102");
-        assert_eq!(ids[99], "003");
+        assert_eq!(ids[0], format!("{:04}", count - 1));
+        assert_eq!(ids[CLOSED_CONNECTION_LIMIT - 1], "0003");
+        history.clear_closed();
+        assert_eq!(history.recent().len(), 0);
     }
 
     #[test]

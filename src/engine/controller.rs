@@ -144,6 +144,8 @@ pub struct Connection {
     pub chains: Vec<String>,
     #[serde(default)]
     pub rule: String,
+    #[serde(default, rename = "rulePayload", deserialize_with = "nullable_string")]
+    pub rule_payload: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -151,8 +153,16 @@ pub struct Connection {
 pub struct Metadata {
     #[serde(default, deserialize_with = "optional_network")]
     pub network: Option<String>,
+    #[serde(default, rename = "type", deserialize_with = "nullable_string")]
+    pub conn_type: String,
+    #[serde(default, rename = "sourceIP", deserialize_with = "nullable_string")]
+    pub source_ip: String,
+    #[serde(default)]
+    pub source_port: serde_json::Value,
     #[serde(default)]
     pub host: String,
+    #[serde(default, rename = "sniffHost", deserialize_with = "nullable_string")]
+    pub sniff_host: String,
     #[serde(
         default,
         rename = "destinationIP",
@@ -161,6 +171,14 @@ pub struct Metadata {
     pub destination_ip: String,
     #[serde(default)]
     pub destination_port: serde_json::Value,
+    #[serde(
+        default,
+        rename = "remoteDestination",
+        deserialize_with = "nullable_string"
+    )]
+    pub remote_destination: String,
+    #[serde(default, rename = "dnsMode", deserialize_with = "nullable_string")]
+    pub dns_mode: String,
     // The core reports these only when it has process attribution for the flow.
     #[serde(default, deserialize_with = "nullable_string")]
     pub process: String,
@@ -625,6 +643,20 @@ impl Controller {
         let response = request.call().map_err(http_error)?;
         if response.status().as_u16() != 204 {
             return Err(ControllerError::Status(response.status().as_u16()));
+        }
+        Ok(())
+    }
+
+    pub fn close_all_connections(&self) -> Result<(), ControllerError> {
+        let url = self.endpoint(&["connections"]);
+        let mut request = self.agent.delete(url.as_str());
+        if !self.secret.is_empty() {
+            request = request.header("Authorization", format!("Bearer {}", self.secret));
+        }
+        let response = request.call().map_err(http_error)?;
+        let code = response.status().as_u16();
+        if code != 204 && code != 200 {
+            return Err(ControllerError::Status(code));
         }
         Ok(())
     }
@@ -1178,6 +1210,27 @@ mod tests {
             c.unfix_proxy("Auto"),
             Err(ControllerError::Status(404))
         ));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn parses_extended_connection_metadata_and_closes_all_connections() {
+        let (c, worker) = fixture(vec![
+            (
+                "GET /connections HTTP/",
+                r#"{"connections":[{"id":"c1","upload":10,"download":20,"rule":"DOMAIN-SUFFIX","rulePayload":"example.com","chains":["Proxy"],"metadata":{"network":"tcp","type":"HTTP","sourceIP":"127.0.0.1","sourcePort":"54321","host":"example.com","sniffHost":"sni.example.com","destinationIP":"93.184.216.34","destinationPort":"443","remoteDestination":"93.184.216.34","dnsMode":"normal","process":"curl","processPath":"/usr/bin/curl"}}]}"#,
+            ),
+            ("DELETE /connections HTTP/", "!"),
+        ]);
+        let list = c.connections().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].rule_payload, "example.com");
+        assert_eq!(list[0].metadata.conn_type, "HTTP");
+        assert_eq!(list[0].metadata.source_ip, "127.0.0.1");
+        assert_eq!(list[0].metadata.sniff_host, "sni.example.com");
+        assert_eq!(list[0].metadata.remote_destination, "93.184.216.34");
+        assert_eq!(list[0].metadata.dns_mode, "normal");
+        c.close_all_connections().unwrap();
         worker.join().unwrap();
     }
 }

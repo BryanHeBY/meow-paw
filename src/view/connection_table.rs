@@ -105,10 +105,12 @@ impl Layout {
         &self,
         index: usize,
         connection: &Connection,
-        live_rate: Option<Option<u64>>,
+        live_rate: Option<Option<meow_paw::app::ConnectionRate>>,
     ) -> Div {
-        let direction = |key, arrow, value: Option<u64>, ink| {
-            let shown = value.map(bytes).unwrap_or_else(|| "—".to_owned());
+        let direction = |key, arrow, value: Option<u64>, suffix: &str, ink| {
+            let shown = value
+                .map(|v| format!("{}{suffix}", bytes(v)))
+                .unwrap_or_else(|| "—".to_owned());
             let text = SharedString::from(format!("{arrow} {shown}"));
             div()
                 .id((key, index))
@@ -125,9 +127,24 @@ impl Layout {
         };
         if let Some(rate) = live_rate {
             return div()
-                .text_xs()
-                .text_right()
-                .child(rate.map_or_else(|| "—".to_owned(), |rate| format!("{}/s", bytes(rate))));
+                .flex()
+                .justify_end()
+                .when(self.wide, |row| row.flex_col().items_end().gap(px(1.)))
+                .when(!self.wide, |row| row.flex_wrap().gap(px(5.)))
+                .child(direction(
+                    "connection-row-download",
+                    "↓",
+                    rate.map(|r| r.download),
+                    "/s",
+                    self.palette.down,
+                ))
+                .child(direction(
+                    "connection-row-upload",
+                    "↑",
+                    rate.map(|r| r.upload),
+                    "/s",
+                    self.palette.up,
+                ));
         }
         div()
             .flex()
@@ -138,12 +155,14 @@ impl Layout {
                 "connection-row-download",
                 "↓",
                 connection.download,
+                "",
                 self.palette.down,
             ))
             .child(direction(
                 "connection-row-upload",
                 "↑",
                 connection.upload,
+                "",
                 self.palette.up,
             ))
     }
