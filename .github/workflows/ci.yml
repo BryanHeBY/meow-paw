@@ -36,7 +36,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y build-essential clang pkg-config \
             libfontconfig1-dev libvulkan-dev libwayland-dev libx11-dev libxcb1-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev
+            libxkbcommon-dev libxkbcommon-x11-dev xvfb xauth
 
       - name: Select Rust stable
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
@@ -58,3 +58,12 @@ jobs:
 
       - name: Run desktop and library tests
         run: cargo +stable test --locked --features desktop --all-targets
+
+      - name: Run native Home and Profiles visual regressions
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a cargo +stable test --locked --features visual-test --bin meow-paw -- \
+            view::home_dashboard::ui_tests \
+            profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales \
+            profiles_first_viewport_keeps_drop_receiver_and_first_card_visible \
+            profiles_distinguishes_no_profiles_from_filtered_out_profiles

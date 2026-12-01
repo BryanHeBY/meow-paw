@@ -348,8 +348,18 @@ fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mu
             );
             gpui_kit::base::Root::new(paw, window, cx)
         });
-        for (width, columns) in [(640., 1), (760., 2), (820., 2), (1120., 3)] {
-            ui.simulate_resize(size(px(width), px(1080.)));
+        for (width, height, columns) in [
+            (640., 1080., 1),
+            (709., 1080., 1),
+            (710., 1080., 1),
+            (747., 1080., 1),
+            (748., 1080., 2),
+            (760., 1080., 2),
+            (820., 1080., 2),
+            (1008., 738., 2),
+            (1120., 1080., 3),
+        ] {
+            ui.simulate_resize(size(px(width), px(height)));
             ui.update(|window, cx| {
                 window.activate_window();
                 window.render_frame(cx);
@@ -372,6 +382,7 @@ fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mu
                         .then_with(|| a.origin.x.partial_cmp(&b.origin.x).unwrap())
                 });
                 let first = cards[0];
+                assert!(first.origin.y + first.size.height <= px(height));
                 assert!(toolbar.origin.y + toolbar.size.height <= first.origin.y);
                 for (index, card) in cards.into_iter().enumerate() {
                     assert!(card.origin.x + card.size.width <= px(width));
@@ -719,4 +730,70 @@ fn real_profile_apply_starts_and_reloads_owned_meow(cx: &mut TestAppContext) {
         assert!(proxy_status(proxy_port.get(), origin_port).is_none(), "owned listener survived quit");
     });
     response.join().unwrap();
+}
+
+#[gpui_kit::test]
+fn profiles_distinguishes_no_profiles_from_filtered_out_profiles(cx: &mut TestAppContext) {
+    use gpui_kit::{SharedString, px, size};
+    use std::path::Path;
+
+    cx.update(gpui_kit::init);
+    let files = tempfile::tempdir().unwrap();
+    let path = files.path().join("Fixture.yaml");
+    std::fs::write(&path, "rules: []\n").unwrap();
+
+    for locale in [Locale::En, Locale::ZhCn] {
+        for selected in [None, Some(path.as_path())] {
+            let card = SharedString::from(format!("profile-card:{path:?}"));
+            let selected = selected.map(Path::to_path_buf);
+            let mut preferences = Preferences::default();
+            if let Some(path) = &selected {
+                preferences.remember(false, path).unwrap();
+            }
+            let holder = Rc::new(RefCell::new(None));
+            let capture = holder.clone();
+            let has_profile = selected.is_some();
+            let (_, ui) = cx.add_window_view(move |window, cx| {
+                let paw = open(
+                    None,
+                    selected,
+                    (Page::Profiles, locale),
+                    false,
+                    (preferences, None),
+                    window,
+                    cx,
+                );
+                *capture.borrow_mut() = Some(paw.clone());
+                gpui_kit::base::Root::new(paw, window, cx)
+            });
+            let paw = holder.borrow_mut().take().unwrap();
+            ui.simulate_resize(size(px(1008.), px(738.)));
+            ui.update(|window, cx| {
+                window.activate_window();
+                window.render_frame(cx);
+                let shows = |window: &gpui_kit::Window, message| {
+                    gpui_kit::base::test_support::texts(window)
+                        .iter()
+                        .any(|text| text.visible() && text.text() == locale.message(message))
+                };
+                let toolbar = window.find("profiles-toolbar");
+                assert!(toolbar.visible());
+                assert!(toolbar.bounds().origin.y + toolbar.bounds().size.height <= px(738.));
+                if has_profile {
+                    assert!(window.find(card.clone()).visible());
+                    let filter = paw.read(cx).profile_filter.clone();
+                    filter.update(cx, |input, cx| {
+                        input.set_value("fixture-does-not-match", window, cx);
+                    });
+                    window.render_frame(cx);
+                    assert!(shows(window, Message::NoMatchingProfiles));
+                    assert!(!shows(window, Message::NoLocalProfiles));
+                    assert!(window.try_find(card.clone()).is_none());
+                } else {
+                    assert!(shows(window, Message::NoLocalProfiles));
+                    assert!(!shows(window, Message::NoMatchingProfiles));
+                }
+            });
+        }
+    }
 }

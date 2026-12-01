@@ -96,10 +96,10 @@ mod tests {
             (640., 1),
             (709., 1),
             (710., 1),
-            (735., 1),
-            (736., 2),
+            (747., 1),
+            (748., 2),
             (760., 2),
-            (1000., 2),
+            (1008., 2),
             (1120., 3),
             (1300., 4),
             (1900., 4),
@@ -108,6 +108,17 @@ mod tests {
             let viewport = px(viewport);
             let rail = SidebarLayout::for_viewport(viewport);
             assert_eq!(Layout::from_viewport(viewport, rail).columns, columns);
+        }
+    }
+    #[test]
+    fn widening_profiles_never_removes_columns() {
+        let mut last_count = 1;
+        for width in 480..=3000 {
+            let viewport = px(width as f32);
+            let rail = SidebarLayout::for_viewport(viewport);
+            let count = Layout::from_viewport(viewport, rail).columns;
+            assert!(count >= last_count, "columns regressed at {width}px");
+            last_count = count;
         }
     }
 }
