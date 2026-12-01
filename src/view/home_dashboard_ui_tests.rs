@@ -457,3 +457,88 @@ fn listener_copy_notifies_once_and_reduce_motion_is_a_named_switch(cx: &mut Test
         assert!(!paw.read(cx).preferences.reduce_motion());
     });
 }
+
+#[gpui_kit::test]
+fn home_cards_visibility_traffic_ranges_and_info_cards_work(cx: &mut TestAppContext) {
+    use crate::preferences::HomeTrafficRange;
+    use meow_paw::{
+        app::EngineStatus,
+        engine::controller::{MemoryUsage, Rule, Traffic},
+    };
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    cx.update(gpui_kit::init);
+    let holder = Rc::new(RefCell::new(None));
+    let capture = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Overview, Locale::En),
+            false,
+            (crate::preferences::Preferences::default(), None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| {
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
+            paw.snapshot.core_version = Some("meow 0.29.1".into());
+            paw.snapshot.started_at = Some(Instant::now());
+            paw.snapshot.memory = Some(MemoryUsage {
+                inuse: 12 * 1024 * 1024,
+                oslimit: 0,
+            });
+            paw.snapshot.rules = Some(Arc::new(vec![Rule {
+                kind: "MATCH".into(),
+                payload: String::new(),
+                proxy: "DIRECT".into(),
+            }]));
+            paw.snapshot.traffic = Some(Traffic {
+                up: 100,
+                down: 200,
+                up_total: 1000,
+                down_total: 2000,
+            });
+        });
+        *capture.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().expect("test-owned Home");
+    ui.simulate_resize(gpui_kit::size(px(1120.), px(900.)));
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        assert!(window.find("home-engine-info-card").visible());
+        assert!(window.find("home-system-info-card").visible());
+        let text = gpui_kit::base::test_support::texts(window);
+        assert!(text.iter().any(|row| row.text() == "meow 0.29.1"));
+        assert!(text.iter().any(|row| row.text() == "12.0 MiB"));
+
+        window.click("home-toggle-usage", cx);
+        window.render_frame(cx);
+        window.click(("home-traffic-range", 1_usize), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            paw.read(cx).preferences.home_traffic_range(),
+            HomeTrafficRange::FiveMinutes
+        );
+
+        window.click("home-cards-settings", cx);
+        window.render_frame(cx);
+        assert!(window.find("home-cards-dialog-list").visible());
+        window.click("home-card-toggle-traffic", cx);
+        window.render_frame(cx);
+        assert!(!paw.read(cx).preferences.home_cards().traffic);
+        assert!(window.try_find("home-traffic-card").is_none());
+
+        window.click("home-cards-reset", cx);
+        window.render_frame(cx);
+        assert!(paw.read(cx).preferences.home_cards().traffic);
+        assert!(window.find("home-traffic-card").visible());
+
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("home-cards-dialog-list").is_none());
+    });
+}

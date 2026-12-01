@@ -1,0 +1,334 @@
+//! Home Traffic statistics card with multi-range GPUI Canvas line chart.
+use super::*;
+use crate::preferences::HomeTrafficRange;
+
+fn range_label(range: HomeTrafficRange) -> Message {
+    match range {
+        HomeTrafficRange::OneMinute => Message::HomeTrafficRange1m,
+        HomeTrafficRange::FiveMinutes => Message::HomeTrafficRange5m,
+        HomeTrafficRange::TenMinutes => Message::HomeTrafficRange10m,
+    }
+}
+
+fn compact_stat(
+    palette: Palette,
+    label: &'static str,
+    value: String,
+    accent: u32,
+    sub: Option<String>,
+) -> Div {
+    div()
+        .min_w(px(96.))
+        .flex_1()
+        .rounded_md()
+        .bg(rgb(palette.canvas))
+        .px_3()
+        .py_2()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(typography::caption(palette, label))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(accent))
+                .child(value.clone().test_text(value)),
+        )
+        .when_some(sub, |card, text| {
+            card.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(palette.muted))
+                    .truncate()
+                    .child(text),
+            )
+        })
+}
+
+impl Paw {
+    pub(super) fn home_traffic_card(&self, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.content_palette();
+        let usage_toggle = themed_secondary_button(
+            palette,
+            "home-toggle-usage",
+            if self.show_usage {
+                self.locale.message(Message::HideDetails)
+            } else {
+                self.locale.message(Message::ShowDetails)
+            },
+        )
+        .aria_expanded(self.show_usage)
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.show_usage = !this.show_usage;
+            cx.notify();
+        }));
+        let (up, down, total) = self.traffic();
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let (total_breakdown, connections_text) = if active_telemetry(&self.snapshot) {
+            let breakdown = self
+                .snapshot
+                .traffic
+                .as_ref()
+                .map(|t| format!("↓ {} · ↑ {}", bytes(t.down_total), bytes(t.up_total)));
+            let conns = self
+                .snapshot
+                .connections
+                .as_ref()
+                .map(|list| list.len().to_string())
+                .unwrap_or_else(|| "—".into());
+            (breakdown, conns)
+        } else {
+            (None, "—".into())
+        };
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        let (total_breakdown, connections_text): (Option<String>, String) = (None, "—".into());
+
+        let memory_text = self.memory_usage_text().unwrap_or_else(|| "—".into());
+
+        home_dashboard::card_header(
+            palette,
+            "home-traffic-card",
+            "icons/gauge.svg",
+            self.locale.message(Message::Traffic),
+            Some(usage_toggle.into_any_element()),
+        )
+        .test_support()
+        .child(
+            div()
+                .px_4()
+                .pb_3()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .id("home-traffic-rates")
+                        .test_support()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(compact_stat(
+                            palette,
+                            self.locale.message(Message::Download),
+                            down,
+                            palette.down,
+                            None,
+                        ))
+                        .child(compact_stat(
+                            palette,
+                            self.locale.message(Message::Upload),
+                            up,
+                            palette.up,
+                            None,
+                        ))
+                        .child(compact_stat(
+                            palette,
+                            self.locale.message(Message::SessionTotal),
+                            total,
+                            palette.text,
+                            total_breakdown,
+                        ))
+                        .child(compact_stat(
+                            palette,
+                            self.locale.message(Message::HomeActiveConnections),
+                            connections_text,
+                            palette.accent,
+                            None,
+                        ))
+                        .child(compact_stat(
+                            palette,
+                            self.locale.message(Message::Memory),
+                            memory_text,
+                            palette.muted,
+                            None,
+                        )),
+                )
+                .when(self.show_usage, |body| {
+                    body.child(self.home_traffic_timeline(cx))
+                }),
+        )
+        .into_any_element()
+    }
+
+    fn home_traffic_timeline(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = self.content_palette();
+        let selected_range = self.preferences.home_traffic_range();
+        let range_controls = div()
+            .id("home-traffic-ranges")
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(
+                HomeTrafficRange::ALL
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, range)| {
+                        let active = range == selected_range;
+                        let label = self.locale.message(range_label(range));
+                        SemanticButton::new(("home-traffic-range", i))
+                            .accessibility_label(label)
+                            .rounded_sm()
+                            .px_2()
+                            .py(px(2.))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .bg(rgb(if active {
+                                palette.accent
+                            } else {
+                                palette.canvas
+                            }))
+                            .text_color(rgb(if active {
+                                palette.on_accent
+                            } else {
+                                palette.muted
+                            }))
+                            .hover(move |s| {
+                                s.bg(rgb(if active {
+                                    palette.accent
+                                } else {
+                                    palette.hover
+                                }))
+                            })
+                            .child(label)
+                            .on_click(cx.listener(move |paw, _, _, cx| {
+                                let _ = paw.preferences.set_home_traffic_range(range);
+                                cx.notify();
+                            }))
+                    }),
+            );
+
+        div()
+            .id("home-traffic-timeline")
+            .test_support()
+            .border_t_1()
+            .border_color(rgb(palette.line))
+            .pt_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(typography::primary_value(
+                                palette,
+                                self.locale.message(Message::TrafficActivity),
+                            ))
+                            .child(range_controls),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .child(traffic_legend(
+                                palette,
+                                self.locale.message(Message::Download),
+                                palette.down,
+                            ))
+                            .child(traffic_legend(
+                                palette,
+                                self.locale.message(Message::Upload),
+                                palette.up,
+                            )),
+                    ),
+            )
+            .child(self.home_traffic_canvas(selected_range.seconds(), 96.))
+    }
+
+    fn home_traffic_canvas(&self, window_secs: usize, height: f32) -> Div {
+        let palette = self.content_palette();
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if active_telemetry(&self.snapshot) {
+            let samples = self.snapshot.traffic_history.recent_window(window_secs);
+            if let Some(peak) = samples
+                .iter()
+                .flatten()
+                .map(|rate| rate.up.max(rate.down))
+                .max()
+            {
+                let scale_peak = peak.max(1);
+                let grid_color = palette.line;
+                let down_color = palette.down;
+                let up_color = palette.up;
+                let graph = canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        // Subtle mid and top reference lines.
+                        for fraction in [0.0_f32, 0.5_f32, 1.0_f32] {
+                            let y =
+                                bounds.origin.y + px(2.) + (bounds.size.height - px(4.)) * fraction;
+                            let mut rule = PathBuilder::stroke(px(1.));
+                            rule.move_to(point(bounds.origin.x, y));
+                            rule.line_to(point(bounds.origin.x + bounds.size.width, y));
+                            if let Ok(path) = rule.build() {
+                                window.paint_path(path, rgb(grid_color));
+                            }
+                        }
+                        let denom = window_secs.saturating_sub(1).max(1) as f32;
+                        let step = bounds.size.width / denom;
+                        let pad = window_secs.saturating_sub(samples.len());
+                        for (upload, color) in [(false, down_color), (true, up_color)] {
+                            let mut path = PathBuilder::stroke(px(1.75));
+                            let mut connected = false;
+                            for (index, sample) in samples.iter().enumerate() {
+                                let Some(rate) = sample else {
+                                    connected = false;
+                                    continue;
+                                };
+                                let value = if upload { rate.up } else { rate.down };
+                                let ratio = (value as f64 / scale_peak as f64) as f32;
+                                let x = bounds.origin.x + step * (pad + index) as f32;
+                                let y = bounds.origin.y
+                                    + px(2.)
+                                    + (bounds.size.height - px(4.)) * (1. - ratio);
+                                if connected {
+                                    path.line_to(point(x, y));
+                                } else {
+                                    path.move_to(point(x, y));
+                                }
+                                connected = true;
+                            }
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, rgb(color));
+                            }
+                        }
+                    },
+                )
+                .w_full()
+                .h(px(height));
+
+                return div().mt_2().child(graph).child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_2()
+                        .mt_1()
+                        .text_xs()
+                        .text_color(rgb(palette.muted))
+                        .child(
+                            self.locale
+                                .traffic_chart_history(window_secs.saturating_sub(1)),
+                        )
+                        .child(
+                            self.locale
+                                .traffic_chart_peak(&format!("{}/s", bytes(peak))),
+                        ),
+                );
+            }
+        }
+        let _ = (window_secs, height);
+        div()
+            .mt_2()
+            .text_xs()
+            .text_color(rgb(palette.muted))
+            .child(self.locale.message(Message::TrafficNoSamples))
+    }
+}

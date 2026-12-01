@@ -24,27 +24,21 @@ impl Layout {
         !self.columns
     }
 
-    pub(super) fn summary_row(&self, profile: Stateful<Div>, route: Stateful<Div>) -> Div {
-        Self::row(profile, route, self.summary_columns)
+    pub(super) fn summary_columns(&self) -> bool {
+        self.summary_columns
     }
 
-    pub(super) fn status_and_traffic(
-        &self,
-        network: Stateful<Div>,
-        mode: Stateful<Div>,
-        traffic: impl IntoElement,
-    ) -> Vec<AnyElement> {
-        if self.columns {
-            vec![
-                Self::row(network, mode, self.columns).into_any_element(),
-                traffic.into_any_element(),
-            ]
-        } else {
-            vec![
-                network.min_w_0().w_full().test_support().into_any_element(),
-                mode.min_w_0().w_full().test_support().into_any_element(),
-                traffic.into_any_element(),
-            ]
+    pub(super) fn pair_row(
+        first: Option<Stateful<Div>>,
+        second: Option<Stateful<Div>>,
+        columns: bool,
+    ) -> Option<Div> {
+        match (first, second) {
+            (Some(first), Some(second)) => Some(Self::row(first, second, columns)),
+            (Some(only), None) | (None, Some(only)) => {
+                Some(div().child(only.min_w_0().w_full().test_support()))
+            }
+            (None, None) => None,
         }
     }
 
@@ -155,13 +149,24 @@ impl Paw {
                 None => Message::OverviewProxyModeWaiting,
             };
             let choices = Mode::ALL.into_iter().map(|mode| {
-                let (id, label) = match mode {
-                    Mode::Rule => ("home-mode-rule", Message::ModeRule),
-                    Mode::Global => ("home-mode-global", Message::ModeGlobal),
-                    Mode::Direct => ("home-mode-direct", Message::ModeDirect),
+                let (id, label, icon) = match mode {
+                    Mode::Rule => ("home-mode-rule", Message::ModeRule, "icons/git-branch.svg"),
+                    Mode::Global => ("home-mode-global", Message::ModeGlobal, "icons/globe.svg"),
+                    Mode::Direct => (
+                        "home-mode-direct",
+                        Message::ModeDirect,
+                        "icons/arrow-up-right.svg",
+                    ),
                 };
                 let selected = active == Some(mode);
                 let label = self.locale.message(label);
+                let icon_color = if selected {
+                    palette.on_accent
+                } else if receipt.is_none() {
+                    palette.muted
+                } else {
+                    palette.accent
+                };
                 SemanticButton::new(id)
                     .aria_toggled(if selected {
                         gpui_kit::accesskit::Toggled::True
@@ -170,6 +175,9 @@ impl Paw {
                     })
                     .accessibility_label(label)
                     .disabled(receipt.is_none())
+                    .flex()
+                    .items_center()
+                    .gap_1()
                     .rounded_md()
                     .px_3()
                     .py_2()
@@ -192,6 +200,7 @@ impl Paw {
                         palette.text
                     }))
                     .font_weight(FontWeight::SEMIBOLD)
+                    .child(line_icon(icon, icon_color, 14.))
                     .child(label)
                     .focus_visible(move |style| {
                         style.border_color(rgb(if selected {

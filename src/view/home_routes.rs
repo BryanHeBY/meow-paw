@@ -187,12 +187,208 @@ fn route_text(label: String) -> Div {
         .child(label.clone().test_text(label))
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn home_sort_message(sort: crate::preferences::HomeRouteSort) -> Message {
+    use crate::preferences::HomeRouteSort;
+    match sort {
+        HomeRouteSort::Configured => Message::HomeRouteSortDefault,
+        HomeRouteSort::Delay => Message::HomeRouteSortDelay,
+        HomeRouteSort::Name => Message::HomeRouteSortName,
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn resolve_leaf_node<'a>(
+    inventory: &'a Inventory,
+    mut name: &'a str,
+) -> (&'a str, Option<&'a meow_paw::engine::controller::Proxy>) {
+    for _ in 0..8 {
+        let Some(group) = inventory.groups.get(name) else {
+            break;
+        };
+        let Some(next) = group.now.as_deref() else {
+            return (name, Some(group));
+        };
+        if next == name {
+            return (name, Some(group));
+        }
+        name = next;
+    }
+    let node = inventory
+        .nodes
+        .iter()
+        .find(|n| n.name == name)
+        .map(|n| &n.proxy)
+        .or_else(|| inventory.groups.get(name));
+    (name, node)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn active_probe_url(paw: &Paw, cx: &App) -> Option<url::Url> {
+    meow_paw::app::parse_probe_url(&paw.probe_url.read(cx).value())
+        .or_else(|| meow_paw::app::parse_probe_url(route_controls::DEFAULT_PROBE_URL))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn member_delay_ms(
+    snapshot: &meow_paw::app::Snapshot,
+    inventory: &Inventory,
+    probe_url: Option<&url::Url>,
+    name: &str,
+) -> Option<u32> {
+    if let Some(url) = probe_url
+        && let Some(origin) = meow_paw::app::unique_proxy(inventory, name)
+    {
+        let target = meow_paw::app::ProxyProbeTarget {
+            origin,
+            name: name.to_owned(),
+        };
+        if let Some(status) = snapshot.probes.status(url, &target) {
+            return match status {
+                meow_paw::app::ProxyProbeStatus::Measured(ms) => Some(ms),
+                _ => None,
+            };
+        }
+    }
+    let (_, proxy) = resolve_leaf_node(inventory, name);
+    proxy.and_then(|p| p.latest_delay_ms().map(u32::from))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn home_delay_badge(
+    snapshot: &meow_paw::app::Snapshot,
+    inventory: &Inventory,
+    probe_url: Option<&url::Url>,
+    leaf_name: &str,
+    locale: Locale,
+    palette: Palette,
+) -> Option<Div> {
+    use meow_paw::app::ProxyProbeStatus;
+    let status = probe_url.and_then(|url| {
+        let origin = meow_paw::app::unique_proxy(inventory, leaf_name)?;
+        let target = meow_paw::app::ProxyProbeTarget {
+            origin,
+            name: leaf_name.to_owned(),
+        };
+        snapshot.probes.status(url, &target)
+    });
+    match status {
+        Some(ProxyProbeStatus::Running) => Some(compact_chip(
+            locale.message(Message::OverviewProxyChecking),
+            palette.accent,
+            palette.accent_fill,
+        )),
+        Some(ProxyProbeStatus::Measured(ms)) => {
+            let color = match ms {
+                1..=249 => palette.good,
+                250..=399 => palette.accent,
+                _ => palette.warn,
+            };
+            Some(compact_chip(format!("{ms} ms"), color, palette.canvas))
+        }
+        Some(ProxyProbeStatus::Unavailable) => Some(compact_chip(
+            locale.message(Message::Unavailable),
+            palette.error,
+            palette.error_fill,
+        )),
+        None => {
+            let (_, proxy) = resolve_leaf_node(inventory, leaf_name);
+            let ms = proxy.and_then(|p| p.latest_delay_ms().map(u32::from))?;
+            let color = match ms {
+                1..=249 => palette.good,
+                250..=399 => palette.accent,
+                _ => palette.warn,
+            };
+            Some(compact_chip(format!("{ms} ms"), color, palette.canvas))
+        }
+    }
+}
+
 impl Paw {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn home_active_group<'a>(
+        &'a self,
+        mode: Mode,
+        inventory: &'a Inventory,
+    ) -> Option<(&'a String, &'a meow_paw::engine::controller::Proxy)> {
+        let groups: Vec<_> = mode_groups(inventory, Some(mode))
+            .into_iter()
+            .filter(|(name, group)| {
+                !group.hidden
+                    && !name.trim().is_empty()
+                    && (mode != Mode::Global || name.as_str() == "GLOBAL")
+            })
+            .collect();
+        if let Some(selected) = self.home_selected_group.as_deref()
+            && let Some(found) = groups.iter().find(|(name, _)| name.as_str() == selected)
+        {
+            return Some(*found);
+        }
+        groups.into_iter().next()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn probe_home_active_route(
+        &mut self,
+        leaf_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(desktop) = &self.desktop else {
+            return;
+        };
+        let Some(inventory) = self.snapshot.inventory.as_deref() else {
+            return;
+        };
+        let Some(origin) = meow_paw::app::unique_proxy(inventory, &leaf_name) else {
+            notice::report(
+                "home-route-probe",
+                self.locale,
+                Err(Message::HomeRouteProbeFailed),
+                window,
+                cx,
+            );
+            return;
+        };
+        let url = meow_paw::app::parse_probe_url(&self.probe_url.read(cx).value())
+            .or_else(|| meow_paw::app::parse_probe_url(route_controls::DEFAULT_PROBE_URL));
+        let Some(url) = url else {
+            notice::report(
+                "home-route-probe",
+                self.locale,
+                Err(Message::HomeRouteProbeFailed),
+                window,
+                cx,
+            );
+            return;
+        };
+        let target = meow_paw::app::ProxyProbeTarget {
+            origin,
+            name: leaf_name,
+        };
+        if desktop
+            .probe_proxy(self.snapshot.probe_epoch, target, url.as_str())
+            .is_err()
+        {
+            notice::report(
+                "home-route-probe",
+                self.locale,
+                Err(Message::HomeRouteProbeFailed),
+                window,
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
     pub(super) fn overview_route(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let palette = self.content_palette();
+        let sort = self.preferences.home_route_sort();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        let (detail, preview) = {
-            let (detail, selections, excess) = if mode_receipt(&self.snapshot).is_some() {
+        let receipt = mode_receipt(&self.snapshot);
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let (detail, preview, controls, probe_leaf) = {
+            let (detail, selections, excess) = if receipt.is_some() {
                 overview_route_summary(self.snapshot.mode, self.snapshot.inventory.as_deref())
             } else {
                 (Message::OverviewRouteUnavailable, Vec::new(), 0)
@@ -219,10 +415,203 @@ impl Paw {
                     preview = preview.child(self.locale.overview_route_excess(excess));
                 }
             }
-            (detail, preview)
+
+            let probe_url = active_probe_url(self, cx);
+            let mut controls: Option<Div> = None;
+            let mut probe_leaf: Option<String> = None;
+            if let Some((epoch, selector_revision, mode)) = receipt
+                && mode != Mode::Direct
+                && let Some(inventory) = self.snapshot.inventory.as_deref()
+                && let Some((active_group_name, active_group)) =
+                    self.home_active_group(mode, inventory)
+            {
+                let current_member = active_group.now.as_deref().unwrap_or("—");
+                let (leaf_name, leaf_proxy) = resolve_leaf_node(inventory, current_member);
+                if meow_paw::app::unique_proxy(inventory, leaf_name).is_some() {
+                    probe_leaf = Some(leaf_name.to_owned());
+                }
+                let mut badges = div().flex().flex_wrap().items_center().gap_1();
+                if let Some(proxy) = leaf_proxy {
+                    if !proxy.kind.is_empty() {
+                        badges = badges.child(compact_chip(
+                            proxy.kind.clone(),
+                            palette.muted,
+                            palette.canvas,
+                        ));
+                    }
+                    if proxy.udp == Some(true) {
+                        badges =
+                            badges.child(compact_chip("UDP", palette.accent, palette.accent_fill));
+                    }
+                }
+                if let Some(delay) = home_delay_badge(
+                    &self.snapshot,
+                    inventory,
+                    probe_url.as_ref(),
+                    leaf_name,
+                    self.locale,
+                    palette,
+                ) {
+                    badges = badges.child(delay);
+                }
+
+                let interactive = self.desktop.is_some() && !self.quit_pending();
+                if interactive {
+                    use gpui_kit::component::Sizable;
+                    use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+                    let visible_groups: Vec<(String, String)> = mode_groups(inventory, Some(mode))
+                        .into_iter()
+                        .filter(|(name, group)| {
+                            !group.hidden
+                                && !name.trim().is_empty()
+                                && (mode != Mode::Global || name.as_str() == "GLOBAL")
+                        })
+                        .map(|(name, group)| {
+                            (
+                                name.clone(),
+                                group.now.clone().unwrap_or_else(|| "—".into()),
+                            )
+                        })
+                        .collect();
+                    let active_group_owned = active_group_name.clone();
+                    let view = cx.weak_entity();
+                    let group_btn = Button::new("home-route-group-select")
+                        .small()
+                        .accessibility_label(self.locale.message(Message::HomeSelectGroup))
+                        .label(active_group_owned.clone())
+                        .disabled(visible_groups.len() <= 1)
+                        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                            visible_groups.iter().fold(menu, |menu, (group, now)| {
+                                let view = view.clone();
+                                let group_name = group.clone();
+                                let checked = group == &active_group_owned;
+                                menu.item(
+                                    PopupMenuItem::new(format!("{group} → {now}"))
+                                        .checked(checked)
+                                        .on_click(move |_, _, cx| {
+                                            let _ = view.update(cx, |paw, cx| {
+                                                paw.home_selected_group = Some(group_name.clone());
+                                                cx.notify();
+                                            });
+                                        }),
+                                )
+                            })
+                        });
+
+                    let selectable = active_group.kind.eq_ignore_ascii_case("selector");
+                    let mut members: Vec<(usize, String, Option<u32>)> = active_group
+                        .all
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, member)| {
+                            let ms = member_delay_ms(
+                                &self.snapshot,
+                                inventory,
+                                probe_url.as_ref(),
+                                member,
+                            );
+                            (idx, member.clone(), ms)
+                        })
+                        .collect();
+                    match sort {
+                        crate::preferences::HomeRouteSort::Configured => {}
+                        crate::preferences::HomeRouteSort::Delay => {
+                            members.sort_by_key(|(idx, _, ms)| (ms.is_none(), *ms, *idx));
+                        }
+                        crate::preferences::HomeRouteSort::Name => {
+                            members.sort_by(|a, b| {
+                                a.1.to_lowercase()
+                                    .cmp(&b.1.to_lowercase())
+                                    .then_with(|| a.0.cmp(&b.0))
+                            });
+                        }
+                    }
+                    let current_member_owned = current_member.to_owned();
+                    let target_group = active_group_name.clone();
+                    let view = cx.weak_entity();
+                    let node_btn = Button::new("home-route-node-select")
+                        .small()
+                        .accessibility_label(self.locale.message(Message::HomeSelectNode))
+                        .label(current_member_owned.clone())
+                        .disabled(!selectable || members.is_empty())
+                        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                            members.iter().fold(menu, |menu, (_, member, ms)| {
+                                let view = view.clone();
+                                let group = target_group.clone();
+                                let next_member = member.clone();
+                                let checked = member == &current_member_owned;
+                                let item_label = match ms {
+                                    Some(ms) => format!("{member} ({ms} ms)"),
+                                    None => member.clone(),
+                                };
+                                menu.item(PopupMenuItem::new(item_label).checked(checked).on_click(
+                                    move |_, window, cx| {
+                                        let _ = view.update(cx, |paw, cx| {
+                                            if let Some(desktop) = &paw.desktop
+                                                && desktop
+                                                    .select(
+                                                        epoch,
+                                                        selector_revision,
+                                                        mode,
+                                                        group.clone(),
+                                                        next_member.clone(),
+                                                    )
+                                                    .is_err()
+                                            {
+                                                notice::report(
+                                                    "home-route-select",
+                                                    paw.locale,
+                                                    Err(Message::HomeRouteSwitchFailed),
+                                                    window,
+                                                    cx,
+                                                );
+                                            }
+                                            cx.notify();
+                                        });
+                                    },
+                                ))
+                            })
+                        });
+
+                    controls = Some(
+                        div()
+                            .mt_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(group_btn)
+                                    .child(node_btn),
+                            )
+                            .child(badges),
+                    );
+                } else {
+                    controls = Some(div().mt_1().child(badges));
+                }
+            }
+
+            (detail, preview, controls, probe_leaf)
         };
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-        let (detail, preview) = (Message::OverviewRouteUnavailable, div().child("—"));
+        let (detail, preview, controls, probe_leaf): (
+            Message,
+            Div,
+            Option<Div>,
+            Option<String>,
+        ) = (
+            Message::OverviewRouteUnavailable,
+            div().child("—"),
+            None,
+            None,
+        );
+
         let proxies = themed_secondary_button(
             palette,
             "home-proxies",
@@ -237,14 +626,69 @@ impl Paw {
                 cx.notify();
             }
         }));
-        #[cfg(target_os = "macos")]
-        let live_actions = self.macos_proxy_routes(cx);
+
+        let header_actions = {
+            let mut row = div().flex().items_center().gap_1();
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            if self.desktop.is_some()
+                && !self.quit_pending()
+                && receipt.is_some_and(|(_, _, mode)| mode != Mode::Direct)
+            {
+                let sort_label = self.locale.message(home_sort_message(sort));
+                row = row.child(
+                    SemanticButton::new("home-route-sort")
+                        .accessibility_label(sort_label)
+                        .rounded_md()
+                        .p_1()
+                        .border_1()
+                        .border_color(rgb(palette.line))
+                        .bg(rgb(palette.canvas))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(rgb(palette.hover)))
+                        .tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(sort_label).build(window, cx)
+                        })
+                        .child(line_icon("icons/arrow-down-a-z.svg", palette.muted, 14.))
+                        .on_click(cx.listener(|paw, _, _, cx| {
+                            let next = paw.preferences.home_route_sort().next();
+                            let _ = paw.preferences.set_home_route_sort(next);
+                            cx.notify();
+                        })),
+                );
+                if let Some(leaf) = probe_leaf {
+                    let probe_label = self.locale.message(Message::HomeTestActiveNode);
+                    row = row.child(
+                        SemanticButton::new("home-route-probe")
+                            .accessibility_label(probe_label)
+                            .rounded_md()
+                            .p_1()
+                            .border_1()
+                            .border_color(rgb(palette.line))
+                            .bg(rgb(palette.canvas))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(rgb(palette.hover)))
+                            .tooltip(move |window, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(probe_label)
+                                    .build(window, cx)
+                            })
+                            .child(line_icon("icons/gauge.svg", palette.accent, 14.))
+                            .on_click(cx.listener(move |paw, _, window, cx| {
+                                paw.probe_home_active_route(leaf.clone(), window, cx);
+                            })),
+                    );
+                }
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+            let _ = (sort, probe_leaf);
+            row.child(proxies)
+        };
+
         home_dashboard::card_header(
             palette,
             "home-route-card",
             Page::Proxies.icon(),
             self.locale.message(Message::OverviewCurrentRoute),
-            Some(proxies.into_any_element()),
+            Some(header_actions.into_any_element()),
         )
         .child(
             div()
@@ -268,25 +712,7 @@ impl Paw {
                         .text_color(rgb(palette.muted))
                         .child(preview),
                 )
-                .when_some(
-                    {
-                        #[cfg(target_os = "macos")]
-                        {
-                            live_actions
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        {
-                            None::<Div>
-                        }
-                    },
-                    |body, actions| {
-                        body.child(
-                            actions
-                                .text_color(rgb(palette.text))
-                                .bg(rgb(palette.surface)),
-                        )
-                    },
-                ),
+                .children(controls),
         )
     }
 }

@@ -1,5 +1,6 @@
 //! Home dashboard page.
 use super::super::*;
+use crate::preferences::HomeCards;
 
 impl Paw {
     #[cfg(any(target_os = "linux", windows))]
@@ -95,31 +96,78 @@ impl Paw {
     pub(in crate::view) fn overview(
         &self,
         layout: home_dashboard::Layout,
+        tools: &mut PageTools,
         cx: &mut Context<Self>,
     ) -> Div {
         let palette = self.content_palette();
-        let (raw_phase, port) = self.state();
-        let address = port.map_or_else(
-            || {
-                self.locale
-                    .message(overview_missing_listener_message(raw_phase))
-                    .into()
-            },
-            |p| format!("127.0.0.1:{p}"),
+        let chrome = self.chrome_palette();
+        let customize_label = self.locale.message(Message::HomeCustomizeCards);
+        let customize = themed_secondary_button(chrome, "home-cards-settings", customize_label)
+            .track_focus(&self.home_cards_focus)
+            .on_click(cx.listener(|paw, event, window, cx| {
+                if matches!(event, ClickEvent::Keyboard(_)) {
+                    cx.stop_propagation();
+                }
+                paw.open_home_cards_dialog(window, cx);
+            }));
+        tools.actions = Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(self.session_header_status())
+                .child(customize)
+                .into_any_element(),
         );
-        let copy = port.map(|port| {
-            themed_secondary_button(palette, "copy-listener", self.locale.message(Message::Copy))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    notice::copy(
-                        format!("127.0.0.1:{port}"),
-                        this.locale,
-                        Message::ListenerAddressCopied,
-                        window,
-                        cx,
-                    );
-                }))
-                .into_any_element()
-        });
+
+        let visible = self.preferences.home_cards();
+        let profile = visible.profile.then(|| self.home_profile_card(cx));
+        let route = visible.route.then(|| self.overview_route(cx));
+        let network = visible.network.then(|| self.home_network_card(cx));
+        let mode = visible
+            .mode
+            .then(|| self.home_mode(layout.is_compact(), cx));
+        let traffic = visible.traffic.then(|| self.home_traffic_card(cx));
+        let engine_info = visible.engine_info.then(|| self.home_engine_info_card(cx));
+        let system_info = visible.system_info.then(|| self.home_system_info_card(cx));
+
+        let summary = home_dashboard::Layout::pair_row(profile, route, layout.summary_columns());
+        let controls = home_dashboard::Layout::pair_row(network, mode, !layout.is_compact());
+        let info = home_dashboard::Layout::pair_row(engine_info, system_info, !layout.is_compact());
+
+        if summary.is_none() && controls.is_none() && traffic.is_none() && info.is_none() {
+            return div().child(empty_state::themed_panel_with_action(
+                palette,
+                EmptyArt::NoTelemetry,
+                self.locale.message(Message::HomeAllCardsHidden),
+                self.locale.message(Message::HomeAllCardsHiddenDetail),
+                Some(
+                    themed_secondary_button(
+                        palette,
+                        "home-cards-reset-empty",
+                        self.locale.message(Message::HomeCardsReset),
+                    )
+                    .on_click(cx.listener(|paw, _, window, cx| {
+                        paw.save_home_cards(HomeCards::default(), window, cx);
+                    }))
+                    .into_any_element(),
+                ),
+            ));
+        }
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(summary)
+            .children(controls)
+            .children(traffic)
+            .children(info)
+    }
+
+    fn home_profile_card(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let palette = self.content_palette();
+        let (raw_phase, _) = self.state();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let (running, applying, active) = (
             self.state().1.is_some(),
@@ -145,6 +193,46 @@ impl Paw {
             self.subscription_for(path)
                 .map(|(_, id)| (id, path.to_owned()))
         });
+        let source_chip = current.map(|path| {
+            let is_sub = self.subscription_paths.iter().any(|p| p.as_path() == path);
+            compact_chip(
+                self.locale.message(if is_sub {
+                    Message::Subscription
+                } else {
+                    Message::LocalFile
+                }),
+                if is_sub {
+                    palette.accent
+                } else {
+                    palette.muted
+                },
+                if is_sub {
+                    palette.accent_fill
+                } else {
+                    palette.canvas
+                },
+            )
+        });
+        let subscription_meta = current
+            .filter(|path| self.subscription_paths.iter().any(|p| p.as_path() == *path))
+            .and_then(|path| self.subscription_metadata.get(path))
+            .and_then(Option::as_ref);
+        let usage = subscription_meta
+            .and_then(|meta| meta.user_info.as_ref())
+            .and_then(|info| info.traffic)
+            .filter(|usage| usage.total_bytes > 0);
+        let expiry = subscription_meta
+            .and_then(|meta| meta.user_info.as_ref())
+            .and_then(|info| info.expires_unix)
+            .and_then(provider_date);
+        let schedule_label = subscription_meta.map(|meta| {
+            if meta.automatic_refresh_due_at.is_some() {
+                Message::SubscriptionAutoEnabled
+            } else {
+                Message::SubscriptionManualOnly
+            }
+        });
+
         let profiles = themed_secondary_button(
             palette,
             "home-profiles",
@@ -155,7 +243,7 @@ impl Paw {
             this.load_subscription_metadata(cx);
             cx.notify();
         }));
-        let profile = home_dashboard::card_header(
+        home_dashboard::card_header(
             palette,
             "home-profile-card",
             Page::Profiles.icon(),
@@ -169,9 +257,77 @@ impl Paw {
                 .pb_3()
                 .child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(current_label.clone().test_text(current_label)),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(current_label.clone().test_text(current_label)),
+                        )
+                        .children(source_chip),
                 )
+                .when_some(usage, |body, usage| {
+                    let label = self
+                        .locale
+                        .subscription_usage(&bytes(usage.used_bytes), &bytes(usage.total_bytes));
+                    let percent = (100.0 * usage.used_bytes as f64 / usage.total_bytes as f64)
+                        .clamp(0.0, 100.0);
+                    let bar_color = if percent >= 95.0 {
+                        palette.error
+                    } else if percent >= 80.0 {
+                        palette.warn
+                    } else {
+                        palette.accent
+                    };
+                    body.child(
+                        div()
+                            .mt_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .text_xs()
+                                    .text_color(rgb(palette.muted))
+                                    .child(label.clone())
+                                    .when_some(expiry.clone(), |row, date| {
+                                        row.child(self.locale.subscription_expiry(&date))
+                                    }),
+                            )
+                            .child(
+                                gpui_kit::component::progress::Progress::new("home-profile-usage")
+                                    .accessibility_label(label)
+                                    .value(percent as f32)
+                                    .color(rgb(bar_color))
+                                    .h(px(4.)),
+                            ),
+                    )
+                })
+                .when(usage.is_none() && expiry.is_some(), |body| {
+                    body.when_some(expiry.clone(), |body, date| {
+                        body.child(
+                            div()
+                                .mt_1()
+                                .text_xs()
+                                .text_color(rgb(palette.muted))
+                                .child(self.locale.subscription_expiry(&date)),
+                        )
+                    })
+                })
+                .when_some(schedule_label, |body, msg| {
+                    body.child(
+                        div()
+                            .mt_1()
+                            .child(typography::caption(palette, self.locale.message(msg))),
+                    )
+                })
                 .when(
                     overview_show_next_profile(current, self.profile.as_deref()),
                     |body| {
@@ -218,7 +374,7 @@ impl Paw {
                 card.child(
                     div()
                         .px_4()
-                        .pb_4()
+                        .pb_3()
                         .text_sm()
                         .text_color(rgb(palette.muted))
                         .child(if self.subscription_busy {
@@ -230,8 +386,33 @@ impl Paw {
                         }),
                 )
             },
+        )
+    }
+
+    fn home_network_card(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let palette = self.content_palette();
+        let (raw_phase, port) = self.state();
+        let address = port.map_or_else(
+            || {
+                self.locale
+                    .message(overview_missing_listener_message(raw_phase))
+                    .into()
+            },
+            |p| format!("127.0.0.1:{p}"),
         );
-        let route = self.overview_route(cx);
+        let copy = port.map(|port| {
+            themed_secondary_button(palette, "copy-listener", self.locale.message(Message::Copy))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    notice::copy(
+                        format!("127.0.0.1:{port}"),
+                        this.locale,
+                        Message::ListenerAddressCopied,
+                        window,
+                        cx,
+                    );
+                }))
+                .into_any_element()
+        });
         #[cfg(any(
             target_os = "linux",
             windows,
@@ -307,187 +488,13 @@ impl Paw {
             all(target_os = "macos", feature = "macos-proxy-preview")
         ))]
         let network = network.children(self.home_proxy_consent_panel(cx));
-        let network = home_dashboard::card(
+        home_dashboard::card(
             palette,
             "home-network-card",
             "icons/radio-tower.svg",
             self.locale.message(Message::Network),
         )
-        .child(network);
-        let mode = self.home_mode(layout.is_compact(), cx);
-        let usage_toggle = themed_secondary_button(
-            palette,
-            "home-toggle-usage",
-            if self.show_usage {
-                self.locale.message(Message::HideDetails)
-            } else {
-                self.locale.message(Message::ShowDetails)
-            },
-        )
-        .aria_expanded(self.show_usage)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.show_usage = !this.show_usage;
-            cx.notify();
-        }));
-        let (up, down, total) = self.traffic();
-        let traffic = home_dashboard::surface(palette)
-            .px_4()
-            .py_2()
-            .id("home-traffic-card")
-            .test_support()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::BOLD)
-                            .child(self.locale.message(Message::Traffic)),
-                    )
-                    .child(usage_toggle),
-            )
-            .child(
-                div()
-                    .id("home-traffic-rates")
-                    .test_support()
-                    .flex()
-                    .gap_3()
-                    .child(traffic_metric(
-                        palette,
-                        self.locale.message(Message::Download),
-                        down,
-                        palette.down,
-                    ))
-                    .child(traffic_metric(
-                        palette,
-                        self.locale.message(Message::Upload),
-                        up,
-                        palette.up,
-                    ))
-                    .child(traffic_metric(
-                        palette,
-                        self.locale.message(Message::SessionTotal),
-                        total,
-                        palette.text,
-                    )),
-            )
-            .when(self.show_usage, |card| card.child(self.traffic_timeline()));
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(layout.summary_row(profile, route))
-            .children(layout.status_and_traffic(network, mode, traffic))
-    }
-
-    fn traffic_timeline(&self) -> impl IntoElement {
-        let palette = self.content_palette();
-        div()
-            .id("home-traffic-timeline")
-            .test_support()
-            .border_t_1()
-            .border_color(rgb(palette.line))
-            .pt_2()
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.locale.message(Message::TrafficActivity)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_4()
-                            .child(traffic_legend(
-                                palette,
-                                self.locale.message(Message::Download),
-                                palette.down,
-                            ))
-                            .child(traffic_legend(
-                                palette,
-                                self.locale.message(Message::Upload),
-                                palette.up,
-                            )),
-                    ),
-            )
-            .child(self.traffic_chart(60.))
-    }
-
-    fn traffic_chart(&self, height: f32) -> Div {
-        let palette = self.content_palette();
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        if active_telemetry(&self.snapshot) {
-            const DEFAULT_WINDOW_SECS: usize = 40;
-            let samples = self
-                .snapshot
-                .traffic_history
-                .recent_window(DEFAULT_WINDOW_SECS);
-            if let Some((peak, bars)) = traffic_bars(&samples, height) {
-                let pad = DEFAULT_WINDOW_SECS.saturating_sub(bars.len());
-                let columns = std::iter::repeat_n(None, pad).chain(bars).map(|sample| {
-                    let column = div().flex_1().flex().items_end().gap(px(1.)).h_full();
-                    match sample {
-                        Some((0., 0.)) => column
-                            .child(div().flex_1().h(px(2.)).rounded_sm().bg(rgb(palette.line))),
-                        Some((up, down)) => column
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .rounded_sm()
-                                    .h(px(down))
-                                    .bg(rgb(palette.down)),
-                            )
-                            .child(div().flex_1().rounded_sm().h(px(up)).bg(rgb(palette.up))),
-                        None => column,
-                    }
-                });
-                return div()
-                    .child(
-                        div()
-                            .mt_2()
-                            .h(px(height + 1.))
-                            .flex()
-                            .items_end()
-                            .gap(px(2.))
-                            .border_b_1()
-                            .border_color(rgb(palette.line))
-                            .children(columns),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .justify_between()
-                            .gap_2()
-                            .mt_1()
-                            .text_xs()
-                            .text_color(rgb(palette.muted))
-                            .child(
-                                self.locale
-                                    .traffic_chart_history(DEFAULT_WINDOW_SECS.saturating_sub(1)),
-                            )
-                            .child(
-                                self.locale
-                                    .traffic_chart_peak(&format!("{}/s", bytes(peak))),
-                            ),
-                    );
-            }
-        }
-        let _ = height;
-        div()
-            .mt_2()
-            .text_xs()
-            .text_color(rgb(palette.muted))
-            .child(self.locale.message(Message::TrafficNoSamples))
+        .child(network)
     }
 
     pub(in crate::view) fn memory_usage_text(&self) -> Option<String> {

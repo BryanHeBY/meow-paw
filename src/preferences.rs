@@ -1,3 +1,5 @@
+mod home;
+pub(crate) use home::{HomeCards, HomeRouteSort, HomeTrafficRange};
 mod navigation;
 pub(crate) use navigation::PageMove;
 mod proxy_groups;
@@ -75,6 +77,12 @@ struct Selections {
     sidebar_collapsed: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     navigation_order: Vec<String>,
+    #[serde(skip_serializing_if = "HomeCards::all_visible")]
+    home_cards: HomeCards,
+    #[serde(skip_serializing_if = "HomeTrafficRange::is_default")]
+    home_traffic_range: HomeTrafficRange,
+    #[serde(skip_serializing_if = "HomeRouteSort::is_default")]
+    home_route_sort: HomeRouteSort,
     #[serde(skip_serializing_if = "proxy_groups::GroupPreferences::is_empty")]
     proxy_groups: proxy_groups::GroupPreferences,
 }

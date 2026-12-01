@@ -29,7 +29,9 @@ mod file_picker;
 #[cfg(any(target_os = "linux", windows))]
 mod group_view_preferences;
 mod home_dashboard;
+mod home_info;
 mod home_routes;
+mod home_traffic;
 #[cfg(any(target_os = "linux", windows))]
 use crate::preferences::ProxyOrder;
 mod local_yaml_import;
@@ -815,6 +817,10 @@ pub struct Paw {
     proxy_search_clear_focus: FocusHandle,
     #[cfg(any(target_os = "linux", windows))]
     home_engine_details_focus: FocusHandle,
+    home_cards_focus: FocusHandle,
+    home_restart_focus: FocusHandle,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    home_selected_group: Option<String>,
     #[cfg(any(target_os = "linux", windows))]
     proxy_probe_settings_open: bool,
     #[cfg(any(target_os = "linux", windows))]
@@ -1161,6 +1167,10 @@ pub fn open(
             proxy_search_clear_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", windows))]
             home_engine_details_focus: cx.focus_handle(),
+            home_cards_focus: cx.focus_handle(),
+            home_restart_focus: cx.focus_handle(),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            home_selected_group: None,
             #[cfg(any(target_os = "linux", windows))]
             proxy_probe_settings_open: false,
             #[cfg(any(target_os = "linux", windows))]
@@ -4729,6 +4739,7 @@ impl Render for Paw {
         let body = match self.page {
             Page::Overview => self.overview(
                 home_dashboard::Layout::from_viewport(window.viewport_size().width, sidebar),
+                &mut tools,
                 cx,
             ),
             Page::Proxies => self.proxies(
@@ -6170,20 +6181,6 @@ fn destination_label(host: &str, port: &serde_json::Value) -> String {
     }
 }
 
-fn traffic_metric(palette: Palette, label: &'static str, value: String, color: u32) -> Div {
-    div()
-        .flex_1()
-        .min_w_0()
-        .child(div().text_xs().text_color(rgb(palette.muted)).child(label))
-        .child(
-            div()
-                .text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(color))
-                .child(value.clone().test_text(value)),
-        )
-}
-
 fn traffic_legend(palette: Palette, label: &'static str, color: u32) -> Div {
     div()
         .flex()
@@ -6195,10 +6192,10 @@ fn traffic_legend(palette: Palette, label: &'static str, color: u32) -> Div {
         .child(label)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
 type TrafficBars = Option<(u64, Vec<Option<(f32, f32)>>)>;
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
 fn traffic_bars(samples: &[Option<meow_paw::app::TrafficRate>], height: f32) -> TrafficBars {
     let peak = samples.iter().flatten().map(|s| s.up.max(s.down)).max()?;
     let scale = |value: u64| {
