@@ -1387,7 +1387,16 @@ impl Paw {
                         self.restore_group_views(snap.profile.as_deref());
                     }
                 }
+                let reload_open_rules =
+                    self.page == Page::Rules && entered_telemetry_session(&self.snapshot, &snap);
                 self.snapshot = snap;
+                if reload_open_rules {
+                    if self.rule_sets_open {
+                        self.request_rule_sets_once();
+                    } else if self.snapshot.rules.is_none() {
+                        self.read_rules();
+                    }
+                }
                 return true;
             }
         }
@@ -1547,8 +1556,13 @@ impl Paw {
                         if page == Page::Profiles {
                             this.load_subscription_metadata(cx);
                         }
+                        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                         if page == Page::Rules {
-                            this.read_rules();
+                            if this.rule_sets_open {
+                                this.request_rule_sets_once();
+                            } else {
+                                this.read_rules();
+                            }
                         }
                         cx.notify();
                     }))
@@ -1660,14 +1674,23 @@ impl Paw {
         self.session_header_status()
     }
 
-    fn telemetry_status_title(&self, inactive: Message) -> Message {
+    fn telemetry_placeholder(&self, title: Message, detail: Message) -> Div {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let (title, detail) = telemetry_status_copy(&self.snapshot).unwrap_or((title, detail));
+        telemetry_empty_state(self.locale.message(title), self.locale.message(detail))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn request_rule_sets_once(&mut self) {
+        if active_telemetry(&self.snapshot)
+            && self.snapshot.rule_providers.is_none()
+            && !self.snapshot.rule_provider_pending
         {
-            if self.snapshot.apply_pending() {
-                return Message::Applying;
-            }
+            self.rule_sets_read_failed = self
+                .desktop
+                .as_ref()
+                .is_none_or(|desktop| desktop.read_rule_providers().is_err());
         }
-        inactive
     }
 
     fn read_rules(&mut self) {
@@ -1715,15 +1738,7 @@ impl Paw {
                 this.rule_sets_tab_focus.focus(window, cx);
                 this.rule_sets_open = true;
                 this.rule_sets_read_failed = false;
-                if active_telemetry(&this.snapshot)
-                    && this.snapshot.rule_providers.is_none()
-                    && !this.snapshot.rule_provider_pending
-                {
-                    this.rule_sets_read_failed = this
-                        .desktop
-                        .as_ref()
-                        .is_none_or(|desktop| desktop.read_rule_providers().is_err());
-                }
+                this.request_rule_sets_once();
                 cx.notify();
             }));
             let page = div().flex().flex_col().gap_3();
@@ -1779,9 +1794,10 @@ impl Paw {
                         ));
                     let toolbar = actions.child(filter).child(button);
                     let table = if results.is_empty() {
-                        empty_state(
-                            self.locale.message(Message::NoMatchingRules),
-                            self.locale.message(Message::RuleFilterDetail),
+                        let (title, detail) = rule_empty_copy(rules.len());
+                        telemetry_empty_state(
+                            self.locale.message(title),
+                            self.locale.message(detail),
                         )
                     } else {
                         let next_is_last = results.len() - end <= PAGE_SIZE;
@@ -1872,20 +1888,16 @@ impl Paw {
                     };
                     page.child(toolbar).child(table)
                 }
-                None => page
-                    .child(actions.justify_between().child(button))
-                    .child(empty_state(
+                None => page.child(actions.justify_between().child(button)).child(
+                    telemetry_empty_state(
                         self.locale.message(Message::NoRuleSnapshot),
                         self.locale.message(Message::RefreshRulesDetail),
-                    )),
+                    ),
+                ),
             };
         }
         let _ = (width, cx);
-        empty_state(
-            self.locale
-                .message(self.telemetry_status_title(Message::NoRunningSession)),
-            self.locale.message(Message::StartToViewRules),
-        )
+        self.telemetry_placeholder(Message::NoRunningSession, Message::StartToViewRules)
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -2133,7 +2145,7 @@ impl Paw {
                     )
                 })
                 .when_some(guidance, |panel, (title, detail)| {
-                    panel.child(empty_state(title, detail))
+                    panel.child(telemetry_empty_state(title, detail))
                 })
                 .when(
                     history.state() == meow_paw::app::LogStreamState::Unavailable,
@@ -2178,7 +2190,7 @@ impl Paw {
                     .child(level_filters),
             );
             if entries.is_empty() && (paused || guidance.is_none()) {
-                return panel.child(empty_state(
+                return panel.child(telemetry_empty_state(
                     self.locale.message(if paused {
                         Message::PausedLogsEmpty
                     } else {
@@ -2195,7 +2207,7 @@ impl Paw {
                 return panel;
             }
             if visible.is_empty() {
-                return panel.child(empty_state(
+                return panel.child(telemetry_empty_state(
                     self.locale.message(Message::NoMatchingLogs),
                     self.locale.message(Message::LogFilterDetail),
                 ));
@@ -2262,16 +2274,12 @@ impl Paw {
         let _ = (viewport, cx);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot) {
-            return empty_state(
+            return telemetry_empty_state(
                 self.locale.message(Message::WaitingForLogs),
                 self.locale.message(Message::WaitingForLogsDetail),
             );
         }
-        empty_state(
-            self.locale
-                .message(self.telemetry_status_title(Message::NoRunningSession)),
-            self.locale.message(Message::StartToViewLogs),
-        )
+        self.telemetry_placeholder(Message::NoRunningSession, Message::StartToViewLogs)
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -5387,7 +5395,7 @@ impl Paw {
             } else if let Some(list) = &self.snapshot.connections {
                 list.iter().map(|row| (None, row)).collect()
             } else {
-                return page.child(toolbar.child(tabs)).child(empty_state(
+                return page.child(toolbar.child(tabs)).child(telemetry_empty_state(
                     self.locale.message(Message::LiveConnectionsUnavailable),
                     self.locale
                         .message(Message::LiveConnectionsUnavailableDetail),
@@ -5501,7 +5509,7 @@ impl Paw {
             let table = if results.is_empty() {
                 let (title, detail) =
                     connection_empty_messages(self.closed_connections_open, rows.len());
-                empty_state(self.locale.message(title), self.locale.message(detail))
+                telemetry_empty_state(self.locale.message(title), self.locale.message(detail))
             } else {
                 card()
                     .p_0()
@@ -5615,10 +5623,9 @@ impl Paw {
                 .child(table);
         }
         let _ = (viewport, cx);
-        empty_state(
-            self.locale
-                .message(self.telemetry_status_title(Message::NoActiveConnections)),
-            self.locale.message(Message::StartToViewConnections),
+        self.telemetry_placeholder(
+            Message::NoActiveConnections,
+            Message::StartToViewConnections,
         )
     }
 
@@ -7252,6 +7259,55 @@ fn active_telemetry(snapshot: &meow_paw::app::Snapshot) -> bool {
     // Do not show it as the status of the profile being applied.
     !snapshot.apply_pending()
         && matches!(snapshot.engine, meow_paw::app::EngineStatus::Running { .. })
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn entered_telemetry_session(old: &meow_paw::app::Snapshot, new: &meow_paw::app::Snapshot) -> bool {
+    active_telemetry(new)
+        && (!active_telemetry(old)
+            || old.probe_epoch != new.probe_epoch
+            || old.profile != new.profile)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn telemetry_status_copy(snapshot: &meow_paw::app::Snapshot) -> Option<(Message, Message)> {
+    use meow_paw::app::EngineStatus;
+    let title = if snapshot.apply_pending() {
+        Message::Applying
+    } else {
+        match snapshot.engine {
+            EngineStatus::Starting => Message::OverviewStarting,
+            EngineStatus::Stopping => Message::Stopping,
+            EngineStatus::Error(_) | EngineStatus::MixedPortInUse { .. } => {
+                return Some((
+                    Message::OverviewEngineError,
+                    Message::OverviewEngineErrorHint,
+                ));
+            }
+            EngineStatus::Stopped | EngineStatus::Running { .. } => return None,
+        }
+    };
+    Some((title, Message::TelemetryTransitionDetail))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn rule_empty_copy(total: usize) -> (Message, Message) {
+    if total == 0 {
+        (Message::EmptyRuleSnapshot, Message::EmptyRuleSnapshotDetail)
+    } else {
+        (Message::NoMatchingRules, Message::RuleFilterDetail)
+    }
+}
+
+fn telemetry_empty_state(title: &'static str, detail: &'static str) -> Div {
+    card()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_3()
+        .py_3()
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(div().text_sm().text_color(rgb(FAINT)).child(detail))
 }
 
 fn empty_state(title: &'static str, detail: &'static str) -> Div {
@@ -8997,6 +9053,35 @@ mod tests {
         assert!(valid_subscription_url(
             " https://example.invalid/feed?token=secret "
         ));
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn telemetry_empty_copy_and_reload_follow_the_owned_session() {
+        use meow_paw::app::{EngineStatus, Snapshot};
+
+        let stopped = Snapshot::default();
+        let mut snapshot = Snapshot::default();
+        snapshot.engine = EngineStatus::Starting;
+        assert_eq!(
+            telemetry_status_copy(&snapshot).unwrap().0,
+            Message::OverviewStarting
+        );
+        assert!(!entered_telemetry_session(&stopped, &snapshot));
+        snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
+        assert_eq!(telemetry_status_copy(&snapshot), None);
+        assert!(entered_telemetry_session(&stopped, &snapshot));
+        assert!(!entered_telemetry_session(&snapshot, &snapshot));
+        let mut applying = snapshot.clone();
+        applying.applying_profile = Some("changed.yaml".into());
+        assert_eq!(
+            telemetry_status_copy(&applying).unwrap().0,
+            Message::Applying
+        );
+        assert!(!entered_telemetry_session(&snapshot, &applying));
+        assert!(entered_telemetry_session(&applying, &snapshot));
+        assert_eq!(rule_empty_copy(0).0, Message::EmptyRuleSnapshot);
+        assert_eq!(rule_empty_copy(2).0, Message::NoMatchingRules);
     }
 
     #[test]
