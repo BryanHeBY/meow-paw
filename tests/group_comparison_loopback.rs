@@ -167,6 +167,7 @@ fn manual_subscription_refresh_applies_current_disk_commit_to_the_owned_controll
     let (desktop, _) = setup_fixture(dir.path());
     let mut store = SubscriptionStore::new(dir.path().join("subscriptions"));
     let download = |mode| Download {
+        user_info: None,
         yaml: format!(
             "mode: {mode}\nproxies: [{{name: Local, type: direct}}]\nrules: ['MATCH,DIRECT']\n"
         ),

@@ -287,6 +287,7 @@ fn subscription_refresh_only_changes_disk_until_the_user_applies() {
     let store_dir = fixtures.path().to_path_buf();
     let mut store = SubscriptionStore::new(store_dir.clone());
     let download = |group: &str| Download {
+        user_info: None,
         yaml: format!(
             "mode: rule\nproxies: [{{name: Local, type: direct}}]\n\
              proxy-groups: [{{name: {group}, type: select, proxies: [Local]}}]\n\
