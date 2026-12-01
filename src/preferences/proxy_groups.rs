@@ -95,6 +95,7 @@ impl super::Preferences {
         self.selected.proxy_groups.for_profile(profile)
     }
 
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) fn proxy_group_filter(&self, profile: &Path, group: &str) -> Option<&str> {
         self.selected
             .proxy_groups

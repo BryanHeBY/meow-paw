@@ -7232,7 +7232,7 @@ fn semantic_secondary_button(
         .child(caption)
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(any(target_os = "linux", windows))]
 fn provider_refresh_button(
     locale: Locale,
     name: &str,
