@@ -1,5 +1,5 @@
 use crate::preferences::{LanguagePreference, Preferences};
-use gpui_kit::base::{Button as SemanticButton, Disableable, Selectable};
+use gpui_kit::base::{Button as SemanticButton, Disableable, Selectable, TestTextExt};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use gpui_kit::component::Sizable;
 #[cfg(any(target_os = "linux", windows))]
@@ -2524,7 +2524,11 @@ impl Paw {
                 .min_w_0()
                 .px_4()
                 .pb_3()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(current_label))
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(current_label.clone().test_text(current_label)),
+                )
                 .when(
                     overview_show_next_profile(current, self.profile.as_deref()),
                     |body| {
@@ -2622,7 +2626,7 @@ impl Paw {
             .flex_col()
             .child(status_row(
                 self.locale.message(Message::LocalListener),
-                div().child(address),
+                div().child(address.clone().test_text(address)),
                 copy,
             ))
             .child(status_row(
@@ -8200,7 +8204,7 @@ fn traffic_metric(label: &'static str, value: String, color: u32) -> Div {
                 .text_base()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(color))
-                .child(value),
+                .child(value.clone().test_text(value)),
         )
 }
 

@@ -175,7 +175,11 @@ fn route_matches_filters(selection: &Selection, query: &str, group_filter: &str)
 
 #[cfg(any(target_os = "linux", windows))]
 fn route_text(label: String) -> Div {
-    div().min_w_0().overflow_hidden().truncate().child(label)
+    div()
+        .min_w_0()
+        .overflow_hidden()
+        .truncate()
+        .child(label.clone().test_text(label))
 }
 
 impl Paw {
