@@ -68,30 +68,34 @@ class WindowPixels:
         )
 
     def unique_action_center(self, window, left, top, right, bottom):
-        # Identify one wide, filled button in a bounded client-viewport crop.
-        # A badge touching an edge has too few fill pixels, and foreground ink
-        # can break the fill on a few rows without invalidating the control.
+        # Only the strong-blue primary Apply is actionable here. Muted blue
+        # badges and secondary buttons deliberately do not count as a hit.
         width, height = right - left, bottom - top
         image = self.x.XGetImage(self.display, window, left, top, width, height, -1, 2)
         assert image, "cannot sample the rendered profile action"
         try:
-            fill = [
-                (x, y)
+            rows = [
+                [x for x in range(width)
+                 if self.x.XGetPixel(image, x, y) & 0xFFFFFF in (0x155CD7, 0x124DB5)]
                 for y in range(height)
-                for x in range(width)
-                if self.x.XGetPixel(image, x, y) & 0xFFFFFF in (0xE8F1FF, 0xD8E7FF)
             ]
         finally:
             self.x.XDestroyImage(image)
-        counts = Counter(y for _, y in fill)
-        rows = [y for y in range(height) if counts[y] >= 38]
-        if len(rows) < 18 or not 18 <= rows[-1] - rows[0] <= 36:
+
+        # Ignore isolated colored icons or text. Require a single compact,
+        # button-shaped fill with several contiguous rows and columns.
+        filled = [y for y, row in enumerate(rows) if len(row) >= 38]
+        if not filled or len(filled) != filled[-1] - filled[0] + 1:
             return None
-        x_counts = Counter(x for x, y in fill if rows[0] <= y <= rows[-1])
+        if not 18 <= len(filled) <= 40:
+            return None
+        x_counts = Counter(x for y in filled for x in rows[y])
         columns = [x for x in range(width) if x_counts[x] >= 13]
-        if len(columns) < 52 or not 52 <= columns[-1] - columns[0] <= 90:
+        if not columns or len(columns) != columns[-1] - columns[0] + 1:
             return None
-        return left + (columns[0] + columns[-1]) // 2, top + (rows[0] + rows[-1]) // 2
+        if not 52 <= len(columns) <= 110:
+            return None
+        return left + (columns[0] + columns[-1]) // 2, top + (filled[0] + filled[-1]) // 2
 
     def verify_blank_control(self, width, height):
         root = self.x.XDefaultRootWindow(self.display)
@@ -166,10 +170,10 @@ def bundled_child(app):
 
 
 def click_profile_apply(win):
-    # A clean one-card English 1120x738 Profiles fixture renders Apply near
-    # (237, 258) with a 76x32 button. The generous vertical band accounts for
-    # native font/row rounding; the right bound excludes the adjacent badge.
-    crop = (228, 228, 316, 324)
+    # Limit the search to the left action area of the first card in the
+    # one-card English fixture, below the toolbar. Do not click a guessed
+    # point: a missing or ambiguous primary action must fail the smoke.
+    crop = (224, 218, 372, 372)
     sp.run(["xdotool", "windowfocus", "--sync", win], check=True, timeout=4)
     with WindowPixels() as pixels:
         x, y = eventually(lambda: pixels.unique_action_center(int(win), *crop),
