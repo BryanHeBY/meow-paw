@@ -269,8 +269,10 @@ impl Paw {
 mod ui_tests {
     extern crate gpui_kit as gpui;
 
-    use super::*;
-    use gpui_kit::test::TestWindowExt;
+    use super::{
+        Arc, AtomicBool, Item, Locale, Message, Ordering, Page, Preferences, Progress, open,
+    };
+    use gpui_kit::{TestAppContext, test::TestWindowExt};
     use std::{cell::RefCell, rc::Rc};
 
     #[gpui_kit::test]
