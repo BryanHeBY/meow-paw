@@ -5934,7 +5934,9 @@ mod tests {
                     network: Some("TCP".into()),
                     ..Default::default()
                 },
-                chains: vec!["Proxy".into(), "出口".into()],
+                // Mihomo reports chains in [exit_node, ..., entry_group] order;
+                // connection_route reverses them to display "Proxy / 出口".
+                chains: vec!["出口".into(), "Proxy".into()],
                 rule: "Domain-Suffix".into(),
                 ..Default::default()
             },
