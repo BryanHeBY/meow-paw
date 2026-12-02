@@ -486,7 +486,7 @@ impl Paw {
         let mut grid = div().flex().flex_col().gap(px(MEDIA_CARD_GAP));
         let services: Vec<_> = MEDIA_SERVICES.iter().enumerate().collect();
         for chunk in services.chunks(cols) {
-            let mut row = div().flex().gap(px(MEDIA_CARD_GAP)).items_stretch();
+            let mut row = div().flex().gap(px(MEDIA_CARD_GAP)).items_start();
             for &(index, service) in chunk {
                 let result = self
                     .media_unlock
@@ -608,40 +608,43 @@ impl Paw {
                         .child(
                             div()
                                 .pt_1()
-                                .mt_auto()
                                 .border_t_1()
                                 .border_color(rgb(palette.divider))
                                 .min_w_0()
                                 .flex()
-                                .items_center()
-                                .gap_2()
+                                .flex_col()
+                                .gap_1()
                                 .child(
-                                    typography::caption(
-                                        palette,
-                                        category_label(self.locale, service.category),
-                                    )
-                                    .flex_shrink_0(),
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(typography::caption(
+                                            palette,
+                                            category_label(self.locale, service.category),
+                                        ))
+                                        .when_some(elapsed, |row, ms| {
+                                            row.child(
+                                                typography::caption(palette, format!("{ms} ms"))
+                                                    .id(("media-service-elapsed", index))
+                                                    .test_support()
+                                                    .font_features(typography::tabular_nums())
+                                                    .flex_shrink_0(),
+                                            )
+                                        }),
                                 )
                                 .when_some(checked_at, |footer, time| {
+                                    let time = SharedString::from(time.to_owned());
                                     footer.child(
-                                        typography::caption(palette, time.to_owned())
+                                        typography::caption(palette, time.clone())
                                             .id(("media-service-checked-at", index))
                                             .test_support()
                                             .font_features(typography::tabular_nums())
-                                            .flex_1()
                                             .min_w_0()
                                             .text_right()
-                                            .truncate(),
-                                    )
-                                })
-                                .when_some(elapsed, |footer, ms| {
-                                    footer.child(
-                                        typography::caption(palette, format!("{ms} ms"))
-                                            .id(("media-service-elapsed", index))
-                                            .test_support()
-                                            .font_features(typography::tabular_nums())
-                                            .ml_auto()
-                                            .flex_shrink_0(),
+                                            .truncate()
+                                            .test_text(time),
                                     )
                                 }),
                         );
@@ -998,6 +1001,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn media_cards_fit_the_workspace_and_keep_optional_results_visible(cx: &mut TestAppContext) {
+        const CHECKED_AT: &str = "2026-12-02 10:00:00 UTC";
         cx.update(gpui_kit::init);
         for locale in [Locale::En, Locale::ZhCn] {
             let holder = Rc::new(RefCell::new(None));
@@ -1073,8 +1077,8 @@ mod tests {
                             let result = &mut paw.media_unlock.results[0];
                             result.status = MediaStatus::Unlocked;
                             result.region = Some("Example long region name ".repeat(16));
-                            result.checked_at = Some("2026-12-02 10:00:00 UTC".repeat(10));
-                            result.elapsed_ms = Some(u32::MAX);
+                            result.checked_at = Some(CHECKED_AT.into());
+                            result.elapsed_ms = Some(4_075);
                             cx.notify();
                         });
                         let checked = render(window, cx);
@@ -1084,10 +1088,21 @@ mod tests {
                         let status = window.find(("media-service-status", 0usize)).bounds();
                         assert!(checked.contains(&region.center()));
                         assert!(region.right() < checked.right(), "{region:?} {checked:?}");
-                        assert!(checked.contains(&time.center()) && time.size.width > px(0.));
-                        assert!(status.bottom() < time.top());
-                        assert!(time.right() < elapsed.left());
+                        assert!(checked.contains(&time.center()));
+                        assert_eq!(time.size.width, checked.size.width - px(26.));
+                        assert!(time.size.width >= px(250.));
+                        assert!(status.bottom() < elapsed.top());
+                        assert!(elapsed.bottom() < time.top());
                         assert!(elapsed.right() < checked.right());
+                        assert!(
+                            gpui_kit::base::test_support::texts(window)
+                                .iter()
+                                .any(|text| { text.visible() && text.text() == CHECKED_AT })
+                        );
+                        if columns > 1 {
+                            let peer = window.find(("media-service-card", 1usize)).bounds();
+                            assert_eq!(peer.size.height, pending.size.height);
+                        }
                     });
                 }
             }
