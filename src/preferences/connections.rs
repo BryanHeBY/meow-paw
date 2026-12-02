@@ -116,11 +116,16 @@ impl ConnectionTablePrefs {
     }
 
     pub(crate) fn width(&self, col: ConnectionColumn) -> u16 {
-        self.column_widths
-            .get(&col)
-            .copied()
-            .unwrap_or_else(|| col.default_width())
-            .clamp(64, 480)
+        Self::bounded_width(
+            self.column_widths
+                .get(&col)
+                .copied()
+                .unwrap_or_else(|| col.default_width()),
+        )
+    }
+
+    pub(crate) fn bounded_width(width: u16) -> u16 {
+        width.clamp(64, 480)
     }
 
     pub(crate) fn set_visible(&mut self, col: ConnectionColumn, visible: bool) {
@@ -154,8 +159,11 @@ impl ConnectionTablePrefs {
     }
 
     pub(crate) fn adjust_width(&mut self, col: ConnectionColumn, delta: i16) {
-        let current = self.width(col) as i16;
-        let next = (current + delta).clamp(64, 480) as u16;
+        self.set_width(col, self.width(col).saturating_add_signed(delta));
+    }
+
+    pub(crate) fn set_width(&mut self, col: ConnectionColumn, width: u16) {
+        let next = Self::bounded_width(width);
         if next == col.default_width() {
             self.column_widths.remove(&col);
         } else {

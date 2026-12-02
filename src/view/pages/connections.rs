@@ -9,6 +9,23 @@ use gpui_kit::component::switch::Switch;
 use std::sync::Arc;
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[derive(Clone, Copy)]
+struct ColumnResize {
+    col: ConnectionColumn,
+    start_x: Pixels,
+    start_width: u16,
+    preview: u16,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+impl ColumnResize {
+    fn width_at(self, x: Pixels) -> u16 {
+        let width = f32::from(self.start_width) + f32::from(x - self.start_x);
+        ConnectionTablePrefs::bounded_width(width.round() as u16)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn column_message(col: ConnectionColumn) -> Message {
     match col {
         ConnectionColumn::Host => Message::ConnectionColHost,
@@ -763,6 +780,7 @@ impl Paw {
     pub(in crate::view) fn connections(
         &self,
         viewport: Pixels,
+        window: &mut Window,
         tools: &mut PageTools,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -1165,8 +1183,19 @@ impl Paw {
 
             if table_mode {
                 let visible_cols = Arc::new(table_prefs.visible_columns());
-                let widths: Arc<Vec<u16>> =
-                    Arc::new(visible_cols.iter().map(|&c| table_prefs.width(c)).collect());
+                let resize = window
+                    .use_keyed_state("connection-table-resize", cx, |_, _| None::<ColumnResize>);
+                let draft = *resize.read(cx);
+                let widths: Arc<Vec<u16>> = Arc::new(
+                    visible_cols
+                        .iter()
+                        .map(|&col| {
+                            draft
+                                .filter(|d| d.col == col)
+                                .map_or_else(|| table_prefs.width(col), |d| d.preview)
+                        })
+                        .collect(),
+                );
                 let total_width: f32 = widths.iter().map(|&w| f32::from(w)).sum::<f32>() + 84.0;
                 let closed = self.closed_connections_open;
                 let mut rows_vec: Vec<TableRowData> = results
@@ -1257,9 +1286,41 @@ impl Paw {
                 }
                 let data: Arc<Vec<TableRowData>> = Arc::new(rows_vec);
                 let row_count = data.len();
+                let finish_resize = || {
+                    let resize = resize.clone();
+                    cx.listener(move |paw, e: &MouseUpEvent, _, cx| {
+                        let Some(drag) = *resize.read(cx) else { return };
+                        let width = drag.width_at(e.position.x);
+                        resize.write(cx, None);
+                        if width != drag.start_width
+                            && let Err(error) = paw
+                                .preferences
+                                .update_connection_table(|t| t.set_width(drag.col, width))
+                        {
+                            paw.error = Some(error.to_string());
+                        }
+                        cx.notify();
+                    })
+                };
                 let header = div()
                     .id("connections-table-header")
                     .test_support()
+                    .on_drag_move({
+                        let resize = resize.clone();
+                        move |e: &DragMoveEvent<ConnectionColumn>, _, cx| {
+                            if let Some(mut drag) = *resize.read(cx)
+                                && drag.col == *e.drag(cx)
+                            {
+                                let width = drag.width_at(e.event.position.x);
+                                if width != drag.preview {
+                                    drag.preview = width;
+                                    resize.write(cx, Some(drag));
+                                }
+                            }
+                        }
+                    })
+                    .on_mouse_up(MouseButton::Left, finish_resize())
+                    .on_mouse_up_out(MouseButton::Left, finish_resize())
                     .w(px(total_width))
                     .min_w_full()
                     .flex()
@@ -1298,7 +1359,7 @@ impl Paw {
                             ),
                             None => base_label.to_owned(),
                         };
-                        SemanticButton::new(("connection-sort-column", col as usize))
+                        let sort = SemanticButton::new(("connection-sort-column", col as usize))
                             .accessibility_label(accessible_label)
                             .h_full()
                             .justify_start()
@@ -1309,8 +1370,7 @@ impl Paw {
                                     .border_color(rgb(palette.focus))
                             })
                             .hover(move |s| s.bg(rgb(palette.hover)))
-                            .w(px(f32::from(w)))
-                            .flex_shrink_0()
+                            .w_full()
                             .pr_2()
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
@@ -1334,7 +1394,32 @@ impl Paw {
                                     .scroll_to_item(0, ScrollStrategy::Top);
                                 cx.notify();
                             }))
-                            .child(div().truncate().child(label))
+                            .child(div().truncate().child(label));
+                        let resize = resize.clone();
+                        let edge = gpui_kit::component::resizable::resize_handle(
+                            ("connection-resize-column", col as usize),
+                            Axis::Horizontal,
+                        )
+                        .inside(gpui_kit::base::HandleEdge::Trailing)
+                        .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+                            resize.write(
+                                cx,
+                                Some(ColumnResize {
+                                    col,
+                                    start_x: e.position.x,
+                                    start_width: w,
+                                    preview: w,
+                                }),
+                            );
+                        })
+                        .on_drag(col, |_, _, _, cx| cx.new(|_| Empty));
+                        div()
+                            .relative()
+                            .w(px(f32::from(w)))
+                            .h_full()
+                            .flex_shrink_0()
+                            .child(sort)
+                            .child(edge)
                     }))
                     .child(div().w(px(64.)).flex_shrink_0());
 
@@ -1723,7 +1808,7 @@ impl Paw {
                         .child(list),
                 );
         }
-        let _ = (viewport, tools, cx, chrome, palette);
+        let _ = (viewport, window, tools, cx, chrome, palette);
         self.telemetry_placeholder(
             Message::NoActiveConnections,
             Message::StartToViewConnections,

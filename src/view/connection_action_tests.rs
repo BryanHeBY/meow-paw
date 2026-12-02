@@ -19,7 +19,7 @@ impl Render for ConnectionRows {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.0.update(cx, |paw, cx| {
             let mut tools = super::PageTools::default();
-            let body = paw.connections(window.viewport_size().width, &mut tools, cx);
+            let body = paw.connections(window.viewport_size().width, window, &mut tools, cx);
             div()
                 .size_full()
                 .flex()
@@ -264,6 +264,99 @@ fn connection_sort_is_keyboard_accessible_and_details_leave_row_positions_intact
         window.simulate_next_frame(cx);
         window.render_frame(cx);
         assert!(window.try_find("connection-detail-modal-close").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn column_drag_previews_header_and_rows_and_saves_only_on_release(cx: &mut TestAppContext) {
+    use crate::preferences::ConnectionColumn;
+    use gpui_kit::{MouseButton, point, px, size, test::TestEventExt};
+    use meow_paw::{app::EngineStatus, engine::controller::Connection};
+
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("preferences.json");
+    let mut prefs = Preferences::open(path.clone()).unwrap();
+    prefs
+        .update_connection_table(|table| {
+            table.table_mode = true;
+            for col in ConnectionColumn::ALL {
+                table.set_visible(
+                    col,
+                    matches!(col, ConnectionColumn::Host | ConnectionColumn::Process),
+                );
+            }
+        })
+        .unwrap();
+    let on_disk = || {
+        Preferences::open(path.clone())
+            .unwrap()
+            .connection_table()
+            .width(ConnectionColumn::Host)
+    };
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Connections, Locale::En),
+            false,
+            (prefs, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| {
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 1234 };
+            paw.snapshot.connections = Some(Arc::new(vec![Connection {
+                id: "resize-row".into(),
+                ..Default::default()
+            }]));
+        });
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    ui.simulate_resize(size(px(1120.), px(738.)));
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        let host = ("connection-sort-column", ConnectionColumn::Host as usize);
+        let process = ("connection-sort-column", ConnectionColumn::Process as usize);
+        let edge = ("connection-resize-column", ConnectionColumn::Host as usize);
+        let start = window.find(edge).bounds().center();
+        let peer = window.find(process).bounds().left();
+        let row_action = window.find("connection-close:resize-row").bounds().left();
+        let original = ConnectionColumn::Host.default_width();
+        assert_eq!(
+            window.find(host).bounds().size.width,
+            px(f32::from(original))
+        );
+
+        window.pointer_down(start, MouseButton::Left, cx);
+        window.pointer_move(start + point(px(12.), px(0.)), Some(MouseButton::Left), cx);
+        let outside_header = start + point(px(42.), px(55.));
+        window.pointer_move(outside_header, Some(MouseButton::Left), cx);
+        assert_eq!(window.find(process).bounds().left(), peer + px(42.));
+        assert_eq!(
+            window.find("connection-close:resize-row").bounds().left(),
+            row_action + px(42.)
+        );
+        assert_eq!(window.find(host).label(), Some("Host"));
+        assert_eq!(on_disk(), original);
+
+        window.pointer_up(outside_header, MouseButton::Left, cx);
+        assert_eq!(on_disk(), original + 42);
+        assert_eq!(window.find(process).bounds().left(), peer + px(42.));
+        for (distance, expected) in [(-250., 64), (500., 480)] {
+            let from = window.find(edge).bounds().center();
+            window.drag(from, from + point(px(distance), px(0.)), cx);
+            assert_eq!(on_disk(), expected);
+            assert_eq!(
+                window.find(host).bounds().size.width,
+                px(f32::from(expected))
+            );
+        }
+        window.click(edge, cx);
+        assert_eq!(window.find(host).label(), Some("Host"));
+        window.click(host, cx);
+        assert_eq!(window.find(host).label(), Some("Host · Ascending"));
     });
 }
 

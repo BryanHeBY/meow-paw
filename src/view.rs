@@ -3490,7 +3490,7 @@ impl Render for Paw {
                 &mut tools,
                 cx,
             ),
-            Page::Connections => self.connections(pane_width - px(32.), &mut tools, cx),
+            Page::Connections => self.connections(pane_width - px(32.), window, &mut tools, cx),
             Page::Rules => self.rules(pane_width - px(16.), &mut tools, cx),
             Page::Logs => self.logs(pane_width - px(32.), &mut tools, cx),
             Page::Unlock => self.unlock(pane_width - px(32.), &mut tools, cx),

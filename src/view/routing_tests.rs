@@ -39,7 +39,7 @@ impl Render for Connections {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.0.update(cx, |paw, cx| {
             let mut tools = super::PageTools::default();
-            let body = paw.connections(window.viewport_size().width, &mut tools, cx);
+            let body = paw.connections(window.viewport_size().width, window, &mut tools, cx);
             div()
                 .size_full()
                 .flex()
