@@ -102,6 +102,14 @@ impl Card<'_> {
             .join(" · ")
     }
 
+    fn text_color(&self, palette: Palette, tone: u32) -> u32 {
+        if self.selected {
+            palette.selected_text(tone)
+        } else {
+            tone
+        }
+    }
+
     fn badge_row(&self, palette: Palette) -> impl IntoElement {
         div()
             .id(self.id("proxy-badges"))
@@ -121,11 +129,11 @@ impl Card<'_> {
                     .px(px(4.))
                     .rounded(px(4.))
                     .border_1()
-                    .border_color(rgb(palette.text).opacity(if palette == DARK {
-                        0.80
+                    .border_color(if palette == DARK {
+                        rgb(0xcccccc)
                     } else {
-                        0.58
-                    }))
+                        rgb(palette.text).opacity(0.58)
+                    })
                     .flex()
                     .items_center()
                     .text_color(rgb(palette.text))
@@ -139,7 +147,7 @@ impl Card<'_> {
                         .min_w_0()
                         .truncate()
                         .text_xs()
-                        .text_color(rgb(palette.muted))
+                        .text_color(rgb(self.text_color(palette, palette.muted)))
                         .child(current.to_owned()),
                 )
             })
@@ -162,6 +170,16 @@ impl Card<'_> {
         select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
         probe: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
     ) -> impl IntoElement {
+        let hover = if self.selected {
+            // Move a selected hover away from the text's luminance.
+            if palette == DARK {
+                palette.canvas
+            } else {
+                palette.chrome
+            }
+        } else {
+            palette.accent
+        };
         let selection = SemanticButton::new(self.id("proxy"))
             .accessibility_label(self.selection_label())
             .aria_toggled(if self.selected {
@@ -185,7 +203,7 @@ impl Card<'_> {
             .when(self.selectable, |button| {
                 button
                     .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(palette.accent).opacity(0.09)))
+                    .hover(move |s| s.bg(rgb(hover).opacity(0.09)))
                     .on_click(select)
             })
             .child(
@@ -229,7 +247,7 @@ impl Card<'_> {
             .text_size(px(14.))
             .line_height(px(19.))
             .font_features(typography::tabular_nums())
-            .text_color(rgb(self.metric.color(palette)))
+            .text_color(rgb(self.text_color(palette, self.metric.color(palette))))
             .child(metric_text.clone().test_text(metric_text));
         let mut tile = div()
             .id(self.id("proxy-tile"))
@@ -274,7 +292,7 @@ impl Card<'_> {
                     .when(!self.probe_busy, |button| {
                         button
                             .cursor_pointer()
-                            .hover(move |s| s.bg(rgb(palette.accent).opacity(0.09)))
+                            .hover(move |s| s.bg(rgb(hover).opacity(0.09)))
                     })
                     .child(metric)
                     .on_click(probe),

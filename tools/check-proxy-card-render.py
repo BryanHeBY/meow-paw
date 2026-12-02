@@ -2,6 +2,7 @@
 """Verify native Paw --fixture-proxies screenshots at the audit's 1x window sizes."""
 
 import argparse
+from itertools import groupby
 import os
 import struct
 import tempfile
@@ -22,8 +23,8 @@ def verify(image, dark):
         offset = 3 * (y * width + x)
         return rgb[offset:offset + 3]
 
-    colors = (["1b506b", "5cc2ff", "192b39", "0b1720", "2cb5ff"] if dark
-              else ["c7e3f4", "006bb8", "ffffff", "eaf8ff", "006bb8"])
+    colors = (["1d5678", "56c3ff", "192b39", "0b1720", "39d7ff"] if dark
+              else ["c7e3f4", "006bb8", "ffffff", "eaf8ff", "005997"])
     selected, stripe, surface, canvas, metric = map(bytes.fromhex, colors)
     # Exclude sidebar and page controls. The sample has one selected node.
     pane_left = 204 if width >= 820 else 62
@@ -43,6 +44,11 @@ def verify(image, dark):
     assert pixel(left, top) == canvas and pixel(left, bottom - 1) == canvas
     assert any(pixel(x, y) == metric for x in range(right - 44, right - 10)
                for y in range(mid - 8, mid + 9)), f"{image}: colored latency missing"
+    badge_border = bytes.fromhex("cccccc" if dark else "5d778d")
+    for edge in [top + 30, top + 46]:
+        line = [pixel(x, edge) for x in range(left + 12, left + 96)]
+        strokes = [len(list(group)) for color, group in groupby(line) if color == badge_border]
+        assert len([run for run in strokes if run >= 12]) == 2, f"{image}: two outlined badges missing"
     neighbor = (left - 18, top + 6) if width >= 820 else (right - 95, top - 30)
     assert pixel(*neighbor) == surface, f"{image}: neutral neighbor lost its card surface"
     print(f"{image.name}: selected {right-left}x{bottom-top}, stripe 3, curved corners and neutral neighbor")

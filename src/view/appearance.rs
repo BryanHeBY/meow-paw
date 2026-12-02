@@ -63,9 +63,9 @@ pub(super) const DARK: Palette = Palette {
     divider: 0x1e2c3a,
     accent: 0x2cb5ff,
     accent_fill: 0x18394c,
-    selection: 0x1b506b,
+    selection: 0x1d5678,
     on_accent: 0x071521,
-    focus: 0x5cc2ff,
+    focus: 0x56c3ff,
     down: 0x2cb5ff,
     up: 0xffb340,
     good: 0x33c377,
@@ -78,6 +78,24 @@ pub(super) const DARK: Palette = Palette {
     switch_off: 0x314354,
     switch_thumb: 0xe8f2fa,
 };
+
+impl Palette {
+    /// The small status text on a tinted selection needs more contrast than on surface.
+    pub(super) fn selected_text(self, tone: u32) -> u32 {
+        let (accent, good, error, muted) = if self == DARK {
+            (0x39d7ff, 0x56dd94, 0xffb4b9, 0xb9cede)
+        } else {
+            (0x005997, 0x106537, 0xaa1f2d, 0x435f70)
+        };
+        match tone {
+            c if c == self.accent => accent,
+            c if c == self.good => good,
+            c if c == self.error => error,
+            c if c == self.muted => muted,
+            c => c,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -112,7 +130,13 @@ mod tests {
             assert!(contrast(p.focus, p.accent_fill) >= 3.);
             assert!(contrast(p.accent, p.accent_fill) >= 4.5);
             assert!(contrast(p.on_accent, p.accent) >= 4.5);
-            assert!(contrast(p.text, p.selection) >= 4.5);
+            assert!(contrast(p.focus, p.selection) >= 3.);
+            for fg in [p.text, p.accent, p.good, p.warn, p.error, p.muted] {
+                assert!(
+                    contrast(p.selected_text(fg), p.selection) >= 4.5,
+                    "{fg:#x} on selection"
+                );
+            }
             assert!(contrast(p.good, p.good_fill) >= 4.5);
             assert!(contrast(p.warn, p.warn_fill) >= 4.5);
             assert!(contrast(p.error, p.error_fill) >= 4.5);
