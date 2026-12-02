@@ -1,6 +1,9 @@
 //! Proxies workspace page.
 use super::super::*;
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod tile;
+
 #[derive(Clone, Default)]
 pub(in crate::view) struct GroupGeometry {
     heading: Option<(f32, f32)>,
@@ -200,7 +203,6 @@ impl Paw {
                 .proxy_columns()
                 .map(usize::from)
                 .unwrap_or_else(|| route_columns(window.viewport_size().width));
-            let compact_single = columns == 1;
             use meow_paw::app::{ProxyProbeStatus, ProxyProbeTarget, parse_probe_url};
             let default_probe_url = self.probe_url.read(cx).value();
             let ownership_available =
@@ -298,7 +300,7 @@ impl Paw {
                         .as_deref()
                         .filter(|selected| members.iter().any(|(_, member)| member == selected));
                     let geometry = self.proxy_layouts.borrow().get(name).cloned().unwrap_or_default();
-                    let row_h = if compact_single { 48. } else { 64. };
+                    let row_h = tile::HEIGHT + 8.;
                     let row_count = members.len().div_ceil(columns);
                     let grid_top = geometry.grid.map_or(0., |(top, _)| top);
                     let visible_rows = visible_grid_rows(row_count, row_h, scroll_top_px - grid_top, viewport_height);
@@ -643,34 +645,12 @@ impl Paw {
                                                         name: member.into(),
                                                         origin: origin.clone(),
                                                     });
-                                                let status_text = target
-                                                    .as_ref()
-                                                    .zip(probe_url.as_ref())
-                                                    .and_then(|(target, url)| {
-                                                        self.snapshot.probes.display_status(
-                                                            url,
-                                                            target,
-                                                            comparison_receipt.map(|g| &g.results),
-                                                        )
-                                                    })
-                                                    .map(|(source, status)| {
-                                                        let (text, measured_ms) = match status {
-                                                            ProxyProbeStatus::Running => (labels.4.to_owned(), None),
-                                                            ProxyProbeStatus::Measured(ms) => (format!("{ms} ms"), Some(ms)),
-                                                            ProxyProbeStatus::Unavailable => (labels.5.to_owned(), None),
-                                                        };
-                                                        (text, Some(source), measured_ms)
-                                                    });
+                                                let measured = target.as_ref().zip(probe_url.as_ref()).and_then(|(target, url)| {
+                                                    self.snapshot.probes.display_status(url, target, comparison_receipt.map(|g| &g.results))
+                                                });
                                                 let waiting = target.as_ref().is_some_and(|target| comparison_receipt.is_some_and(|g| g.active && g.results.waiting(target)));
-                                                let indicator = if waiting {
-                                                    Some((labels.3.to_owned(), Some(meow_paw::app::ProxyProbeSource::Comparison), None))
-                                                } else { status_text.or_else(|| {
-                                                    member_row.proxy.filter(|_| ownership_available).and_then(|proxy| proxy.latest_delay_ms()).map(u32::from).map(|ms| (
-                                                        format!("{ms} ms"),
-                                                        None,
-                                                        Some(ms),
-                                                    ))
-                                                }) };
+                                                let (metric, probe_source) = tile::Metric::resolve(waiting, measured,
+                                                    member_row.proxy.filter(|_| ownership_available).and_then(|proxy| proxy.latest_delay_ms()));
                                                 let details = member_row.proxy.filter(|_| ownership_available).and_then(details_for_proxy);
                                                 let source = match member_row.origin {
                                                     Some(meow_paw::engine::controller::Origin::Provider(p)) => Some(p.as_str()),
@@ -679,263 +659,37 @@ impl Paw {
                                                     _ => None,
                                                 };
                                                 let caption = source.map_or_else(|| member.to_owned(), |source| format!("{member} · {source}"));
-                                                let mut selection_label = caption.clone();
-                                                if let Some(details) = details {
-                                                    if let Some(current) = details.current {
-                                                        selection_label.push_str(" · ");
-                                                        selection_label.push_str(current);
-                                                    }
-                                                    selection_label.push_str(" · ");
-                                                    selection_label.push_str(details.kind);
-                                                    if details.udp {
-                                                        selection_label.push_str(" · UDP");
-                                                    }
-                                                    if details.tfo {
-                                                        selection_label.push_str(" · TFO");
-                                                    }
-                                                    if details.xudp {
-                                                        selection_label.push_str(" · XUDP");
-                                                    }
-                                                    if details.mptcp {
-                                                        selection_label.push_str(" · MPTCP");
-                                                    }
-                                                    if details.smux {
-                                                        selection_label.push_str(" · SMUX");
-                                                    }
-                                                }
-                                                let clickable_select = mutable
-                                                    && (is_fixed || !selected || (supports_fix && !is_fixed));
-                                                let badges_row = |details: RouteDetails<'_>, inline: bool| {
-                                                    div()
-                                                        .when(!inline, |el| el.mt(px(3.)))
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap_1()
-                                                        .min_w_0()
-                                                        .when_some(details.current, |row, current| {
-                                                            row.child(div().min_w_0().truncate().text_xs().text_color(rgb(palette.muted)).child(current.to_owned()))
-                                                        })
-                                                        .child(route_type_badge(palette, details.kind))
-                                                        .when(details.udp, |row| row.child(route_type_badge(palette, "UDP")))
-                                                        .when(details.tfo, |row| row.child(route_type_badge(palette, "TFO")))
-                                                        .when(details.xudp, |row| row.child(route_type_badge(palette, "XUDP")))
-                                                        .when(details.mptcp, |row| row.child(route_type_badge(palette, "MPTCP")))
-                                                        .when(details.smux, |row| row.child(route_type_badge(palette, "SMUX")))
-                                                };
-                                                let selection =
-                                                    SemanticButton::new(SharedString::from(
-                                                        format!("proxy:{name}:{index}"),
-                                                    ))
-                                                    .accessibility_label(selection_label)
-                                                    .aria_toggled(if selected {
-                                                        gpui_kit::accesskit::Toggled::True
-                                                    } else {
-                                                        gpui_kit::accesskit::Toggled::False
-                                                    })
-                                                    .disabled(!mutable)
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .h_full()
-                                                    .px_3()
-                                                    .when(!compact_single, |el| el.py_2())
-                                                    .when(compact_single, |el| el.py_1())
-                                                    .rounded_l_md()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_between()
-                                                    .gap_2()
-                                                    .focus_visible(move |style| {
-                                                        if palette == LIGHT {
-                                                            style.bg(rgb(palette.hover))
-                                                        } else {
-                                                            style.bg(rgb(palette.accent_fill)).border_1().border_color(rgb(palette.focus))
+                                                let select = cx.listener(move |paw, _: &ClickEvent, window, cx| {
+                                                    let Some((desktop, mode)) = paw.desktop.as_ref().zip(selection_mode) else { return; };
+                                                    if is_fixed {
+                                                        if desktop.unfix_proxy(epoch, selector_revision, mode, g.clone()).is_err() {
+                                                            notice::report("proxy-unfix", paw.locale, Err(Message::ProxyUnfixFailed), window, cx);
                                                         }
-                                                    })
-                                                    .when(clickable_select, |button| {
-                                                        button
-                                                            .cursor_pointer()
-                                                            .hover(move |style| style.bg(rgb(palette.hover)))
-                                                            .on_click(cx.listener(
-                                                                move |this, _, window, cx| {
-                                                                    if is_fixed {
-                                                                        if let Some((d, mode)) = this.desktop.as_ref().zip(selection_mode)
-                                                                            && d.unfix_proxy(epoch, selector_revision, mode, g.clone()).is_err()
-                                                                        {
-                                                                            notice::report(
-                                                                                "proxy-unfix",
-                                                                                this.locale,
-                                                                                Err(Message::ProxyUnfixFailed),
-                                                                                window,
-                                                                                cx,
-                                                                            );
-                                                                        }
-                                                                    } else {
-                                                                        if selection_mode == Some(meow_paw::engine::controller::RoutingMode::Global)
-                                                                            && is_subgroup
-                                                                        {
-                                                                            this.expanded_groups.insert(n.clone());
-                                                                        }
-                                                                        this.error = this
-                                                                            .desktop
-                                                                            .as_ref()
-                                                                            .zip(selection_mode)
-                                                                            .and_then(|(d, mode)| {
-                                                                                d.select(
-                                                                                    epoch,
-                                                                                    selector_revision,
-                                                                                    mode,
-                                                                                    g.clone(),
-                                                                                    n.clone(),
-                                                                                )
-                                                                                .err()
-                                                                                .map(|e| e.to_string())
-                                                                            });
-                                                                    }
-                                                                    cx.notify();
-                                                                },
-                                                            ))
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .when(compact_single, |body| {
-                                                                body.flex().items_center().gap_2()
-                                                            })
-                                                            .child(
-                                                                div().flex().items_center().gap_1().min_w_0()
-                                                                    .when(compact_single, |row| row.flex_1())
-                                                                    .when(selected, |name_row| name_row.child(
-                                                                        div().id(SharedString::from(format!(
-                                                                            "proxy-selected-mark:{name}:{index}"
-                                                                        )))
-                                                                        .test_support().flex_shrink_0()
-                                                                        .child(line_icon("icons/circle-check.svg", palette.accent, 12.)),
-                                                                    ))
-                                                                    .child(div().min_w_0().text_sm().truncate()
-                                                                        .child(caption))
-                                                                    .when(is_fixed, |name_row| {
-                                                                        name_row.child(compact_chip(
-                                                                            self.locale.message(Message::ProxyPinned),
-                                                                            palette.accent,
-                                                                            palette.accent_fill,
-                                                                        ))
-                                                                    }),
-                                                            )
-                                                            .when_some(details.filter(|_| !hide_details), |detail, details| {
-                                                                detail.child(badges_row(details, compact_single))
-                                                            }),
-                                                    );
-                                                let (feedback, feedback_label, color) = indicator.map_or_else(
-                                                    || ("—".to_owned(), self.locale.message(Message::Test).to_owned(), palette.muted),
-                                                    |(text, source, measured)| {
-                                                        let label = proxy_feedback_label(self.locale, source, &text, order == ProxyOrder::Delay && comparison_receipt.is_some_and(|g| !g.active && !g.interrupted));
-                                                        let color = if text == labels.5 { palette.error } else { proxy_feedback_color(palette, measured) };
-                                                        (text, label, color)
-                                                    },
-                                                );
-
-                                                let tile = div()
-                                                    .id(SharedString::from(format!(
-                                                        "proxy-tile:{name}:{index}"
-                                                    )))
-                                                    .w_full()
-                                                    .h(px(if compact_single { 40. } else { 56. }))
-                                                    .min_w_0()
-                                                    .rounded(px(8.))
-                                                    .overflow_hidden()
-                                                    .flex()
-                                                    .items_center()
-                                                    .relative()
-                                                    .border_1()
-                                                    .border_color(rgb(if selected {
-                                                        palette.accent
-                                                    } else {
-                                                        palette.divider
-                                                    }))
-                                                    .bg(rgb(if selected {
-                                                        palette.selection
-                                                    } else {
-                                                        palette.surface
-                                                    }))
-                                                    .when(selected, |card| {
-                                                        card.anchor_scroll(route_anchor.clone())
-                                                            .child(
-                                                                div()
-                                                                    .absolute()
-                                                                    .left(px(0.))
-                                                                    .top(px(6.))
-                                                                    .bottom(px(6.))
-                                                                    .w(px(3.))
-                                                                    .rounded_full()
-                                                                    .bg(rgb(palette.accent)),
-                                                            )
-                                                    })
-                                                    .child(selection)
-                                                    .when_some(
-                                                        target.filter(|_| probe_ready),
-                                                        |el, target| {
-                                                            let probe_label = format!(
-                                                                "{}: {member}",
-                                                                self.locale.message(Message::Test),
-                                                            );
-                                                            let probe_tip = format!("{probe_label} · {feedback_label}");
-                                                            let test = SemanticButton::new(SharedString::from(
-                                                                format!("probe:{name}:{index}"),
-                                                            ))
-                                                            .accessibility_label(probe_tip.clone())
-                                                            .styles(|styles| styles.disabled(|state| state.opacity(0.38)))
-                                                            .h(px(28.)).min_w(px(28.)).px_1()
-                                                            .rounded_md()
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .cursor_pointer()
-                                                            .hover(move |s| s.bg(rgb(palette.hover)))
-                                                            .focus_visible(move |s| s.border_1().border_color(rgb(palette.focus)))
-                                                            .tooltip(move |window, cx| {
-                                                                gpui_kit::component::tooltip::Tooltip::new(probe_tip.clone())
-                                                                    .build(window, cx)
-                                                            })
-                                                            .child(div().id(SharedString::from(format!("proxy-feedback:{name}:{index}")))
-                                                                .test_support().role(Role::Label).aria_label(feedback_label).text_xs()
-                                                                .font_features(typography::tabular_nums()).text_color(rgb(color)).child(feedback))
-                                                            .disabled(probe_busy)
-                                                            .on_click(cx.listener(
-                                                                move |paw, _, _, cx| {
-                                                                    cx.stop_propagation();
-                                                                    if !probe_busy {
-                                                                        paw.error = paw
-                                                                            .desktop
-                                                                            .as_ref()
-                                                                            .and_then(|desktop| {
-                                                                                desktop
-                                                                                    .probe_proxy(
-                                                                                        epoch,
-                                                                                        target
-                                                                                            .clone(
-                                                                                            ),
-                                                                                        &member_probe_value,
-                                                                                    )
-                                                                                    .err()
-                                                                                    .map(|e| {
-                                                                                        e.to_string(
-                                                                                        )
-                                                                                    })
-                                                                            });
-                                                                        cx.notify();
-                                                                    }
-                                                                },
-                                                            ));
-                                                            el.child(
-                                                                div()
-                                                                    .mr_2()
-                                                                    .flex_shrink_0()
-                                                                    .child(test),
-                                                            )
-                                                        },
-                                                    );
-                                                route_grid_track().child(tile)
+                                                    } else if !selected || supports_fix {
+                                                        if mode == meow_paw::engine::controller::RoutingMode::Global && is_subgroup {
+                                                            paw.expanded_groups.insert(n.clone());
+                                                        }
+                                                        paw.error = desktop.select(epoch, selector_revision, mode, g.clone(), n.clone())
+                                                            .err().map(|error| error.to_string());
+                                                    }
+                                                    cx.notify();
+                                                });
+                                                let probe = target.filter(|_| probe_ready).map(|target| cx.listener(
+                                                    move |paw, _: &ClickEvent, _, cx| {
+                                                        cx.stop_propagation();
+                                                        if !probe_busy && let Some(desktop) = &paw.desktop {
+                                                            paw.error = desktop.probe_proxy(epoch, target.clone(), &member_probe_value)
+                                                                .err().map(|e| e.to_string());
+                                                            cx.notify();
+                                                        }
+                                                    }
+                                                ));
+                                                let card = tile::Card {
+                                                    group: name, index, name: member, caption, selected, fixed: is_fixed, details, hide_details,
+                                                    metric, source: probe_source, selectable: mutable, probe_busy,
+                                                    sorted_by_group: order == ProxyOrder::Delay && comparison_receipt.is_some_and(|g| !g.active && !g.interrupted),
+                                                };
+                                                route_grid_track().child(card.render(palette, self.locale, route_anchor.clone(), select, probe))
                                             },
                                         ));
                                         row.children(
@@ -996,9 +750,9 @@ impl Paw {
                 }
                 None
             };
-            let toolbar = self.proxy_toolbar_tools(
-                ownership_available.then_some(inventory.providers.len()), cx,
-            ).children(jump_menu);
+            let toolbar = self
+                .proxy_toolbar_tools(ownership_available.then_some(inventory.providers.len()), cx)
+                .children(jump_menu);
             let compact_tools = if viewport.width < px(680.) {
                 Some(toolbar)
             } else {

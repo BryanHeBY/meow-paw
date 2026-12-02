@@ -727,11 +727,26 @@ fn proxy_cards_keep_equal_tracks_and_expose_selected_protocol(cx: &mut TestAppCo
                     })
                 );
                 assert!(feedback.visible());
+                let tile = window.find("proxy-tile:Fixture:0").bounds();
+                let title = window.find("proxy-name:Fixture:0").bounds();
+                let badges = window.find("proxy-badges:Fixture:0").bounds();
+                let kind = window.find("proxy-badge-0:Fixture:0").bounds();
+                let udp = window.find("proxy-badge-1:Fixture:0").bounds();
+                assert_eq!(tile.size.height, px(56.));
+                assert_eq!(title.left(), tile.left() + px(15.));
+                assert_eq!(title.bottom() + px(3.), badges.top());
+                assert_eq!(kind.left(), title.left());
+                assert_eq!(kind.size.height, px(17.));
+                assert_eq!(udp.top(), kind.top());
+                assert_eq!(udp.left(), kind.right() + px(4.));
+                assert_eq!(feedback.bounds().right(), tile.right() - px(12.));
+                assert!((feedback.bounds().center().y - tile.center().y).abs() <= px(1.));
+                let long = window.find("proxy-name:Fixture:1").bounds();
+                let long_metric = window.find("proxy-feedback:Fixture:1").bounds();
+                assert!(long.right() < long_metric.left());
                 let feedback_bounds = feedback.bounds();
                 let selection_mark = window.find("proxy-selected-mark:Fixture:0").bounds();
-                assert!(
-                    selection_mark.origin.x + selection_mark.size.width < feedback_bounds.origin.x
-                );
+                assert_eq!(selection_mark, tile);
                 let test_button = window.find("probe:Fixture:0");
                 assert_eq!(test_button.role(), Some(gpui_kit::Role::Button));
                 assert!(test_button.label().unwrap().contains(&format!("{}: Selected", locale.message(Message::Test))));
@@ -768,7 +783,7 @@ fn proxy_cards_keep_equal_tracks_and_expose_selected_protocol(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestAppContext) {
-    use meow_paw::engine::controller::{Inventory, Proxy};
+    use meow_paw::engine::controller::{Inventory, Node, Origin, Proxy};
 
     cx.update(gpui_kit::init);
     let holder = Rc::new(RefCell::new(None));
@@ -796,6 +811,9 @@ fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestA
             };
             paw.snapshot.mode = Some(RoutingMode::Rule);
             paw.snapshot.inventory = Some(Arc::new(Inventory {
+                nodes: (0..2500).map(|i| Node {
+                    name: format!("Node {i}"), origin: Origin::Local, proxy: Proxy::default(),
+                }).collect(),
                 groups: [
                     ("Daily".into(), large.clone()),
                     ("Weekend".into(), large),
@@ -827,6 +845,19 @@ fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestA
         );
         assert!(rail.bounds().origin.x > px(1080.));
         let scroll = paw.read(cx).proxy_group_scroll.clone();
+        let mut frame_times = Vec::new();
+        for frame in 0..12 {
+            scroll.set_offset(gpui_kit::point(px(0.), px(-(frame as f32) * 96.)));
+            paw.update(cx, |_, cx| cx.notify());
+            let start = std::time::Instant::now();
+            window.render_frame(cx);
+            frame_times.push(start.elapsed());
+        }
+        frame_times.sort();
+        eprintln!("5,000 visible-group entries, 12 scroll frames: median {:?}, max {:?}", frame_times[6], frame_times[11]);
+        scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
+        paw.update(cx, |_, cx| cx.notify());
+        window.render_frame(cx);
         window.hover("jump-group:Work", cx);
         assert_eq!(
             scroll.offset().y,
@@ -2456,9 +2487,10 @@ fn compact_proxy_toolbar_search_opens_clears_and_restores_focus(cx: &mut TestApp
             cx,
         );
         super::seed_proxy_fixture(&paw, cx);
-        paw.update(cx, |paw, _| {
-            paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 }
-        });
+        let sample = paw.read(cx);
+        assert!(matches!(sample.snapshot.engine, EngineStatus::Running { .. }));
+        assert_eq!(sample.snapshot.mode, Some(RoutingMode::Rule));
+        assert!(sample.desktop.is_none());
         *holder2.borrow_mut() = Some(paw.clone());
         gpui_kit::base::Root::new(paw, window, cx)
     });

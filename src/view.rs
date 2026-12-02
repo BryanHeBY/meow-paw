@@ -1035,9 +1035,9 @@ fn register_page_filter_shortcut(
 /// Deterministic visual-test data; no controller, profile, tray or external requests.
 #[cfg(feature = "visual-test")]
 pub fn seed_proxy_fixture(paw: &Entity<Paw>, cx: &mut App) {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
-        use meow_paw::engine::controller::{Inventory, ProviderStatus, Proxy, RoutingMode};
+        use meow_paw::engine::controller::{Inventory, Node, Origin, ProviderStatus, Proxy, RoutingMode};
         let group = |kind: &str, selected: &str, members: &[&str]| Proxy {
             kind: kind.into(),
             now: Some(selected.into()),
@@ -1058,7 +1058,7 @@ pub fn seed_proxy_fixture(paw: &Entity<Paw>, cx: &mut App) {
                 "日常代理",
                 "工作连接",
                 "香港 01",
-                "东京 02",
+                "🇺🇸洛杉矶-c-nb",
                 "示例供应商",
             ),
         };
@@ -1075,6 +1075,17 @@ pub fn seed_proxy_fixture(paw: &Entity<Paw>, cx: &mut App) {
                 (work.into(), group("Selector", "DIRECT", &["DIRECT", jp])),
             ]
             .into(),
+            nodes: [
+                (jp, "Trojan", true, 366),
+                (hk, "Shadowsocks", true, 98),
+                ("Singapore East", "Socks5", true, 650),
+                ("DIRECT", "Direct", false, 0),
+            ].into_iter().map(|(name, kind, udp, delay)| Node {
+                name: name.into(), origin: Origin::Local,
+                proxy: serde_json::from_value(serde_json::json!({
+                    "type": kind, "udp": udp, "history": [{"delay": delay}]
+                })).expect("valid proxy fixture"),
+            }).collect(),
             providers: [(
                 provider.into(),
                 ProviderStatus {
@@ -1087,13 +1098,14 @@ pub fn seed_proxy_fixture(paw: &Entity<Paw>, cx: &mut App) {
             ..Inventory::default()
         };
         paw.update(cx, |paw, cx| {
+            paw.snapshot.engine = meow_paw::app::EngineStatus::Running { mixed_port: 7890 };
             paw.snapshot.mode = Some(RoutingMode::Rule);
             paw.snapshot.inventory = Some(std::sync::Arc::new(inventory));
             paw.expanded_groups.insert(daily.into());
             cx.notify();
         });
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let _ = (paw, cx);
 }
 
