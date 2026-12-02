@@ -1809,10 +1809,16 @@ fn run(
                                 )))
                             })?;
                             active.apply_profile(&enhanced)?;
-                            change(snapshot, |s| s.enhanced_active = true);
+                            change(snapshot, |s| {
+                                s.enhanced_active = true;
+                                s.diagnostics = enhanced.diagnostics();
+                            });
                         } else {
                             active.apply_profile(profile)?;
-                            change(snapshot, |s| s.enhanced_active = false);
+                            change(snapshot, |s| {
+                                s.enhanced_active = false;
+                                s.diagnostics = profile.diagnostics();
+                            });
                         }
                         let updated_cfg = if cancelled() {
                             None

@@ -8,7 +8,7 @@ use meow_paw::{
     engine::controller::RuntimeConfigPatch,
     network_service::{
         NetworkAdvancedPrefs, ServiceInspection, ServiceState, generate_pac_script,
-        inspect_privileged_service, linux_systemd_unit,
+        inspect_privileged_service, platform_service_template,
     },
 };
 
@@ -23,10 +23,30 @@ struct NetworkAdvancedPanel {
     owner: Entity<Paw>,
     tab: NetTab,
     bypass_input: Entity<TextareaState>,
-    inspection: ServiceInspection,
+    inspection: Option<ServiceInspection>,
+    checking_service: bool,
 }
 
 impl NetworkAdvancedPanel {
+    fn trigger_service_check(&mut self, cx: &mut Context<Self>) {
+        if self.checking_service {
+            return;
+        }
+        self.checking_service = true;
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async { inspect_privileged_service() })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.inspection = Some(result);
+                this.checking_service = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
     fn patch_runtime(&self, patch: RuntimeConfigPatch, cx: &mut Context<Self>) {
         self.owner.update(cx, |paw, cx| {
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -423,27 +443,39 @@ impl Render for NetworkAdvancedPanel {
                     .into_any_element()
             }
             NetTab::ServiceTun => {
-                let (badge_msg, fg, bg) = match self.inspection.state {
-                    ServiceState::Running => (
-                        Message::NetAdvServiceRunning,
-                        palette.good,
-                        palette.good_fill,
-                    ),
-                    ServiceState::Installed => (
-                        Message::NetAdvServiceInstalled,
-                        palette.up,
-                        palette.warn_fill,
-                    ),
-                    ServiceState::NotInstalled => (
-                        Message::NetAdvServiceNotInstalled,
-                        palette.muted,
-                        palette.canvas,
-                    ),
-                    ServiceState::Unsupported => {
-                        (Message::Unavailable, palette.muted, palette.canvas)
+                let (badge_msg, fg, bg, detail, note) = match self.inspection.as_ref() {
+                    Some(info) => {
+                        let (msg, fg, bg) = match info.state {
+                            ServiceState::Running => (
+                                Message::NetAdvServiceRunning,
+                                palette.good,
+                                palette.good_fill,
+                            ),
+                            ServiceState::Installed => (
+                                Message::NetAdvServiceInstalled,
+                                palette.up,
+                                palette.warn_fill,
+                            ),
+                            ServiceState::NotInstalled => (
+                                Message::NetAdvServiceNotInstalled,
+                                palette.muted,
+                                palette.canvas,
+                            ),
+                            ServiceState::Unsupported => {
+                                (Message::Unavailable, palette.muted, palette.canvas)
+                            }
+                        };
+                        (msg, fg, bg, info.detail.clone(), info.platform_note)
                     }
+                    None => (
+                        Message::SystemProxyChecking,
+                        palette.accent,
+                        palette.accent_fill,
+                        locale.message(Message::SystemProxyChecking).to_owned(),
+                        "",
+                    ),
                 };
-                let unit = linux_systemd_unit(&engine_bin);
+                let unit = platform_service_template(&engine_bin);
                 let unit_copy = unit.clone();
                 div()
                     .flex()
@@ -474,26 +506,18 @@ impl Render for NetworkAdvancedPanel {
                                     "net-service-recheck",
                                     locale.message(Message::NetAdvServiceRecheck),
                                 )
+                                .disabled(self.checking_service)
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
-                                        this.inspection = inspect_privileged_service();
-                                        cx.notify();
+                                        this.trigger_service_check(cx);
                                     },
                                 )),
                             ),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(palette.text))
-                            .child(self.inspection.detail.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(palette.muted))
-                            .child(self.inspection.platform_note),
-                    )
+                    .child(div().text_xs().text_color(rgb(palette.text)).child(detail))
+                    .when(!note.is_empty(), |el| {
+                        el.child(div().text_xs().text_color(rgb(palette.muted)).child(note))
+                    })
                     .child(
                         div().flex().justify_end().child(
                             semantic_secondary_button(
@@ -547,16 +571,18 @@ impl Paw {
         let initial_bypass = prefs.effective_bypass().join("\n");
         let bypass_input =
             cx.new(|cx| TextareaState::new(window, cx).default_value(initial_bypass));
-        let inspection = inspect_privileged_service();
         let panel = cx.new(|cx| {
             cx.observe(&owner, |_: &mut NetworkAdvancedPanel, _, cx| cx.notify())
                 .detach();
-            NetworkAdvancedPanel {
+            let mut panel = NetworkAdvancedPanel {
                 owner,
                 tab: NetTab::Runtime,
                 bypass_input,
-                inspection,
-            }
+                inspection: None,
+                checking_service: false,
+            };
+            panel.trigger_service_check(cx);
+            panel
         });
         let title = locale.message(Message::NetAdvTitle);
         window.open_dialog(cx, move |dialog, _, _| {

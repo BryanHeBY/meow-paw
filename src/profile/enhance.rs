@@ -974,6 +974,12 @@ fn run_transform_script(
             }
         } else if let Some(needle) = line.strip_prefix("remove_rule ") {
             let needle = needle.trim();
+            if needle.is_empty() {
+                return Err(fail(
+                    format!("Line {line_no}: remove_rule requires a non-empty pattern"),
+                    log,
+                ));
+            }
             if let Some(rules) = root.get_mut("rules").and_then(Value::as_array_mut) {
                 rules.retain(|item| !item.as_str().is_some_and(|s| s.contains(needle)));
             }
@@ -985,6 +991,27 @@ fn run_transform_script(
                 ));
             };
             let (from, to) = (from.trim(), to.trim());
+            if from.is_empty() || to.is_empty() || to.chars().any(char::is_control) {
+                return Err(fail(
+                    format!("Line {line_no}: rename_proxy requires valid non-empty names"),
+                    log,
+                ));
+            }
+            if from != to
+                && root
+                    .get("proxies")
+                    .and_then(Value::as_array)
+                    .is_some_and(|proxies| {
+                        proxies
+                            .iter()
+                            .any(|p| p.get("name").and_then(Value::as_str) == Some(to))
+                    })
+            {
+                return Err(fail(
+                    format!("Line {line_no}: proxy '{to}' already exists"),
+                    log,
+                ));
+            }
             if let Some(proxies) = root.get_mut("proxies").and_then(Value::as_array_mut) {
                 for node in proxies.iter_mut().filter_map(Value::as_object_mut) {
                     if node.get("name").and_then(Value::as_str) == Some(from) {
@@ -1008,6 +1035,12 @@ fn run_transform_script(
             }
         } else if let Some(needle) = line.strip_prefix("drop_proxy ") {
             let needle = needle.trim();
+            if needle.is_empty() {
+                return Err(fail(
+                    format!("Line {line_no}: drop_proxy requires a non-empty pattern"),
+                    log,
+                ));
+            }
             let mut removed = Vec::new();
             if let Some(proxies) = root.get_mut("proxies").and_then(Value::as_array_mut) {
                 proxies.retain(|node| {
@@ -1040,6 +1073,42 @@ fn run_transform_script(
                 ));
             };
             let (node_name, via) = (node_name.trim(), via.trim());
+            if node_name.is_empty() || via.is_empty() {
+                return Err(fail(
+                    format!("Line {line_no}: set_dialer requires non-empty node and via names"),
+                    log,
+                ));
+            }
+            if node_name == via {
+                return Err(fail(
+                    format!("Line {line_no}: set_dialer cannot form a self-loop on '{node_name}'"),
+                    log,
+                ));
+            }
+            // Reject cycles in existing dialer-proxy links before mutating.
+            if let Some(proxies) = root.get("proxies").and_then(Value::as_array) {
+                let mut cursor = via;
+                let mut visited = std::collections::HashSet::new();
+                while visited.insert(cursor) {
+                    if cursor == node_name {
+                        return Err(fail(
+                            format!(
+                                "Line {line_no}: set_dialer would create a cycle through '{node_name}'"
+                            ),
+                            log,
+                        ));
+                    }
+                    let Some(next) = proxies
+                        .iter()
+                        .find(|p| p.get("name").and_then(Value::as_str) == Some(cursor))
+                        .and_then(|p| p.get("dialer-proxy"))
+                        .and_then(Value::as_str)
+                    else {
+                        break;
+                    };
+                    cursor = next;
+                }
+            }
             if let Some(proxies) = root.get_mut("proxies").and_then(Value::as_array_mut)
                 && let Some(node) = proxies
                     .iter_mut()

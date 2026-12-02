@@ -96,10 +96,49 @@ pub struct ServiceInspection {
     pub platform_note: &'static str,
 }
 
+fn sanitize_systemd_exec(engine_path: &str) -> String {
+    let clean: String = engine_path.chars().filter(|c| !c.is_control()).collect();
+    if clean.contains([' ', '\t', '"', '\\', '$', '%']) {
+        let escaped = clean.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{escaped}\"")
+    } else {
+        clean
+    }
+}
+
 pub fn linux_systemd_unit(engine_path: &str) -> String {
+    let exec = sanitize_systemd_exec(engine_path);
     format!(
-        "[Unit]\nDescription=Meow Paw Privileged Core Service\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart={engine_path}\nRestart=on-failure\nRestartSec=3\nAmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE\nNoNewPrivileges=true\n\n[Install]\nWantedBy=multi-user.target\n"
+        "[Unit]\nDescription=Meow Paw Privileged Core Service\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart={exec}\nRestart=on-failure\nRestartSec=3\nAmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE\nNoNewPrivileges=true\n\n[Install]\nWantedBy=multi-user.target\n"
     )
+}
+
+pub fn platform_service_template(engine_path: &str) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        let escaped = engine_path
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>io.meow.paw.helper</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>{escaped}</string>\n  </array>\n  <key>RunAtLoad</key>\n  <true/>\n</dict>\n</plist>\n"
+        )
+    }
+    #[cfg(windows)]
+    {
+        let clean: String = engine_path.chars().filter(|c| !c.is_control()).collect();
+        let escaped = clean.replace('"', "\\\"");
+        format!(
+            "sc.exe create MeowPawService binPath= \"\\\"{escaped}\\\"\" start= auto\nsc.exe start MeowPawService\n"
+        )
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        linux_systemd_unit(engine_path)
+    }
 }
 
 pub fn inspect_privileged_service() -> ServiceInspection {
@@ -159,8 +198,11 @@ pub fn inspect_privileged_service() -> ServiceInspection {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let query = std::process::Command::new("sc")
             .args(["query", "MeowPawService"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output();
         let (state, detail) = match query {
             Ok(out) if out.status.success() => {

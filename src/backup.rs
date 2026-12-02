@@ -416,11 +416,33 @@ pub fn base64_encode(input: &[u8]) -> String {
     out
 }
 
-fn webdav_auth_header(username: &str, password: &str) -> String {
-    format!(
+fn webdav_auth_header(username: &str, password: &str) -> Option<String> {
+    if username.is_empty() && password.is_empty() {
+        return None;
+    }
+    Some(format!(
         "Basic {}",
         base64_encode(format!("{username}:{password}").as_bytes())
-    )
+    ))
+}
+
+fn webdav_base_url(raw: &str) -> Result<Url, String> {
+    let mut parsed = validate_webdav_url(raw).map_err(str::to_owned)?;
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    Ok(parsed)
+}
+
+fn webdav_join_url(raw: &str, filename: &str) -> Result<Url, String> {
+    if !safe_entry_filename(filename) {
+        return Err("Invalid backup filename".into());
+    }
+    let mut base = webdav_base_url(raw)?;
+    base.path_segments_mut()
+        .map_err(|_| "Invalid WebDAV path".to_owned())?
+        .pop_if_empty()
+        .push(filename);
+    Ok(base)
 }
 
 fn webdav_agent() -> ureq::Agent {
@@ -432,19 +454,41 @@ fn webdav_agent() -> ureq::Agent {
 }
 
 pub fn webdav_test(url: &str, username: &str, password: &str) -> Result<(), String> {
-    let parsed = validate_webdav_url(url).map_err(str::to_owned)?;
+    let parsed = webdav_base_url(url)?;
     let auth = webdav_auth_header(username, password);
-    let resp = webdav_agent()
-        .options(parsed.as_str())
-        .header("Authorization", &auth)
+    let agent = webdav_agent();
+    let mut req = agent.options(parsed.as_str());
+    if let Some(auth) = auth.as_deref() {
+        req = req.header("Authorization", auth);
+    }
+    let resp = req
         .call()
         .map_err(|_| "WebDAV connection failed".to_owned())?;
     let status = resp.status().as_u16();
-    if (200..300).contains(&status) || status == 405 {
-        Ok(())
-    } else {
-        Err(format!("WebDAV server returned HTTP {status}"))
+    if (200..300).contains(&status) || status == 207 {
+        return Ok(());
     }
+    if status == 405 {
+        let mut pf = ureq::http::Request::builder()
+            .method("PROPFIND")
+            .uri(parsed.as_str())
+            .header("Depth", "0");
+        if let Some(auth) = auth.as_deref() {
+            pf = pf.header("Authorization", auth);
+        }
+        let pf_req = pf
+            .body(ureq::SendBody::none())
+            .map_err(|_| "Invalid WebDAV request".to_owned())?;
+        let pf_resp = agent
+            .run(pf_req)
+            .map_err(|_| "WebDAV connection failed".to_owned())?;
+        let pf_status = pf_resp.status().as_u16();
+        if (200..300).contains(&pf_status) || pf_status == 207 {
+            return Ok(());
+        }
+        return Err(format!("WebDAV server returned HTTP {pf_status}"));
+    }
+    Err(format!("WebDAV server returned HTTP {status}"))
 }
 
 pub fn webdav_upload(
@@ -454,17 +498,30 @@ pub fn webdav_upload(
     filename: &str,
     payload: &[u8],
 ) -> Result<(), String> {
-    if !safe_entry_filename(filename) {
-        return Err("Invalid backup filename".into());
-    }
-    let mut base = validate_webdav_url(url).map_err(str::to_owned)?;
-    let base_str = base.as_str().trim_end_matches('/').to_owned();
-    base = Url::parse(&format!("{base_str}/{filename}")).map_err(|_| "Invalid WebDAV path")?;
+    let dir_url = webdav_base_url(url)?;
+    let target = webdav_join_url(url, filename)?;
     let auth = webdav_auth_header(username, password);
-    let resp = webdav_agent()
-        .put(base.as_str())
-        .header("Authorization", &auth)
-        .header("Content-Type", "application/json")
+    let agent = webdav_agent();
+    // Best-effort MKCOL so missing remote folder is created before PUT.
+    if let Ok(mut builder) = ureq::http::Request::builder()
+        .method("MKCOL")
+        .uri(dir_url.as_str())
+        .body(ureq::SendBody::none())
+    {
+        if let Some(auth) = auth.as_deref()
+            && let Ok(val) = ureq::http::HeaderValue::from_str(auth)
+        {
+            builder.headers_mut().insert("Authorization", val);
+        }
+        let _ = agent.run(builder);
+    }
+    let mut req = agent
+        .put(target.as_str())
+        .header("Content-Type", "application/json");
+    if let Some(auth) = auth.as_deref() {
+        req = req.header("Authorization", auth);
+    }
+    let resp = req
         .send(payload)
         .map_err(|_| "WebDAV upload failed".to_owned())?;
     let status = resp.status().as_u16();
@@ -472,6 +529,115 @@ pub fn webdav_upload(
         Ok(())
     } else {
         Err(format!("WebDAV upload returned HTTP {status}"))
+    }
+}
+
+pub fn parse_webdav_propfind_json_files(xml: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let lower = xml.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel_start) = lower[cursor..].find("href>") {
+        let content_start = cursor + rel_start + "href>".len();
+        let Some(rel_end) = lower[content_start..].find("</") else {
+            break;
+        };
+        let href = xml[content_start..content_start + rel_end].trim();
+        let decoded = href.rsplit('/').next().unwrap_or("").trim();
+        if safe_entry_filename(decoded)
+            && decoded.ends_with(".json")
+            && !names.iter().any(|n| n == decoded)
+        {
+            names.push(decoded.to_owned());
+        }
+        cursor = content_start + rel_end + 2;
+    }
+    names.sort_by(|a, b| b.cmp(a));
+    names
+}
+
+pub fn webdav_list_backups(
+    url: &str,
+    username: &str,
+    password: &str,
+) -> Result<Vec<String>, String> {
+    let parsed = webdav_base_url(url)?;
+    let auth = webdav_auth_header(username, password);
+    let agent = webdav_agent();
+    let mut pf = ureq::http::Request::builder()
+        .method("PROPFIND")
+        .uri(parsed.as_str())
+        .header("Depth", "1");
+    if let Some(auth) = auth.as_deref() {
+        pf = pf.header("Authorization", auth);
+    }
+    let pf_req = pf
+        .body(ureq::SendBody::none())
+        .map_err(|_| "Invalid WebDAV request".to_owned())?;
+    let mut resp = agent
+        .run(pf_req)
+        .map_err(|_| "WebDAV list failed".to_owned())?;
+    let status = resp.status().as_u16();
+    if !((200..300).contains(&status) || status == 207) {
+        return Err(format!("WebDAV PROPFIND returned HTTP {status}"));
+    }
+    let mut raw = Vec::new();
+    resp.body_mut()
+        .as_reader()
+        .take(512 * 1024)
+        .read_to_end(&mut raw)
+        .map_err(|_| "Failed to read WebDAV listing".to_owned())?;
+    let text = String::from_utf8_lossy(&raw);
+    Ok(parse_webdav_propfind_json_files(&text))
+}
+
+pub fn webdav_download(
+    url: &str,
+    username: &str,
+    password: &str,
+    filename: &str,
+) -> Result<BackupBundle, String> {
+    let target = webdav_join_url(url, filename)?;
+    let auth = webdav_auth_header(username, password);
+    let agent = webdav_agent();
+    let mut req = agent.get(target.as_str());
+    if let Some(auth) = auth.as_deref() {
+        req = req.header("Authorization", auth);
+    }
+    let mut resp = req
+        .call()
+        .map_err(|_| "WebDAV download failed".to_owned())?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(format!("WebDAV download returned HTTP {status}"));
+    }
+    let mut raw = Vec::new();
+    resp.body_mut()
+        .as_reader()
+        .take(MAX_BACKUP_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| "Failed to read remote backup".to_owned())?;
+    parse_and_upgrade_bundle(&raw).map_err(|e| e.to_string())
+}
+
+pub fn webdav_delete(
+    url: &str,
+    username: &str,
+    password: &str,
+    filename: &str,
+) -> Result<(), String> {
+    let target = webdav_join_url(url, filename)?;
+    let auth = webdav_auth_header(username, password);
+    let agent = webdav_agent();
+    let mut req = agent.delete(target.as_str());
+    if let Some(auth) = auth.as_deref() {
+        req = req.header("Authorization", auth);
+    }
+    let resp = req.call().map_err(|_| "WebDAV delete failed".to_owned())?;
+    let status = resp.status().as_u16();
+    if (200..300).contains(&status) || status == 204 {
+        Ok(())
+    } else {
+        Err(format!("WebDAV delete returned HTTP {status}"))
     }
 }
 

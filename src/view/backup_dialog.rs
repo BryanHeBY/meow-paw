@@ -1,18 +1,21 @@
 //! Local backup/restore history and HTTPS-only WebDAV sync dialog.
 use super::*;
 use meow_paw::backup::{
-    LocalBackupInfo, WebDavConfig, build_bundle, create_local_backup, delete_local_backup,
-    list_local_backups, read_local_backup, restore_bundle_files, webdav_test, webdav_upload,
+    BackupBundle, LocalBackupInfo, WebDavConfig, build_bundle, create_local_backup,
+    delete_local_backup, list_local_backups, read_local_backup, restore_bundle_files,
+    webdav_delete, webdav_download, webdav_list_backups, webdav_test, webdav_upload,
 };
 
 struct BackupDialogPanel {
     owner: Entity<Paw>,
     config_dir: PathBuf,
     backups: Vec<LocalBackupInfo>,
+    remote_backups: Vec<String>,
     webdav_url: Entity<InputState>,
     webdav_user: Entity<InputState>,
     webdav_pass: Entity<InputState>,
     confirm_restore: Option<String>,
+    confirm_remote_restore: Option<String>,
     status_text: Option<(String, bool)>,
     busy: bool,
 }
@@ -313,6 +316,47 @@ impl Render for BackupDialogPanel {
                                 )),
                             )
                             .child(
+                                semantic_secondary_button(
+                                    palette,
+                                    "webdav-list",
+                                    locale.message(Message::Refresh),
+                                )
+                                .disabled(self.busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let cfg = this.save_webdav_prefs(cx);
+                                    let pass = this.webdav_pass.read(cx).value().to_string();
+                                    this.busy = true;
+                                    cx.notify();
+                                    cx.spawn(async move |weak, cx| {
+                                        let outcome = cx
+                                            .background_executor()
+                                            .spawn(async move {
+                                                webdav_list_backups(&cfg.url, &cfg.username, &pass)
+                                            })
+                                            .await;
+                                        let _ = weak.update(cx, |this, cx| {
+                                            this.busy = false;
+                                            match outcome {
+                                                Ok(files) => {
+                                                    this.remote_backups = files;
+                                                    this.status_text = Some((
+                                                        locale
+                                                            .message(Message::BackupWebDavSuccess)
+                                                            .to_owned(),
+                                                        true,
+                                                    ));
+                                                }
+                                                Err(err) => {
+                                                    this.status_text = Some((err, false));
+                                                }
+                                            }
+                                            cx.notify();
+                                        });
+                                    })
+                                    .detach();
+                                })),
+                            )
+                            .child(
                                 subscription_button(
                                     "webdav-upload",
                                     locale.message(Message::BackupWebDavUpload),
@@ -320,7 +364,7 @@ impl Render for BackupDialogPanel {
                                     cx,
                                 )
                                 .disabled(self.busy)
-                                .on_click(cx.listener(
+                                    .on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         let cfg = this.save_webdav_prefs(cx);
                                         let pass = this.webdav_pass.read(cx).value().to_string();
@@ -346,18 +390,32 @@ impl Render for BackupDialogPanel {
                                                         &pass,
                                                         &name,
                                                         &payload,
+                                                    )?;
+                                                    let listed = webdav_list_backups(
+                                                        &cfg.url,
+                                                        &cfg.username,
+                                                        &pass,
                                                     )
+                                                    .ok();
+                                                    Ok::<_, String>(listed)
                                                 })
                                                 .await;
                                             let _ = weak.update(cx, |this, cx| {
                                                 this.busy = false;
                                                 this.status_text = Some(match outcome {
-                                                    Ok(()) => (
-                                                        locale
-                                                            .message(Message::BackupWebDavSuccess)
-                                                            .to_owned(),
-                                                        true,
-                                                    ),
+                                                    Ok(listed) => {
+                                                        if let Some(files) = listed {
+                                                            this.remote_backups = files;
+                                                        }
+                                                        (
+                                                            locale
+                                                                .message(
+                                                                    Message::BackupWebDavSuccess,
+                                                                )
+                                                                .to_owned(),
+                                                            true,
+                                                        )
+                                                    }
                                                     Err(err) => (err, false),
                                                 });
                                                 cx.notify();
@@ -367,7 +425,216 @@ impl Render for BackupDialogPanel {
                                     },
                                 )),
                             ),
-                    ),
+                    )
+                    .when(!self.remote_backups.is_empty(), |section| {
+                        section.child(
+                            div()
+                                .id("webdav-remote-list")
+                                .max_h(window.viewport_size().height * 0.18)
+                                .overflow_y_scroll()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .children(self.remote_backups.iter().enumerate().map(
+                                    |(index, fname)| {
+                                        let fname_restore = fname.clone();
+                                        let fname_delete = fname.clone();
+                                        let armed = self.confirm_remote_restore.as_deref()
+                                            == Some(fname.as_str());
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap_2()
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .border_1()
+                                            .border_color(rgb(palette.line))
+                                            .bg(rgb(palette.canvas))
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .flex_1()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_family("monospace")
+                                                    .child(fname.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(if armed {
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1()
+                                                            .child(
+                                                                subscription_button(
+                                                                    ("webdav-restore-confirm", index),
+                                                                    locale.message(Message::BackupRestore),
+                                                                    true,
+                                                                    cx,
+                                                                )
+                                                                .disabled(self.busy)
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, window, cx| {
+                                                                        this.confirm_remote_restore = None;
+                                                                        let cfg = this.save_webdav_prefs(cx);
+                                                                        let pass = this
+                                                                            .webdav_pass
+                                                                            .read(cx)
+                                                                            .value()
+                                                                            .to_string();
+                                                                        let remote_name =
+                                                                            fname_restore.clone();
+                                                                        let window_handle =
+                                                                            window.window_handle();
+                                                                        this.busy = true;
+                                                                        cx.notify();
+                                                                        cx.spawn(async move |weak, cx| {
+                                                                            let downloaded = cx
+                                                                                .background_executor()
+                                                                                .spawn(async move {
+                                                                                    webdav_download(
+                                                                                        &cfg.url,
+                                                                                        &cfg.username,
+                                                                                        &pass,
+                                                                                        &remote_name,
+                                                                                    )
+                                                                                })
+                                                                                .await;
+                                                                            let _ = weak.update(cx, |this, cx| {
+                                                                                this.busy = false;
+                                                                                match downloaded {
+                                                                                    Ok(bundle) => {
+                                                                                        let dir = this.config_dir.clone();
+                                                                                        let owner = this.owner.clone();
+                                                                                        let applied = window_handle
+                                                                                            .update(cx, |_, window, cx| {
+                                                                                                owner.update(cx, |paw, cx| {
+                                                                                                    paw.restore_bundle_in_memory(
+                                                                                                        &dir, &bundle, window, cx,
+                                                                                                    )
+                                                                                                })
+                                                                                            })
+                                                                                            .unwrap_or_else(|_| {
+                                                                                                Err(std::io::Error::other(
+                                                                                                    "Window unavailable",
+                                                                                                ))
+                                                                                            });
+                                                                                        this.status_text = Some(match applied {
+                                                                                            Ok(()) => (
+                                                                                                locale
+                                                                                                    .message(Message::BackupRestored)
+                                                                                                    .to_owned(),
+                                                                                                true,
+                                                                                            ),
+                                                                                            Err(err) => (err.to_string(), false),
+                                                                                        });
+                                                                                    }
+                                                                                    Err(err) => {
+                                                                                        this.status_text = Some((err, false));
+                                                                                    }
+                                                                                }
+                                                                                cx.notify();
+                                                                            });
+                                                                        })
+                                                                        .detach();
+                                                                    },
+                                                                )),
+                                                            )
+                                                            .child(
+                                                                semantic_secondary_button(
+                                                                    palette,
+                                                                    ("webdav-restore-cancel", index),
+                                                                    locale.message(
+                                                                        Message::CloseMatchingCancel,
+                                                                    ),
+                                                                )
+                                                                .disabled(self.busy)
+                                                                .on_click(cx.listener(
+                                                                    |this, _, _, cx| {
+                                                                        this.confirm_remote_restore =
+                                                                            None;
+                                                                        cx.notify();
+                                                                    },
+                                                                )),
+                                                            )
+                                                            .into_any_element()
+                                                    } else {
+                                                        semantic_secondary_button(
+                                                            palette,
+                                                            ("webdav-restore", index),
+                                                            locale.message(Message::BackupRestore),
+                                                        )
+                                                        .disabled(self.busy)
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.confirm_remote_restore =
+                                                                    Some(fname_restore.clone());
+                                                                cx.notify();
+                                                            },
+                                                        ))
+                                                        .into_any_element()
+                                                    })
+                                                    .child(
+                                                        semantic_secondary_button(
+                                                            palette,
+                                                            ("webdav-delete", index),
+                                                            "✕",
+                                                        )
+                                                        .disabled(self.busy)
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                let cfg = this.save_webdav_prefs(cx);
+                                                                let pass = this
+                                                                    .webdav_pass
+                                                                    .read(cx)
+                                                                    .value()
+                                                                    .to_string();
+                                                                let name = fname_delete.clone();
+                                                                this.busy = true;
+                                                                cx.notify();
+                                                                cx.spawn(async move |weak, cx| {
+                                                                    let outcome = cx
+                                                                        .background_executor()
+                                                                        .spawn(async move {
+                                                                            webdav_delete(
+                                                                                &cfg.url,
+                                                                                &cfg.username,
+                                                                                &pass,
+                                                                                &name,
+                                                                            )?;
+                                                                            Ok::<_, String>(name)
+                                                                        })
+                                                                        .await;
+                                                                    let _ = weak.update(cx, |this, cx| {
+                                                                        this.busy = false;
+                                                                        match outcome {
+                                                                            Ok(deleted) => {
+                                                                                this.remote_backups
+                                                                                    .retain(|n| n != &deleted);
+                                                                            }
+                                                                            Err(err) => {
+                                                                                this.status_text =
+                                                                                    Some((err, false));
+                                                                            }
+                                                                        }
+                                                                        cx.notify();
+                                                                    });
+                                                                })
+                                                                .detach();
+                                                            },
+                                                        )),
+                                                    ),
+                                            )
+                                    },
+                                )),
+                        )
+                    }),
             )
             .when_some(self.status_text.as_ref(), |el, (msg, ok)| {
                 el.child(
@@ -416,10 +683,12 @@ impl Paw {
             owner,
             config_dir,
             backups,
+            remote_backups: Vec::new(),
             webdav_url,
             webdav_user,
             webdav_pass,
             confirm_restore: None,
+            confirm_remote_restore: None,
             status_text: None,
             busy: false,
         });
@@ -437,7 +706,17 @@ impl Paw {
         cx: &mut Context<Self>,
     ) -> std::io::Result<()> {
         let bundle = read_local_backup(config_dir, filename)?;
-        let restored_locals = restore_bundle_files(config_dir, &bundle)?;
+        self.restore_bundle_in_memory(config_dir, &bundle, window, cx)
+    }
+
+    pub(super) fn restore_bundle_in_memory(
+        &mut self,
+        config_dir: &Path,
+        bundle: &BackupBundle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<()> {
+        let restored_locals = restore_bundle_files(config_dir, bundle)?;
         if let Some(incoming) = bundle.preferences.as_object() {
             self.preferences
                 .restore_from_bundle(incoming, &restored_locals)?;
