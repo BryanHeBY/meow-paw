@@ -1305,8 +1305,7 @@ impl Paw {
                     });
                 let path = profile.clone();
                 let clickable = |id, label: String| {
-                    profiles_layout::card_padding(SemanticButton::new(id))
-                        .accessibility_label(label)
+                    profiles_layout::card_padding(controls::data_row_trigger(palette, id, label))
                         .w_full()
                         .min_w_0()
                         .flex()
@@ -1314,9 +1313,7 @@ impl Paw {
                         .items_start()
                         .justify_start()
                         .rounded_md()
-                        .cursor_pointer()
                         .hover(move |s| s.bg(rgb(palette.hover)))
-                        .focus_visible(move |s| s.bg(rgb(palette.hover)))
                 };
                 let primary = if self.profile_select_mode {
                     clickable(action_id("profile-select"), name.clone())

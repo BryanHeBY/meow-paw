@@ -101,6 +101,83 @@ fn staging_a_profile_does_not_change_the_running_profile(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn profile_card_and_more_receive_separate_tab_focus_without_moving_content(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{SharedString, px, size};
+
+    cx.update(gpui_kit::init);
+    let files = tempfile::tempdir().unwrap();
+    let current = files.path().join("Current.yaml");
+    let next = files.path().join("Next.yaml");
+    for path in [&current, &next] {
+        std::fs::write(path, "rules: []\n").unwrap();
+    }
+
+    for (dark, width, key) in [(false, 640., "enter"), (true, 1120., "space")] {
+        let mut preferences =
+            Preferences::open(files.path().join(format!("prefs-{dark}.json"))).unwrap();
+        for path in [&next, &current] {
+            preferences.remember(false, path).unwrap();
+        }
+        let holder = Rc::new(RefCell::new(None));
+        let capture = holder.clone();
+        let selected = current.clone();
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                None,
+                Some(selected),
+                (Page::Profiles, Locale::En),
+                false,
+                (preferences, None),
+                window,
+                cx,
+            );
+            paw.update(cx, |paw, cx| paw.set_dark_preview(dark, cx));
+            *capture.borrow_mut() = Some(paw.clone());
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        let paw = holder.borrow_mut().take().unwrap();
+        let id = |part| SharedString::from(format!("profile-{part}:{next:?}"));
+        ui.simulate_resize(size(px(width), px(600.)));
+        ui.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            let geometry = |window: &gpui_kit::Window| {
+                ["card", "use", "heading", "status", "more"]
+                    .map(|part| window.find(id(part)).bounds())
+            };
+            let unfocused = geometry(window);
+            assert_eq!(window.find(id("use")).focused(), Some(false));
+            assert_eq!(paw.read(cx).profile.as_ref(), Some(&current));
+            for _ in 0..40 {
+                window.press("tab", cx);
+                window.render_frame(cx);
+                if window.find(id("use")).focused() == Some(true) {
+                    break;
+                }
+            }
+            assert_eq!(window.find(id("use")).focused(), Some(true));
+            assert_eq!(window.find(id("more")).focused(), Some(false));
+            assert_eq!(geometry(window), unfocused);
+
+            window.press("tab", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(id("use")).focused(), Some(false));
+            assert_eq!(window.find(id("more")).focused(), Some(true));
+            assert_eq!(geometry(window), unfocused);
+
+            window.press("shift-tab", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(id("use")).focused(), Some(true));
+            window.press(key, cx);
+            window.render_frame(cx);
+            assert_eq!(paw.read(cx).profile.as_ref(), Some(&next));
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn local_path_dialog_leaves_grid_stable_and_uses_the_exact_profile(cx: &mut TestAppContext) {
     use gpui_kit::{SharedString, px, size};
 
