@@ -1,5 +1,23 @@
 //! Explicit service reachability checks over a capability-advertising managed core.
 
+pub fn parse_probe_url(value: &str) -> Option<url::Url> {
+    let value = value.trim();
+    let (scheme, remainder) = value.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https")
+        || remainder.starts_with(['/', '\\'])
+        || remainder.split(['/', '?', '#']).next()?.contains('@')
+    {
+        return None;
+    }
+    let url = url::Url::parse(value).ok()?;
+    (url.scheme() == "https"
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none())
+    .then_some(url)
+}
+
 pub const ROUTE_LIMIT: usize = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

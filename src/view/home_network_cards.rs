@@ -1,75 +1,76 @@
 //! Home opt-in website latency check and exit IP information cards.
 use super::*;
-use meow_paw::unlock::{ExitIpInfo, SITE_TARGETS, SiteStatus, fetch_exit_ip, probe_site};
-use std::sync::{Arc, Mutex};
-
-struct SiteJobShared {
-    updates: Vec<(usize, SiteStatus)>,
-    finished: bool,
-}
+use crate::preferences::HomeSite;
+use meow_paw::unlock::{ExitIpInfo, SiteStatus, fetch_exit_ip};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 
 #[derive(Default)]
 pub(super) struct HomeSiteTestState {
-    pub(super) statuses: [SiteStatus; 4],
-    running: bool,
-    shared: Option<Arc<Mutex<SiteJobShared>>>,
+    statuses: HashMap<String, SiteStatus>,
+    results: Option<mpsc::Receiver<(String, SiteStatus)>>,
 }
 
 impl HomeSiteTestState {
-    pub(super) fn start(&mut self, port: u16, indices: Vec<usize>) {
-        if indices.is_empty() {
+    fn start(&mut self, port: u16, sites: Vec<HomeSite>) {
+        self.start_with(sites, move |url| {
+            meow_paw::unlock::media::probe_site_url(port, url)
+        });
+    }
+
+    fn start_with(
+        &mut self,
+        sites: Vec<HomeSite>,
+        probe: impl Fn(&str) -> SiteStatus + Send + Sync + 'static,
+    ) {
+        if sites.is_empty() || self.results.is_some() {
             return;
         }
-        for &idx in &indices {
-            if let Some(slot) = self.statuses.get_mut(idx) {
-                *slot = SiteStatus::Checking;
-            }
+        let (tx, rx) = mpsc::channel();
+        let count = sites.len().min(4);
+        for site in &sites {
+            self.statuses.insert(site.url.clone(), SiteStatus::Checking);
         }
-        let shared = Arc::new(Mutex::new(SiteJobShared {
-            updates: Vec::new(),
-            finished: false,
-        }));
-        self.running = true;
-        self.shared = Some(Arc::clone(&shared));
-        let _ = std::thread::Builder::new()
-            .name("paw-site-test".into())
-            .spawn(move || {
-                for idx in indices {
-                    if let Some(site) = SITE_TARGETS.get(idx) {
-                        let status = probe_site(port, site.id);
-                        if let Ok(mut guard) = shared.lock() {
-                            guard.updates.push((idx, status));
+        let jobs = Arc::new((sites, AtomicUsize::new(0), probe));
+        for _ in 0..count {
+            let jobs = jobs.clone();
+            let tx = tx.clone();
+            let _ = std::thread::Builder::new()
+                .name("paw-site-test".into())
+                .spawn(move || {
+                    while let Some(site) = jobs.0.get(jobs.1.fetch_add(1, Ordering::Relaxed)) {
+                        let status = jobs.2(&site.url);
+                        if tx.send((site.url.clone(), status)).is_err() {
+                            break;
                         }
                     }
-                }
-                if let Ok(mut guard) = shared.lock() {
-                    guard.finished = true;
-                }
-            });
+                });
+        }
+        self.results = Some(rx);
     }
 
     pub(super) fn poll(&mut self) -> bool {
-        let Some(shared) = &self.shared else {
-            return false;
-        };
-        let Ok(mut guard) = shared.lock() else {
+        let Some(rx) = &self.results else {
             return false;
         };
         let mut changed = false;
-        for (idx, status) in guard.updates.drain(..) {
-            if let Some(slot) = self.statuses.get_mut(idx) {
-                *slot = status;
-                changed = true;
+        loop {
+            match rx.try_recv() {
+                Ok((url, status)) => {
+                    self.statuses.insert(url, status);
+                    changed = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => return changed,
+                Err(mpsc::TryRecvError::Disconnected) => break,
             }
         }
-        let finished = guard.finished;
-        drop(guard);
-        if finished {
-            self.shared = None;
-            self.running = false;
-            changed = true;
+        self.results = None;
+        for status in self.statuses.values_mut() {
+            if *status == SiteStatus::Checking {
+                *status = SiteStatus::Failed;
+            }
         }
-        changed
+        true
     }
 }
 
@@ -150,23 +151,31 @@ impl Paw {
     pub(super) fn home_site_test_card(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let palette = self.content_palette();
         let (_, port) = self.state();
-        let can_test = port.is_some() && !self.home_site_test.running;
+        let sites = self.preferences.home_sites();
+        let can_test = port.is_some() && self.home_site_test.results.is_none();
         let test_all = themed_secondary_button(
             palette,
             "home-site-test-all",
             self.locale.message(Message::HomeSiteTestAll),
         )
-        .disabled(!can_test)
+        .disabled(!can_test || sites.is_empty())
         .on_click(cx.listener(|this, _, _, cx| {
             if let Some(port) = this.state().1 {
-                this.home_site_test.start(port, vec![0, 1, 2, 3]);
+                this.home_site_test
+                    .start(port, this.preferences.home_sites());
                 cx.notify();
             }
         }));
 
         let tile_at = |index: usize| {
-            let site = &SITE_TARGETS[index];
-            let status = self.home_site_test.statuses[index];
+            let site = &sites[index];
+            let probe = site.clone();
+            let status = self
+                .home_site_test
+                .statuses
+                .get(&site.url)
+                .copied()
+                .unwrap_or_default();
             let (label, color) = match status {
                 SiteStatus::Idle => (
                     self.locale.message(Message::HomeSiteTestIdle).to_owned(),
@@ -213,7 +222,7 @@ impl Paw {
                                 cx.stop_propagation();
                             }
                             if let Some(port) = this.state().1 {
-                                this.home_site_test.start(port, vec![index]);
+                                this.home_site_test.start(port, vec![probe.clone()]);
                                 cx.notify();
                             }
                         }))
@@ -223,7 +232,10 @@ impl Paw {
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(palette.muted))
-                        .child(site.name),
+                        .min_w_0()
+                        .max_w_full()
+                        .truncate()
+                        .child(site.name.clone()),
                 )
                 .child(
                     div()
@@ -240,17 +252,32 @@ impl Paw {
             "home-site-test-card",
             "icons/globe.svg",
             self.locale.message(Message::HomeSiteTest),
-            Some(test_all.into_any_element()),
+            Some(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(
+                        themed_secondary_button(
+                            palette,
+                            "home-sites-edit",
+                            self.locale.message(Message::HomeSitesEdit),
+                        )
+                        .on_click(
+                            cx.listener(|paw, _, window, cx| paw.open_sites_editor(window, cx)),
+                        ),
+                    )
+                    .child(test_all)
+                    .into_any_element(),
+            ),
         )
         .child(
             div()
                 .px_4()
                 .py_3()
-                .flex()
-                .flex_col()
+                .grid()
+                .grid_cols(2)
                 .gap_2()
-                .child(div().flex().gap_2().child(tile_at(0)).child(tile_at(1)))
-                .child(div().flex().gap_2().child(tile_at(2)).child(tile_at(3)))
+                .children((0..sites.len()).map(tile_at))
                 .when(port.is_none(), |body| {
                     body.child(
                         div()
@@ -467,5 +494,37 @@ mod tests {
     fn masks_ipv4_and_ipv6_addresses() {
         assert_eq!(mask_ip("203.0.113.42"), "203.0.*.*");
         assert!(mask_ip("2001:db8:85a3::8a2e").ends_with("::****"));
+    }
+}
+
+#[cfg(test)]
+mod site_tests {
+    use super::{Arc, HomeSite, HomeSiteTestState, SiteStatus, mpsc};
+    #[test]
+    fn group_checks_can_overlap_and_remain_keyed_to_the_request_url() {
+        use std::time::{Duration, Instant};
+        let (started, observed) = mpsc::channel();
+        let release = Arc::new(std::sync::Barrier::new(3));
+        let worker_release = release.clone();
+        let sites = ["a", "b"]
+            .map(|name| HomeSite::parse(name, &format!("https://{name}.invalid/")).unwrap());
+        let mut state = HomeSiteTestState::default();
+        state.start_with(sites.to_vec(), move |url| {
+            started.send(url.to_owned()).unwrap();
+            worker_release.wait();
+            SiteStatus::Reachable(if url.contains("a.invalid") { 12 } else { 34 })
+        });
+        let a = observed.recv_timeout(Duration::from_secs(3)).unwrap();
+        let b = observed.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_ne!(a, b);
+        release.wait();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while state.results.is_some() && Instant::now() < deadline {
+            state.poll();
+            std::thread::yield_now();
+        }
+        assert!(state.results.is_none());
+        assert_eq!(state.statuses[&sites[0].url], SiteStatus::Reachable(12));
+        assert_eq!(state.statuses[&sites[1].url], SiteStatus::Reachable(34));
     }
 }

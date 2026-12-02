@@ -2,6 +2,8 @@ mod connections;
 pub(crate) use connections::{ConnectionColumn, ConnectionTablePrefs};
 mod home;
 pub(crate) use home::{HomeCards, HomeRouteSort, HomeTrafficRange};
+mod home_sites;
+pub(crate) use home_sites::{HomeSite, MAX_SITES as MAX_HOME_SITES};
 mod navigation;
 pub(crate) use navigation::PageMove;
 mod proxy_env;
@@ -83,8 +85,12 @@ struct Selections {
     navigation_order: Vec<String>,
     #[serde(skip_serializing_if = "HomeCards::all_visible")]
     home_cards: HomeCards,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    home_sites: Option<Vec<HomeSite>>,
     #[serde(skip_serializing_if = "HomeTrafficRange::is_default")]
     home_traffic_range: HomeTrafficRange,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    home_smooth_traffic: bool,
     #[serde(skip_serializing_if = "HomeRouteSort::is_default")]
     home_route_sort: HomeRouteSort,
     #[serde(skip_serializing_if = "Option::is_none")]

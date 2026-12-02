@@ -3,12 +3,10 @@ use super::*;
 
 const GAP: f32 = 12.;
 const MIN_COLUMN: f32 = 344.;
-const MIN_SUMMARY_COLUMN: f32 = 264.;
 const PAGE_INSET: f32 = 16.;
 
 pub(super) struct Layout {
     columns: bool,
-    summary_columns: bool,
 }
 
 impl Layout {
@@ -16,16 +14,11 @@ impl Layout {
         let available = viewport - sidebar.width() - px(PAGE_INSET * 2.);
         Self {
             columns: available >= px(MIN_COLUMN * 2. + GAP),
-            summary_columns: available >= px(MIN_SUMMARY_COLUMN * 2. + GAP),
         }
     }
 
     pub(super) fn is_compact(&self) -> bool {
         !self.columns
-    }
-
-    pub(super) fn summary_columns(&self) -> bool {
-        self.summary_columns
     }
 
     pub(super) fn pair_row(
@@ -84,16 +77,19 @@ pub(super) fn card_header(
             .gap_2()
             .child(
                 div()
-                    .size(px(26.))
+                    .size(px(38.))
+                    .flex_shrink_0()
                     .rounded(px(7.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .bg(rgb(palette.accent_fill))
-                    .child(line_icon(icon, palette.accent, 14.)),
+                    .child(line_icon(icon, palette.accent, 20.)),
             )
             .child(
                 typography::card_title(palette, title)
+                    .text_size(px(18.))
+                    .line_height(px(24.))
                     .when(action.is_some(), |label| label.min_w_0().flex_1()),
             )
             .when_some(action, |header, action| {
@@ -277,35 +273,22 @@ mod tests {
     use super::{Mode, mode_receipt};
 
     #[test]
-    fn summary_stays_side_by_side_through_the_label_transition() {
-        for (width, expected) in [
-            (633., false),
-            (634., true),
-            (640., true),
-            (709., true),
-            (710., true),
-            (747., true),
-            (748., true),
-            (760., true),
-        ] {
-            let layout =
-                Layout::from_viewport(px(width), super::SidebarLayout::for_viewport(px(width)));
-            assert_eq!(layout.summary_columns, expected, "viewport {width}");
-            assert!(layout.is_compact(), "viewport {width}");
-        }
-    }
-
-    #[test]
-    fn both_home_grids_only_gain_columns_as_the_window_widens() {
-        let mut previous = (false, false);
-        for width in 480..=1200 {
+    fn home_cards_switch_to_two_columns_only_when_both_fit() {
+        let mut expanded = false;
+        for width in 520..=1200 {
             let viewport = px(width as f32);
             let layout =
                 Layout::from_viewport(viewport, super::SidebarLayout::for_viewport(viewport));
-            assert!(!previous.0 || layout.summary_columns, "summary at {width}");
-            assert!(!previous.1 || layout.columns, "status at {width}");
-            previous = (layout.summary_columns, layout.columns);
+            assert!(
+                !expanded || !layout.is_compact(),
+                "grid regressed at {width}px"
+            );
+            if width <= 760 {
+                assert!(layout.is_compact());
+            }
+            expanded = !layout.is_compact();
         }
+        assert!(expanded);
     }
 
     #[test]

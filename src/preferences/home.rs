@@ -110,6 +110,17 @@ impl Preferences {
         })
     }
 
+    pub(crate) fn smooth_traffic(&self) -> bool {
+        self.selected.home_smooth_traffic
+    }
+
+    pub(crate) fn set_smooth_traffic(&mut self, smooth: bool) -> io::Result<()> {
+        self.persist(|next| {
+            next.home_smooth_traffic = smooth;
+            Ok(())
+        })
+    }
+
     pub(crate) fn home_traffic_range(&self) -> HomeTrafficRange {
         self.selected.home_traffic_range
     }

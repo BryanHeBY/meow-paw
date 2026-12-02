@@ -127,13 +127,13 @@ impl Paw {
         let mode = visible
             .mode
             .then(|| self.home_mode(layout.is_compact(), cx));
-        let traffic = visible.traffic.then(|| self.home_traffic_card(cx));
+        let traffic = visible.traffic.then(|| self.home_traffic_card(layout.is_compact(), cx));
         let engine_info = visible.engine_info.then(|| self.home_engine_info_card(cx));
         let system_info = visible.system_info.then(|| self.home_system_info_card(cx));
         let site_test = visible.site_test.then(|| self.home_site_test_card(cx));
         let ip_info = visible.ip_info.then(|| self.home_ip_info_card(cx));
 
-        let summary = home_dashboard::Layout::pair_row(profile, route, layout.summary_columns());
+        let summary = home_dashboard::Layout::pair_row(profile, route, !layout.is_compact());
         let controls = home_dashboard::Layout::pair_row(network, mode, !layout.is_compact());
         let info = home_dashboard::Layout::pair_row(engine_info, system_info, !layout.is_compact());
         let diagnostics =

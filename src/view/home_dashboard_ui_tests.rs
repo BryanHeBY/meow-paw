@@ -24,12 +24,12 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
         for (width, height, columns, summary_columns, check_fold) in [
             (1120., 738., true, true, true),
             (1008., 738., true, true, true),
-            (760., 738., false, true, true),
-            (748., 738., false, true, false),
-            (747., 738., false, true, false),
-            (710., 738., false, true, false),
-            (709., 738., false, true, false),
-            (640., 738., false, true, false),
+            (760., 738., false, false, false),
+            (748., 738., false, false, false),
+            (747., 738., false, false, false),
+            (710., 738., false, false, false),
+            (709., 738., false, false, false),
+            (640., 738., false, false, false),
             (633., 738., false, false, false),
         ] {
             ui.simulate_resize(gpui_kit::size(px(width), px(height)));
@@ -43,7 +43,7 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
                 let mode = layout("home-mode-card");
                 let traffic = layout("home-traffic-card");
                 let rates = layout("home-traffic-rates");
-                assert!(window.try_find("home-traffic-timeline").is_none());
+                assert!(window.try_find("home-traffic-timeline").is_some());
 
                 assert_eq!(profile.origin.x, network.origin.x);
                 assert!(network.origin.y >= profile.origin.y + profile.size.height);
@@ -78,7 +78,7 @@ fn home_layout_keeps_meaningful_cards_and_rates_above_the_desktop_fold(cx: &mut 
                 assert!(traffic.origin.y >= mode.origin.y + mode.size.height);
                 let details = window.find("home-toggle-usage");
                 assert_eq!(details.role(), Some(gpui_kit::Role::Button));
-                assert_eq!(details.label(), Some(locale.message(Message::ShowDetails)));
+                assert_eq!(details.label(), Some(locale.message(Message::HideDetails)));
                 let details_bounds = details.bounds();
                 if check_fold {
                     for (name, bounds) in [
@@ -186,22 +186,19 @@ fn traffic_details_expand_in_place_without_displacing_summary_metrics(cx: &mut T
         window.activate_window();
         window.render_frame(cx);
         let rates = window.find(RATES).bounds();
-        assert!(window.try_find(TIMELINE).is_none());
-        assert!(rates.origin.y + rates.size.height <= px(738.));
-
-        window.click(TOGGLE, cx);
-        window.render_frame(cx);
         let timeline = window.find(TIMELINE).bounds();
         assert!(timeline.origin.y >= rates.origin.y + rates.size.height);
-        assert_eq!(window.find(RATES).bounds(), rates);
         assert_eq!(
             window.find(TOGGLE).label(),
-            Some(Locale::En.message(Message::HideDetails)),
+            Some(Locale::En.message(Message::HideDetails))
         );
-
         window.click(TOGGLE, cx);
         window.render_frame(cx);
         assert!(window.try_find(TIMELINE).is_none());
+        assert_eq!(window.find(RATES).bounds(), rates);
+        window.click(TOGGLE, cx);
+        window.render_frame(cx);
+        assert!(window.try_find(TIMELINE).is_some());
         assert_eq!(window.find(RATES).bounds(), rates);
     });
 }
@@ -280,7 +277,8 @@ fn live_home_fixture_paints_profile_route_listener_and_rates(cx: &mut TestAppCon
                 "127.0.0.1:17890",
                 "188 B/s",
                 "288 B/s",
-                "300 B",
+                "120 B",
+                "180 B",
             ] {
                 assert!(
                     text.iter().any(|row| row.visible() && row.text() == value),
@@ -381,7 +379,7 @@ fn dark_preview_keeps_active_proxy_and_telemetry_controls_reachable(cx: &mut Tes
         assert!(window.try_find(("paw-dark-content", 1_usize)).is_some());
         assert!(
             window
-                .try_find(("connection-row-download", 0_usize))
+                .try_find(("connection-list-row", 0_usize))
                 .is_some()
         );
         window.click(("paw-nav", Page::Logs as usize), cx);
@@ -515,8 +513,9 @@ fn home_cards_visibility_traffic_ranges_and_info_cards_work(cx: &mut TestAppCont
         assert!(text.iter().any(|row| row.text() == "meow 0.29.1"));
         assert!(text.iter().any(|row| row.text() == "12.0 MiB"));
 
-        window.click("home-toggle-usage", cx);
-        window.render_frame(cx);
+        assert!(paw.read(cx).show_usage);
+        window.click("home-traffic-smooth", cx);
+        assert!(paw.read(cx).preferences.smooth_traffic());
         window.click(("home-traffic-range", 1_usize), cx);
         window.render_frame(cx);
         assert_eq!(

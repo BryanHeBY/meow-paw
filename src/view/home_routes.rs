@@ -492,7 +492,18 @@ impl Paw {
                     let group_btn = Button::new("home-route-group-select")
                         .small()
                         .accessibility_label(self.locale.message(Message::HomeSelectGroup))
-                        .label(active_group_owned.clone())
+                        .min_w_0()
+                        .w_full()
+                        .justify_between()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .text_left()
+                                .child(active_group_owned.clone()),
+                        )
+                        .child(line_icon("icons/chevron-down.svg", palette.muted, 14.))
                         .disabled(visible_groups.len() <= 1)
                         .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
                             let menu = menu.max_h(px(280.)).max_w(px(320.)).scrollable(true);
@@ -552,7 +563,18 @@ impl Paw {
                     let node_btn = Button::new("home-route-node-select")
                         .small()
                         .accessibility_label(self.locale.message(Message::HomeSelectNode))
-                        .label(current_member_owned.clone())
+                        .min_w_0()
+                        .w_full()
+                        .justify_between()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .text_left()
+                                .child(current_member_owned.clone()),
+                        )
+                        .child(line_icon("icons/chevron-down.svg", palette.muted, 14.))
                         .disabled(!selectable || members.is_empty())
                         .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
                             let menu = menu.max_h(px(280.)).max_w(px(320.)).scrollable(true);
@@ -638,23 +660,32 @@ impl Paw {
                             ))
                         });
 
-                    controls = Some(
+                    preview = div().min_w_0().child(
                         div()
-                            .mt_2()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
+                            .min_w_0()
+                            .rounded_md()
+                            .bg(rgb(palette.accent_fill))
+                            .px_3()
+                            .py_2()
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(group_btn)
-                                    .child(node_btn)
-                                    .children(unpin_btn),
+                                    .truncate()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(leaf_name.to_owned()),
                             )
                             .child(badges),
+                    );
+                    controls = Some(
+                        div().min_w_0().mt_2().flex().flex_col().gap_1().child(
+                            div()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(group_btn)
+                                .child(node_btn)
+                                .children(unpin_btn),
+                        ),
                     );
                 } else {
                     controls = Some(div().mt_1().child(badges));

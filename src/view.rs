@@ -40,6 +40,7 @@ mod group_view_preferences;
 mod home_dashboard;
 mod home_info;
 mod home_network_cards;
+mod home_sites_editor;
 mod home_routes;
 mod home_traffic;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -685,6 +686,7 @@ pub struct Paw {
     error: Option<String>,
     show_engine_path: bool,
     show_usage: bool,
+    traffic_cursor: Option<usize>,
     preferences: Preferences,
     subscription_paths: Vec<PathBuf>,
     subscription_metadata: HashMap<PathBuf, Option<SubscriptionMetadata>>,
@@ -1358,7 +1360,8 @@ pub fn open(
             locate_route: None,
             error: None,
             show_engine_path: false,
-            show_usage: false,
+            show_usage: true,
+            traffic_cursor: None,
             preferences,
             subscription_paths,
             subscription_metadata: HashMap::new(),
@@ -1565,7 +1568,7 @@ pub fn open(
                             .preferences
                             .set_unlock_media_results(paw.media_unlock.results.clone());
                     }
-                    if media_changed || paw.home_site_test.poll() || paw.home_ip.poll() {
+                    if media_changed | paw.home_site_test.poll() | paw.home_ip.poll() {
                         changed = true;
                     }
                     if changed {
@@ -1751,6 +1754,7 @@ impl Paw {
                             }
                         } else {
                             self.home_ip.reset();
+                            self.home_site_test = Default::default();
                         }
                     }
                     if log_review_context_changed(&self.snapshot, &snap) {

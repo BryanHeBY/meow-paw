@@ -986,7 +986,7 @@ pub fn probe_site(port: u16, site_id: &str) -> SiteStatus {
 
 /// Measure a user-selected HTTPS site through the active local mixed port.
 pub fn probe_site_url(port: u16, target: &str) -> SiteStatus {
-    let Some(url) = crate::app::parse_probe_url(target) else {
+    let Some(url) = super::parse_probe_url(target) else {
         return SiteStatus::Failed;
     };
     let Some(agent) = proxy_agent(port) else {
