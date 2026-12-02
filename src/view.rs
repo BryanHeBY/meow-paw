@@ -779,10 +779,6 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rule_sets_read_failed: bool,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    rules_tab_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    rule_sets_tab_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rule_sets_read_focus: FocusHandle,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     closed_connections_open: bool,
@@ -1465,10 +1461,6 @@ pub fn open(
             rule_sets_open: false,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rule_sets_read_failed: false,
-            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-            rules_tab_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-            rule_sets_tab_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rule_sets_read_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -5006,21 +4998,6 @@ fn connection_empty_messages(closed: bool, total: usize) -> (Message, Message) {
             Message::ConnectionFilterDetail,
         )
     }
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn rule_row(line: Div, kind: Div, payload: Div, policy: Div) -> Div {
-    div()
-        .flex()
-        .gap_2()
-        .px_3()
-        .py_1()
-        .items_center()
-        .text_sm()
-        .child(line.w(px(48.)).flex_shrink_0().text_right())
-        .child(kind.w(px(140.)).min_w_0().flex_shrink(1.))
-        .child(payload.flex_1().min_w_0())
-        .child(policy.w(px(144.)).min_w_0().flex_shrink(1.))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]

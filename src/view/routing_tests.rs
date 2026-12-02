@@ -2293,9 +2293,17 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
             window.activate_window();
             window.render_frame(cx);
 
-            let sets = window.find("rule-sets-tab").bounds();
+            let sets = window.find("rule-providers").bounds();
             let filter = window.find("rules-payload-search").bounds();
-            let table_header = window.find("rules-table-header").bounds();
+            let table_header = window
+                .try_find("rules-table-header")
+                .map(|item| item.bounds());
+            assert_eq!(table_header.is_some(), width == 1120.);
+            let first_rule = window.find(("rule-row", 0usize)).bounds();
+            assert_eq!(
+                first_rule.size.height,
+                px(if width == 1120. { 34. } else { 48. })
+            );
             assert_eq!(
                 window.find("input-state").label(),
                 Some(Locale::En.message(Message::RulePayloadFilter)),
@@ -2308,7 +2316,7 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
             assert!(filter.size.width >= px(128.));
             assert!(refresh.origin.x + refresh.size.width <= px(width));
             assert!(filter.origin.x + filter.size.width <= px(width));
-            assert!(table_header.origin.y >= toolbar.origin.y + toolbar.size.height);
+            assert!(first_rule.origin.y >= toolbar.origin.y + toolbar.size.height);
             assert!(window.try_find("page-scroll-top").is_none());
             window.scroll(
                 ("paw-page", Page::Rules as usize),
@@ -2319,7 +2327,12 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
             assert!(paw.read(cx).active_page_scroll().offset().y < px(-120.));
             assert_eq!(window.find("rules-payload-search").bounds(), filter);
             assert_eq!(window.find("refresh-rules").bounds(), refresh);
-            assert_eq!(window.find("rules-table-header").bounds(), table_header);
+            assert_eq!(
+                window
+                    .try_find("rules-table-header")
+                    .map(|item| item.bounds()),
+                table_header,
+            );
             window.click("page-scroll-top", cx);
             window.render_frame(cx);
             assert_eq!(paw.read(cx).active_page_scroll().offset().y, px(0.));
@@ -2333,12 +2346,14 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
             assert!(input.focus_handle(cx).is_focused(window));
             assert_eq!(window.find("refresh-rules").bounds(), refresh);
 
-            window.click("rule-sets-tab", cx);
+            window.click("rule-providers", cx);
             window.render_frame(cx);
-            assert!(window.try_find("rules-payload-search").is_none());
-            assert!(window.try_find("refresh-rules").is_none());
-            assert!(window.try_find("read-rule-sets").is_some());
-            window.click("rules-tab", cx);
+            assert!(window.find("rule-providers-dialog").visible());
+            assert!(!paw.read(cx).rule_sets_open);
+            assert!(window.find("read-rule-sets").visible());
+            assert!(paw.read(cx).rule_sets_open);
+            window.press("escape", cx);
+            window.simulate_next_frame(cx);
             window.render_frame(cx);
             assert_eq!(input.read(cx).value().as_ref(), "missing");
             assert!(window.try_find("rules-payload-search").is_some());

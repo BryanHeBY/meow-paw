@@ -70,7 +70,7 @@ impl Paw {
             return self.proxy_group_scroll.clone();
         }
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        if self.page == Page::Rules && !self.rule_sets_open {
+        if self.page == Page::Rules && self.snapshot.rules.is_some() {
             return self.rules_scroll.0.borrow().base_handle.clone();
         }
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]

@@ -1,5 +1,25 @@
 //! Rules and Rule Sets workspace page.
 use super::super::*;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+const RULE_COLUMNS_MIN_WIDTH: Pixels = px(700.);
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn rule_row(line: Div, kind: Div, payload: Div, policy: Div) -> Div {
+    div()
+        .w_full()
+        .flex()
+        .gap_2()
+        .px_3()
+        .items_center()
+        .text_sm()
+        .child(line.w(px(42.)).flex_shrink_0().text_right())
+        .child(kind.w(px(120.)).min_w_0().flex_shrink_0())
+        .child(payload.flex_1().min_w_0())
+        .child(policy.w(gpui_kit::relative(0.30)).min_w_0().flex_shrink_0())
+}
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn policy_badge_colors(palette: Palette, proxy: &str) -> (u32, u32) {
@@ -40,54 +60,21 @@ impl Paw {
                 this.read_rules();
                 cx.notify();
             }));
-            let rules_tab = segmented_item(
+            let providers = semantic_secondary_button(
                 palette,
-                "rules-tab",
-                self.locale.message(Message::Rules),
-                !self.rule_sets_open,
-                false,
-            )
-            .track_focus(&self.rules_tab_focus)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.rules_tab_focus.focus(window, cx);
-                this.rule_sets_open = false;
-                cx.notify();
-            }));
-            let rule_sets_tab = segmented_item(
-                palette,
-                "rule-sets-tab",
+                "rule-providers",
                 self.locale.message(Message::RuleSets),
-                self.rule_sets_open,
-                false,
             )
-            .track_focus(&self.rule_sets_tab_focus)
             .on_click(cx.listener(|this, _, window, cx| {
-                this.rule_sets_tab_focus.focus(window, cx);
-                this.rule_sets_open = true;
-                this.rule_sets_read_failed = false;
-                this.request_rule_sets_once();
-                cx.notify();
+                this.open_rule_providers(window, cx);
             }));
             let page = div().flex().flex_col().gap_3();
-            // On very narrow windows keep the input useful instead of compressing it
-            // between the fixed-width actions and count.
-            let wrap = width < px(740.);
             let actions = div()
                 .id("rules-toolbar")
                 .flex()
-                .when(wrap, |row| row.flex_wrap())
                 .items_center()
                 .gap_2()
-                .child(
-                    segmented_trough(palette)
-                        .flex_shrink_0()
-                        .child(rules_tab)
-                        .child(rule_sets_tab),
-                );
-            if self.rule_sets_open {
-                tools.toolbar = Some(actions.into_any_element());
-                return page.child(self.rule_sets(cx));
-            }
+                .child(providers);
             return match &self.snapshot.rules {
                 Some(rules) => {
                     let value = self.rule_filter.read(cx).value();
@@ -118,7 +105,6 @@ impl Paw {
                     let filter = div()
                         .flex()
                         .flex_1()
-                        .when(wrap, |filter| filter.flex_basis(px(280.)))
                         .min_w_0()
                         .items_center()
                         .gap_2()
@@ -187,6 +173,7 @@ impl Paw {
                         }),
                     );
                     let rules = std::sync::Arc::clone(rules);
+                    let wide = width >= RULE_COLUMNS_MIN_WIDTH;
                     let total = results.len();
                     let locale = self.locale;
                     let list = uniform_list("rules-virtual-list", total, move |range, _, _| {
@@ -201,64 +188,83 @@ impl Paw {
                                 } else {
                                     format!("{},{},{}", rule.kind, rule.payload, rule.proxy)
                                 };
-                                rule_row(
+                                let line = div()
+                                    .font_features(typography::tabular_nums())
+                                    .text_xs()
+                                    .text_color(rgb(palette.muted))
+                                    .child(line.to_string());
+                                let kind = div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(rgb(palette.muted))
+                                    .child(rule.kind.clone());
+                                let payload = div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(if rule.payload.is_empty() {
+                                        palette.muted
+                                    } else {
+                                        palette.text
+                                    }))
+                                    .child(if rule.payload.is_empty() {
+                                        "—".into()
+                                    } else {
+                                        rule.payload.clone()
+                                    });
+                                let policy = div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(policy_fg))
+                                    .child(rule.proxy.clone());
+                                let row = if wide {
+                                    rule_row(line, kind, payload, policy).h(px(34.))
+                                } else {
                                     div()
-                                        .font_features(typography::tabular_nums())
-                                        .text_xs()
-                                        .text_color(rgb(palette.muted))
-                                        .child(line.to_string()),
-                                    div()
-                                        .min_w_0()
-                                        .overflow_hidden()
+                                        .w_full()
+                                        .h(px(48.))
+                                        .px_3()
                                         .flex()
                                         .items_center()
-                                        .child(
-                                            compact_chip(
-                                                rule.kind.clone(),
-                                                palette.muted,
-                                                palette.canvas,
-                                            )
-                                            .max_w_full()
-                                            .overflow_hidden()
-                                            .truncate(),
-                                        ),
-                                    div()
-                                        .min_w_0()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
+                                        .text_sm()
+                                        .gap_3()
+                                        .child(line.w(px(42.)).flex_shrink_0().text_right())
                                         .child(
                                             div()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .truncate()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(rgb(if rule.payload.is_empty() {
-                                                    palette.muted
-                                                } else {
-                                                    palette.text
-                                                }))
-                                                .child(if rule.payload.is_empty() {
-                                                    "—".into()
-                                                } else {
-                                                    rule.payload.clone()
-                                                }),
+                                                .flex()
+                                                .flex_col()
+                                                .child(payload)
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .gap_2()
+                                                        .items_center()
+                                                        .child(kind)
+                                                        .child(
+                                                            div()
+                                                                .size(px(4.))
+                                                                .flex_shrink_0()
+                                                                .rounded_full()
+                                                                .bg(rgb(policy_bg)),
+                                                        )
+                                                        .child(policy.flex_1()),
+                                                ),
                                         )
-                                        .child(
-                                            SemanticButton::new(("rule-copy", slot))
-                                                .accessibility_label(locale.message(Message::Copy))
-                                                .flex_shrink_0()
-                                                .rounded_sm()
-                                                .px_2()
-                                                .py(px(2.))
-                                                .text_xs()
-                                                .text_color(rgb(palette.muted))
-                                                .cursor_pointer()
-                                                .hover(move |s| {
-                                                    s.bg(rgb(palette.hover))
-                                                        .text_color(rgb(palette.text))
-                                                })
-                                                .child(locale.message(Message::Copy))
+                                };
+                                row.id(("rule-row", index))
+                                    .test_support()
+                                    .border_b_1()
+                                    .border_color(rgb(palette.divider))
+                                    .hover(move |s| s.bg(rgb(palette.hover)))
+                                    .context_menu(move |menu, _, _| {
+                                        let copy_text = copy_text.clone();
+                                        menu.item(
+                                            PopupMenuItem::new(locale.message(Message::Copy))
                                                 .on_click(move |_, window, cx| {
                                                     notice::copy(
                                                         copy_text.clone(),
@@ -268,23 +274,8 @@ impl Paw {
                                                         cx,
                                                     );
                                                 }),
-                                        ),
-                                    div()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .flex()
-                                        .items_center()
-                                        .child(
-                                            compact_chip(rule.proxy.clone(), policy_fg, policy_bg)
-                                                .max_w_full()
-                                                .overflow_hidden()
-                                                .truncate(),
-                                        ),
-                                )
-                                .h(px(36.))
-                                .border_b_1()
-                                .border_color(rgb(palette.divider))
-                                .hover(move |s| s.bg(rgb(palette.hover)))
+                                        )
+                                    })
                             })
                             .collect()
                     })
@@ -297,33 +288,35 @@ impl Paw {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .child(
-                            rule_row(
-                                section_label(
-                                    palette,
-                                    self.locale.message(Message::RuleLineColumn),
-                                ),
-                                section_label(
-                                    palette,
-                                    self.locale.message(Message::RuleTypeColumn),
-                                ),
-                                section_label(
-                                    palette,
-                                    self.locale.message(Message::RuleMatchColumn),
-                                ),
-                                section_label(
-                                    palette,
-                                    self.locale.message(Message::RulePolicyColumn),
-                                ),
+                        .when(wide, |table| {
+                            table.child(
+                                rule_row(
+                                    section_label(
+                                        palette,
+                                        self.locale.message(Message::RuleLineColumn),
+                                    ),
+                                    section_label(
+                                        palette,
+                                        self.locale.message(Message::RuleTypeColumn),
+                                    ),
+                                    section_label(
+                                        palette,
+                                        self.locale.message(Message::RuleMatchColumn),
+                                    ),
+                                    section_label(
+                                        palette,
+                                        self.locale.message(Message::RulePolicyColumn),
+                                    ),
+                                )
+                                .id("rules-table-header")
+                                .test_support()
+                                .flex_shrink_0()
+                                .py_2()
+                                .bg(rgb(palette.chrome))
+                                .border_b_1()
+                                .border_color(rgb(palette.divider)),
                             )
-                            .id("rules-table-header")
-                            .test_support()
-                            .flex_shrink_0()
-                            .py_2()
-                            .bg(rgb(palette.chrome))
-                            .border_b_1()
-                            .border_color(rgb(palette.divider)),
-                        )
+                        })
                         .child(list);
                     page.flex_1().min_h_0().child(table)
                 }
@@ -363,6 +356,46 @@ impl Paw {
         }
         let _ = (width, tools, cx);
         self.telemetry_placeholder(Message::NoRunningSession, Message::StartToViewRules)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn open_rule_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        struct RuleProviders(Entity<Paw>);
+        impl Render for RuleProviders {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let panel = self.0.update(cx, |paw, cx| paw.rule_sets(cx));
+                div()
+                    .id("rule-providers-dialog")
+                    .test_support()
+                    .max_h(window.viewport_size().height * 0.62)
+                    .overflow_y_scroll()
+                    .child(panel)
+            }
+        }
+
+        self.rule_sets_open = true;
+        self.rule_sets_read_failed = false;
+        self.request_rule_sets_once();
+        let owner = cx.entity();
+        let panel = cx.new(|cx| {
+            cx.observe(&owner, |_: &mut RuleProviders, _, cx| cx.notify())
+                .detach();
+            RuleProviders(owner.clone())
+        });
+        let palette = self.content_palette();
+        let title = self.locale.message(Message::RuleSets);
+        window.open_dialog(cx, move |dialog, _, _| {
+            let owner = owner.clone();
+            dialog::themed(dialog, title, px(560.), palette)
+                .on_close(move |_, _, cx| {
+                    owner.update(cx, |paw, cx| {
+                        paw.rule_sets_open = false;
+                        cx.notify();
+                    });
+                })
+                .child(panel.clone())
+        });
+        cx.notify();
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -458,30 +491,19 @@ impl Paw {
             };
             compact_chip(text, fg, bg)
         });
-        let mut panel = themed_card(palette)
+        let mut panel = div()
             .flex()
             .flex_col()
             .gap_3()
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(self.locale.message(Message::RuleSets)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .children(batch_summary)
-                            .children(refresh_all)
-                            .child(read),
-                    ),
+                    .gap_2()
+                    .children(batch_summary)
+                    .children(refresh_all)
+                    .child(read),
             )
             .child(
                 div()
