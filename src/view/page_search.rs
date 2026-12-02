@@ -1,7 +1,6 @@
 //! Optional search modes for page filters. Literal search keeps
 //! each page's existing Unicode folding semantics.
 use super::*;
-use gpui_kit::component::Sizable;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use regex::{Regex, RegexBuilder};
 use std::cell::RefCell;
@@ -95,24 +94,23 @@ pub(super) fn options_menu(paw: &Paw, page: Page, cx: &Context<Paw>) -> AnyEleme
         (locale.message(Message::SearchRegex), options.regex),
     ];
     let view = cx.weak_entity();
-    Button::new("page-search-options")
-        .accessibility_label(title)
-        .tooltip(title)
-        .small()
-        .selected(options != Options::default())
-        .child(line_icon(
-            "icons/list-filter.svg",
-            paw.content_palette().muted,
-            15.,
-        ))
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            items
-                .iter()
-                .enumerate()
-                .fold(menu, |menu, (index, (label, checked))| {
-                    let view = view.clone();
-                    menu.item(PopupMenuItem::new(*label).checked(*checked).on_click(
-                        move |_, _, cx| {
+    controls::icon_menu_button(
+        paw.content_palette(),
+        "page-search-options",
+        "icons/list-filter.svg",
+        title,
+    )
+    .selected(options != Options::default())
+    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        items
+            .iter()
+            .enumerate()
+            .fold(menu, |menu, (index, (label, checked))| {
+                let view = view.clone();
+                menu.item(
+                    PopupMenuItem::new(*label)
+                        .checked(*checked)
+                        .on_click(move |_, _, cx| {
                             let _ = view.update(cx, |paw, cx| {
                                 if paw.page != page {
                                     return;
@@ -132,11 +130,11 @@ pub(super) fn options_menu(paw: &Paw, page: Page, cx: &Context<Paw>) -> AnyEleme
                                 };
                                 cx.notify();
                             });
-                        },
-                    ))
-                })
-        })
-        .into_any_element()
+                        }),
+                )
+            })
+    })
+    .into_any_element()
 }
 
 pub(super) fn invalid_message(locale: Locale, palette: Palette) -> Div {

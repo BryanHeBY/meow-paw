@@ -4,7 +4,7 @@ use gpui_kit::base::{Button as SemanticButton, Disableable, Selectable, TestText
 use gpui_kit::component::Sizable;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use gpui_kit::component::WindowExt;
-use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -20,6 +20,12 @@ use std::time::Duration;
 
 mod appearance;
 mod backup_dialog;
+mod controls;
+use controls::{
+    danger_button, secondary as semantic_secondary_button,
+    secondary as themed_secondary_button, secondary_state as semantic_secondary_button_state,
+    segmented_item, segmented_trough,
+};
 mod dialog;
 mod theme;
 mod typography;
@@ -3830,49 +3836,9 @@ fn subscription_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     primary: bool,
-    cx: &App,
+    _: &App,
 ) -> Button {
-    let palette = if gpui_kit::component::Theme::global(cx).is_dark() {
-        DARK
-    } else {
-        LIGHT
-    };
-    let (background, foreground, hover, active): (Hsla, Hsla, Hsla, Hsla) = if primary {
-        let accent = rgb(palette.accent);
-        let text = rgb(palette.text);
-        (
-            accent.into(),
-            rgb(palette.on_accent).into(),
-            accent.blend(text.alpha(0.08)).into(),
-            accent.blend(text.alpha(0.16)).into(),
-        )
-    } else {
-        (
-            rgb(palette.surface).into(),
-            rgb(palette.text).into(),
-            rgb(palette.hover).into(),
-            rgb(palette.accent_fill).into(),
-        )
-    };
-    let button = Button::new(id)
-        .label(label)
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(background)
-                .foreground(foreground)
-                .hover(hover)
-                .active(active),
-        )
-        .h(px(32.))
-        .px_3()
-        .text_size(px(13.))
-        .rounded_md()
-        .font_weight(FontWeight::MEDIUM);
-    if primary {
-        button
-    } else {
-        button.border_1().border_color(rgb(palette.line))
-    }
+    controls::action_button(id, label, primary)
 }
 
 fn profile_action_button(
@@ -3888,99 +3854,6 @@ fn profile_action_button(
         .text_xs()
 }
 
-fn themed_secondary_button(
-    palette: Palette,
-    id: impl Into<ElementId>,
-    caption: impl Into<SharedString>,
-) -> SemanticButton {
-    semantic_secondary_button(palette, id, caption)
-}
-
-fn semantic_secondary_button(
-    palette: Palette,
-    id: impl Into<ElementId>,
-    caption: impl Into<SharedString>,
-) -> SemanticButton {
-    let caption = caption.into();
-    SemanticButton::new(id)
-        .accessibility_label(caption.clone())
-        .h(px(30.))
-        .px_3()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(palette.line))
-        .bg(rgb(palette.surface))
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(palette.text))
-        .cursor_pointer()
-        .hover(move |style| style.bg(rgb(palette.hover)).text_color(rgb(palette.accent)))
-        .focus_visible(move |style| style.border_color(rgb(palette.focus)))
-        .child(caption)
-}
-
-#[allow(dead_code)]
-fn semantic_secondary_button_state(
-    palette: Palette,
-    id: impl Into<ElementId>,
-    caption: impl Into<SharedString>,
-    disabled: bool,
-) -> SemanticButton {
-    if disabled {
-        let caption = caption.into();
-        SemanticButton::new(id)
-            .accessibility_label(caption.clone())
-            .disabled(true)
-            .h(px(30.))
-            .px_3()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap_1()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(palette.divider))
-            .bg(rgb(palette.canvas))
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(palette.muted))
-            .child(caption)
-    } else {
-        semantic_secondary_button(palette, id, caption)
-    }
-}
-
-fn danger_button(
-    palette: Palette,
-    id: impl Into<ElementId>,
-    caption: impl Into<SharedString>,
-) -> SemanticButton {
-    let caption = caption.into();
-    SemanticButton::new(id)
-        .accessibility_label(caption.clone())
-        .h(px(30.))
-        .px_3()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(palette.error))
-        .bg(rgb(palette.error_fill))
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(palette.error))
-        .cursor_pointer()
-        .hover(move |style| style.bg(rgb(palette.error)).text_color(rgb(0xffffff)))
-        .focus_visible(move |style| style.border_color(rgb(palette.focus)))
-        .child(caption)
-}
-
 fn ghost_icon_button(
     palette: Palette,
     id: impl Into<ElementId>,
@@ -3988,104 +3861,7 @@ fn ghost_icon_button(
     label: impl Into<SharedString>,
     disabled: bool,
 ) -> SemanticButton {
-    let label = label.into();
-    let tooltip_label = label.clone();
-    let icon_color = if disabled {
-        palette.line
-    } else {
-        palette.muted
-    };
-    SemanticButton::new(id)
-        .accessibility_label(label)
-        .disabled(disabled)
-        .size(px(26.))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .child(line_icon(icon, icon_color, 14.))
-        .when(!disabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(move |style| style.bg(rgb(palette.hover)))
-                .focus_visible(move |style| style.border_1().border_color(rgb(palette.focus)))
-        })
-        .tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(tooltip_label.clone()).build(window, cx)
-        })
-}
-
-fn segmented_trough(palette: Palette) -> Div {
-    div()
-        .rounded_lg()
-        .border_1()
-        .border_color(rgb(palette.divider))
-        .bg(rgb(palette.canvas))
-        .p(px(3.))
-        .flex()
-        .items_center()
-        .gap(px(2.))
-}
-
-fn segmented_item(
-    palette: Palette,
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    active: bool,
-    disabled: bool,
-) -> SemanticButton {
-    let label = label.into();
-    let mut button = SemanticButton::new(id)
-        .accessibility_label(label.clone())
-        .disabled(disabled)
-        .h(px(26.))
-        .px_3()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .text_size(px(12.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(if active {
-            if disabled {
-                palette.muted
-            } else {
-                palette.accent
-            }
-        } else {
-            palette.muted
-        }))
-        .when(active, |el| {
-            let el = el.bg(rgb(palette.surface));
-            if palette == LIGHT {
-                el.shadow(vec![BoxShadow {
-                    color: rgba(0x0f17_2a12).into(),
-                    offset: point(px(0.), px(1.)),
-                    blur_radius: px(2.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
-            } else {
-                el.border_1().border_color(rgb(palette.line))
-            }
-        })
-        .when(!disabled, |el| {
-            el.cursor_pointer()
-                .hover(move |s| {
-                    if active {
-                        s
-                    } else {
-                        s.text_color(rgb(palette.text))
-                    }
-                })
-                .focus_visible(move |s| s.border_1().border_color(rgb(palette.focus)))
-        })
-        .child(label);
-    if active && !disabled {
-        button = button.aria_toggled(gpui_kit::accesskit::Toggled::True);
-    }
-    button
+    controls::icon(palette, id, icon, label, controls::Density::Compact, disabled)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -4107,40 +3883,13 @@ fn provider_refresh_button(
     } else {
         Message::Refresh
     });
-    SemanticButton::new(SharedString::from(format!("provider-refresh:{name}")))
-        .accessibility_label(format!("{label}: {name}"))
-        .disabled(disabled)
-        .h(px(30.))
-        .px_3()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .text_size(px(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .border_1()
-        .border_color(rgb(if disabled {
-            palette.divider
-        } else {
-            palette.line
-        }))
-        .bg(rgb(if disabled {
-            palette.canvas
-        } else {
-            palette.surface
-        }))
-        .text_color(rgb(if disabled {
-            palette.muted
-        } else {
-            palette.text
-        }))
-        .child(label)
-        .when(!disabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(move |style| style.bg(rgb(palette.hover)).text_color(rgb(palette.accent)))
-                .focus_visible(move |style| style.border_color(rgb(palette.focus)))
-        })
+    semantic_secondary_button_state(
+        palette,
+        SharedString::from(format!("provider-refresh:{name}")),
+        label,
+        disabled,
+    )
+    .accessibility_label(format!("{label}: {name}"))
 }
 
 fn secondary_button(
