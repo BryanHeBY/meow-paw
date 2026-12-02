@@ -1232,6 +1232,14 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
         state.profile_filter = profile_filter;
         state._rule_filter_changes = subscribe_rule_filter(&rule_filter, cx);
         state.rule_filter = rule_filter;
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        {
+            state.rule_sets_open = false;
+            state.rule_sets_read_failed = false;
+            if state.page == Page::Rules && state.snapshot.rules.is_none() {
+                state.read_rules();
+            }
+        }
         state._settings_query_changes = subscribe_settings_query(&settings_query, cx);
         state.settings_query = settings_query;
         state._connection_filter_changes = subscribe_search(&connection_filter, cx);
@@ -1797,7 +1805,8 @@ impl Paw {
                 if reload_open_rules {
                     if self.rule_sets_open {
                         self.request_rule_sets_once();
-                    } else if self.snapshot.rules.is_none() {
+                    }
+                    if self.snapshot.rules.is_none() {
                         self.read_rules();
                     }
                 }
@@ -2140,11 +2149,7 @@ impl Paw {
         }
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if page == Page::Rules {
-            if self.rule_sets_open {
-                self.request_rule_sets_once();
-            } else {
-                self.read_rules();
-            }
+            self.read_rules();
         }
         cx.notify();
     }

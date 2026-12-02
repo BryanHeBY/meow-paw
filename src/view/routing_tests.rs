@@ -1668,6 +1668,10 @@ fn serve(
             r#"{"proxies":{}}"#.to_owned()
         };
         ("200 OK", body)
+    } else if path == "/rules" {
+        ("200 OK", r#"{"rules":[{"type":"Match","payload":"","proxy":"DIRECT"}]}"#.to_owned())
+    } else if path == "/providers/rules" {
+        ("200 OK", r#"{"providers":{}}"#.to_owned())
     } else if path == "/providers/proxies" {
         ("200 OK", r#"{"providers":{}}"#.to_owned())
     } else if method == "DELETE" && path == "/connections/row-id" {
@@ -1952,6 +1956,109 @@ fn settings_lists_the_proxy_under_system_even_when_unavailable(cx: &mut TestAppC
             assert!(window.try_find("managed-system-proxy-action").is_none());
         });
     }
+}
+
+#[gpui_kit::test]
+fn session_entry_reads_rules_even_when_provider_dialog_is_open(cx: &mut TestAppContext) {
+    match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) {
+        Ok(listener) => drop(listener),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
+        Err(error) => panic!("loopback availability probe failed: {error}"),
+    }
+    cx.update(gpui_kit::init);
+    let fixture = tempfile::tempdir().unwrap();
+    let binary = fixture.path().join("fake-controller");
+    let profile = fixture.path().join("synthetic.yaml");
+    let script = format!(
+        "#!/bin/sh\nconfig=\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    -t) exit 0 ;;\n    -f) shift; config=$1 ;;\n  esac\n  shift\ndone\nPAW_ROUTING_FAKE_CONFIG=\"$config\" PAW_ROUTING_FAKE_DIR={} exec {} --ignored --exact view::routing_tests::fake_controller_child\n",
+        quote(fixture.path()),
+        quote(&std::env::current_exe().unwrap()),
+    );
+    fs::write(&binary, script).unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&profile, "mode: direct\nrules: ['MATCH,DIRECT']\n").unwrap();
+    let desktop = Desktop::with_mixed_port(binary, 0).unwrap();
+    desktop.start(profile).unwrap();
+    wait_for(|| matches!(desktop.snapshot().engine, EngineStatus::Running { .. }));
+
+    let (_, _ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Rules, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| {
+            paw.desktop = Some(desktop);
+            paw.rule_sets_open = true;
+            assert!(paw.refresh());
+        });
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    wait_for(|| {
+        let got = requests(fixture.path());
+        got.iter().any(|line| line == "GET /rules")
+            && got.iter().any(|line| line == "GET /providers/rules")
+    });
+}
+
+#[gpui_kit::test]
+fn rebind_drops_rule_provider_window_state_and_restores_search_shortcut(cx: &mut TestAppContext) {
+    use meow_paw::engine::controller::Rule;
+
+    cx.update(gpui_kit::init);
+    let fixture = Rc::new(RefCell::new(None));
+    let capture = fixture.clone();
+    let (_, original) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Rules, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| {
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
+            paw.snapshot.rules = Some(
+                vec![Rule {
+                    kind: "Match".into(),
+                    payload: String::new(),
+                    proxy: "DIRECT".into(),
+                }]
+                .into(),
+            );
+        });
+        capture.replace(Some(paw.clone()));
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = fixture.take().unwrap();
+    original.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        window.click("rule-providers", cx);
+        assert!(paw.read(cx).rule_sets_open);
+        assert!(window.find("rule-providers-dialog").visible());
+        window.remove_window();
+    });
+    let reopened_paw = paw.clone();
+    let (_, reopened) = cx.add_window_view(move |window, cx| {
+        super::rebind_window(&reopened_paw, window, cx);
+        gpui_kit::base::Root::new(reopened_paw, window, cx)
+    });
+    reopened.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        assert!(!paw.read(cx).rule_sets_open);
+        assert!(!paw.read(cx).rule_sets_read_failed);
+        assert!(window.try_find("rule-providers-dialog").is_none());
+        window.press("ctrl-f", cx);
+        assert!(paw.read(cx).rule_filter.focus_handle(cx).is_focused(window));
+    });
 }
 
 #[gpui_kit::test]
