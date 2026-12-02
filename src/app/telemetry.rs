@@ -13,19 +13,70 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
-
 #[derive(Default)]
 pub(super) struct Telemetry {
-    reader: Option<Reader>,
-    next: Option<Instant>,
+    activity: Poller<Sample>,
+    memory: Poller<MemorySample>,
 }
 
 impl Telemetry {
+    pub(super) fn invalidate(&mut self) {
+        self.activity.invalidate();
+        self.memory.invalidate();
+    }
+
+    pub(super) fn expedite(&mut self) {
+        self.activity.next = None;
+    }
+
+    pub(super) fn poll(
+        &mut self,
+        controller: &Controller,
+        generation: u64,
+        snapshot: &Mutex<Snapshot>,
+        cancelled: impl Fn() -> bool,
+    ) {
+        self.activity
+            .poll(controller, generation, snapshot, &cancelled);
+        self.memory
+            .poll(controller, generation, snapshot, &cancelled);
+    }
+}
+
+impl Drop for Telemetry {
+    fn drop(&mut self) {
+        // Dropping the request channels retires both readers after their bounded
+        // HTTP operations. Joining here would reintroduce Quit latency.
+        self.invalidate();
+    }
+}
+
+trait Reading: Sized + Send + 'static {
+    const NAME: &'static str;
+    const INTERVAL: Duration;
+    fn read(controller: &Controller, invalidated: &AtomicBool) -> Option<Self>;
+    fn publish(self, snapshot: &mut Snapshot);
+}
+
+struct Poller<T> {
+    reader: Option<Reader<T>>,
+    next: Option<Instant>,
+}
+
+impl<T> Default for Poller<T> {
+    fn default() -> Self {
+        Self {
+            reader: None,
+            next: None,
+        }
+    }
+}
+
+impl<T: Reading> Poller<T> {
     /// The next read must observe a new owner or a controller mutation.
     /// Discard any older receipt, even if the socket cannot cancel mid-read.
-    pub(super) fn invalidate(&mut self) {
-        self.expedite();
+    fn invalidate(&mut self) {
+        self.next = None;
         if let Some(pending) = self
             .reader
             .as_ref()
@@ -35,13 +86,7 @@ impl Telemetry {
         }
     }
 
-    /// An ordinary probe leaves the current read usable. Request another
-    /// sooner without starving telemetry during a serial group probe.
-    pub(super) fn expedite(&mut self) {
-        self.next = None;
-    }
-
-    pub(super) fn poll(
+    fn poll(
         &mut self,
         controller: &Controller,
         generation: u64,
@@ -70,7 +115,7 @@ impl Telemetry {
                     && !state.apply_pending()
                 {
                     if self.next.is_some() {
-                        self.next = Some(sample.at + SAMPLE_INTERVAL);
+                        self.next = Some(Instant::now() + T::INTERVAL);
                     }
                     sample.publish(&mut state);
                 } else {
@@ -101,21 +146,13 @@ impl Telemetry {
     }
 
     fn defer(&mut self) {
-        self.next = Some(Instant::now() + SAMPLE_INTERVAL);
+        self.next = Some(Instant::now() + T::INTERVAL);
     }
 }
 
-impl Drop for Telemetry {
-    fn drop(&mut self) {
-        // Closing the request channel retires the reader after its bounded
-        // HTTP operation; joining it here would reintroduce Quit latency.
-        self.invalidate();
-    }
-}
-
-struct Reader {
+struct Reader<T> {
     request: SyncSender<ReadJob>,
-    completed: Receiver<Option<Sample>>,
+    completed: Receiver<Option<T>>,
     pending: Option<Pending>,
 }
 
@@ -129,20 +166,18 @@ struct Pending {
     invalidated: Arc<AtomicBool>,
 }
 
-impl Reader {
+impl<T: Reading> Reader<T> {
     fn start() -> io::Result<Self> {
         let (request, work) = mpsc::sync_channel::<ReadJob>(1);
         let (done, completed) = mpsc::sync_channel(1);
-        thread::Builder::new()
-            .name("paw-telemetry".into())
-            .spawn(move || {
-                for job in work {
-                    let sample = Sample::read(&job.controller, &job.invalidated);
-                    if done.send(sample).is_err() {
-                        break;
-                    }
+        thread::Builder::new().name(T::NAME.into()).spawn(move || {
+            for job in work {
+                let sample = T::read(&job.controller, &job.invalidated);
+                if done.send(sample).is_err() {
+                    break;
                 }
-            })?;
+            }
+        })?;
         Ok(Self {
             request,
             completed,
@@ -176,53 +211,19 @@ struct Sample {
     inventory: Option<Arc<Inventory>>,
     connections: Option<Arc<Vec<Connection>>>,
     traffic: Option<Traffic>,
-    memory: Option<MemoryUsage>,
 }
 
-impl Sample {
+impl Reading for Sample {
+    const NAME: &'static str = "paw-telemetry";
+    const INTERVAL: Duration = Duration::from_millis(250);
+
     fn read(controller: &Controller, invalidated: &AtomicBool) -> Option<Self> {
         Self::read_with(
             invalidated,
             || controller.inventory().ok().map(Arc::new),
             || controller.connections().ok().map(Arc::new),
             || controller.traffic().ok(),
-            || controller.memory().ok(),
         )
-    }
-
-    fn read_with(
-        invalidated: &AtomicBool,
-        inventory: impl FnOnce() -> Option<Arc<Inventory>>,
-        connections: impl FnOnce() -> Option<Arc<Vec<Connection>>>,
-        traffic: impl FnOnce() -> Option<Traffic>,
-        memory: impl FnOnce() -> Option<MemoryUsage>,
-    ) -> Option<Self> {
-        let valid = || !invalidated.load(Ordering::Acquire);
-        if !valid() {
-            return None;
-        }
-        let inventory = inventory();
-        if !valid() {
-            return None;
-        }
-        let connections = connections();
-        let connections_at = Instant::now();
-        if !valid() {
-            return None;
-        }
-        let traffic = traffic();
-        if !valid() {
-            return None;
-        }
-        let memory = memory();
-        valid().then(|| Self {
-            at: Instant::now(),
-            connections_at,
-            inventory,
-            connections,
-            traffic,
-            memory,
-        })
     }
 
     fn publish(self, snapshot: &mut Snapshot) {
@@ -232,11 +233,12 @@ impl Sample {
             inventory,
             connections,
             traffic,
-            memory,
         } = self;
-        snapshot.last_update =
-            (inventory.is_some() || connections.is_some() || traffic.is_some() || memory.is_some())
-                .then_some(at);
+        if inventory.is_some() || connections.is_some() || traffic.is_some() {
+            snapshot.last_update = snapshot.last_update.max(Some(at));
+        } else if snapshot.memory.is_none() {
+            snapshot.last_update = None;
+        }
         snapshot.traffic_history.record(
             at,
             traffic.as_ref().map(|t| TrafficRate {
@@ -269,7 +271,56 @@ impl Sample {
         snapshot.connection_sample_at = connections.as_ref().map(|_| connections_at);
         snapshot.connections = connections;
         snapshot.traffic = traffic;
-        snapshot.memory = memory;
+        snapshot.revision = snapshot.revision.wrapping_add(1);
+    }
+}
+
+impl Sample {
+    fn read_with(
+        invalidated: &AtomicBool,
+        inventory: impl FnOnce() -> Option<Arc<Inventory>>,
+        connections: impl FnOnce() -> Option<Arc<Vec<Connection>>>,
+        traffic: impl FnOnce() -> Option<Traffic>,
+    ) -> Option<Self> {
+        let valid = || !invalidated.load(Ordering::Acquire);
+        if !valid() {
+            return None;
+        }
+        let inventory = inventory();
+        if !valid() {
+            return None;
+        }
+        let connections = connections();
+        let connections_at = Instant::now();
+        if !valid() {
+            return None;
+        }
+        let traffic = traffic();
+        valid().then(|| Self {
+            at: Instant::now(),
+            connections_at,
+            inventory,
+            connections,
+            traffic,
+        })
+    }
+}
+
+struct MemorySample(Option<MemoryUsage>);
+
+impl Reading for MemorySample {
+    const NAME: &'static str = "paw-memory";
+    const INTERVAL: Duration = Duration::from_secs(1);
+
+    fn read(controller: &Controller, invalidated: &AtomicBool) -> Option<Self> {
+        (!invalidated.load(Ordering::Acquire)).then(|| Self(controller.memory().ok()))
+    }
+
+    fn publish(self, snapshot: &mut Snapshot) {
+        snapshot.memory = self.0;
+        if snapshot.memory.is_some() {
+            snapshot.last_update = Some(Instant::now());
+        }
         snapshot.revision = snapshot.revision.wrapping_add(1);
     }
 }
@@ -332,6 +383,81 @@ mod tests {
     use crate::app::{ApplyReservation, EngineStatus, finish_apply};
     use crate::engine::controller::{Proxy, RoutingMode};
     use std::path::PathBuf;
+
+    fn fake_poller<T>() -> (Poller<T>, Receiver<ReadJob>, SyncSender<Option<T>>) {
+        let (request, work) = mpsc::sync_channel(1);
+        let (done, completed) = mpsc::sync_channel(1);
+        let poller = Poller {
+            reader: Some(Reader {
+                request,
+                completed,
+                pending: None,
+            }),
+            next: None,
+        };
+        (poller, work, done)
+    }
+
+    #[test]
+    fn blocked_memory_does_not_hold_activity_or_publish_into_a_new_generation() {
+        let (activity, activity_jobs, activity_done) = fake_poller::<Sample>();
+        let (memory, memory_jobs, memory_done) = fake_poller::<MemorySample>();
+        let mut telemetry = Telemetry { activity, memory };
+        let state = Mutex::new(Snapshot {
+            probe_epoch: 1,
+            ..Default::default()
+        });
+        let controller = Controller::new("127.0.0.1:9".parse().unwrap(), "fixture".into()).unwrap();
+
+        telemetry.poll(&controller, 1, &state, || false);
+        let held = memory_jobs.try_recv().unwrap();
+        for speed in [10, 20] {
+            let activity = activity_jobs.try_recv().unwrap();
+            let sample = Sample::read_with(
+                &activity.invalidated,
+                || None,
+                || {
+                    Some(Arc::new(vec![Connection {
+                        id: speed.to_string(),
+                        ..Default::default()
+                    }]))
+                },
+                || {
+                    Some(Traffic {
+                        down: speed,
+                        ..Default::default()
+                    })
+                },
+            );
+            activity_done.send(sample).unwrap();
+            telemetry.expedite();
+            telemetry.poll(&controller, 1, &state, || false);
+            let state = state.lock().unwrap();
+            assert_eq!(state.traffic.as_ref().unwrap().down, speed);
+            assert_eq!(state.connections.as_ref().unwrap()[0].id, speed.to_string());
+            assert!(state.memory.is_none());
+            assert!(matches!(memory_jobs.try_recv(), Err(TryRecvError::Empty)));
+        }
+
+        telemetry.invalidate();
+        state.lock().unwrap().probe_epoch = 2;
+        assert!(held.invalidated.load(Ordering::Acquire));
+        let send_memory = |inuse| {
+            memory_done
+                .send(Some(MemorySample(Some(MemoryUsage { inuse, oslimit: 0 }))))
+                .unwrap()
+        };
+        send_memory(12);
+        telemetry.poll(&controller, 2, &state, || false);
+        assert!(state.lock().unwrap().memory.is_none());
+        memory_jobs
+            .try_recv()
+            .expect("one fresh memory read after the old request finishes");
+        send_memory(34);
+        telemetry.poll(&controller, 2, &state, || false);
+        assert_eq!(state.lock().unwrap().memory.unwrap().inuse, 34);
+        assert!(matches!(memory_jobs.try_recv(), Err(TryRecvError::Empty)));
+    }
 
     #[test]
     fn live_connection_rates_ignore_new_unattributed_reset_and_duplicate_receipts() {
@@ -398,20 +524,11 @@ mod tests {
         assert!(!snapshot.inventory_stale);
         let state = Mutex::new(snapshot);
 
-        let (request, work) = mpsc::sync_channel(1);
-        let (done, completed) = mpsc::sync_channel(1);
-        let mut telemetry = Telemetry {
-            reader: Some(Reader {
-                request,
-                completed,
-                pending: None,
-            }),
-            next: None,
-        };
+        let (mut activity, work, done) = fake_poller::<Sample>();
         // This constructor opens no socket. The real dispatch and polling
         // logic is fed entirely by the in-process fake reader below.
         let endpoint = Controller::new("127.0.0.1:9".parse().unwrap(), "fixture".into()).unwrap();
-        telemetry.poll(&endpoint, 8, &state, || false);
+        activity.poll(&endpoint, 8, &state, || false);
         let job = work
             .try_recv()
             .expect("confirmed apply must schedule a new sample");
@@ -428,11 +545,10 @@ mod tests {
             },
             || None,
             || None,
-            || None,
         );
         assert_eq!(inventory_reads, 1);
         done.send(sample).unwrap();
-        telemetry.poll(&endpoint, 8, &state, || false);
+        activity.poll(&endpoint, 8, &state, || false);
         let latest = state.lock().unwrap();
         let groups = &latest
             .inventory
