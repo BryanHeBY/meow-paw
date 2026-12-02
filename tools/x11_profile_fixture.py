@@ -11,9 +11,9 @@ from x11_smoke import eventually, one_window
 
 
 WIDTH, HEIGHT = 1120, 738
-# Coordinates are window-local, not desktop-global. This English fixture's
-# persistent Profiles view has the attached-file row above the dedicated managed-copy area.
-DROP_X, DROP_Y = 470, 168
+# Coordinates are window-local. Drop well below the cards to verify the
+# whole workspace accepts YAML files.
+DROP_X, DROP_Y = 1020, 640
 
 
 def loopback_only():

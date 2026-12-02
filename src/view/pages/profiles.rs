@@ -1117,13 +1117,13 @@ impl Paw {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .pr(px(30.))
                     .child(
                         div()
                             .flex()
                             .items_start()
                             .gap_2()
                             .min_w_0()
+                            .when(!self.profile_select_mode, |row| row.pr(px(30.)))
                             .when(self.profile_select_mode, |row| {
                                 row.child(line_icon(
                                     if is_selected_batch {
@@ -1295,6 +1295,7 @@ impl Paw {
                         .flex()
                         .flex_col()
                         .items_start()
+                        .justify_start()
                         .rounded_md()
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgb(palette.hover)))

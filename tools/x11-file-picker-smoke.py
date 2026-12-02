@@ -15,10 +15,10 @@ from xml.sax.saxutils import escape
 from x11_profile_fixture import HEIGHT, WIDTH, app_window, loopback_only, xdotool_properties
 from x11_smoke import eventually, stop
 
-# English 1120x738 fixture: button on the dedicated local import row.
+# English 1120x738 fixture: the third item in the New menu imports YAML copies.
 # The portal verifies the exact action so a layout drift cannot click a
 # different file-picker path and still appear to pass.
-IMPORT_COPIES = (999, 168)
+NEW_MENU = (1070, 82)
 NO_BUS = "unix:path=/nonexistent/paw-no-system-bus"
 
 
@@ -135,9 +135,11 @@ def fixture(binary, portal):
                     wanted = ["cancel", "non-local", "local"]
                     for index, kind in enumerate(wanted, 1):
                         no_imports()
-                        x, y = IMPORT_COPIES
+                        x, y = NEW_MENU
                         sp.run(["xdotool", "mousemove", "--window", window, str(x), str(y),
                                 "click", "1"], check=True, timeout=5)
+                        sp.run(["xdotool", "key", "Down", "Down", "Down", "Return"],
+                               check=True, timeout=5)
                         events = eventually(lambda: observed(index),
                                             f"OpenFile {kind}: check fixture coordinates and D-Bus log",
                                             seconds=5)

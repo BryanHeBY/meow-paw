@@ -213,7 +213,7 @@ fn subscription_rename_and_removal_do_not_expand_the_card(cx: &mut TestAppContex
         .import(
             "https://example.invalid/profiles",
             Download {
-                yaml: "mode: rule\nrules: ['MATCH,DIRECT']\n".into(),
+                yaml: "proxies: [{name: Fixture, type: direct}]\n".into(),
                 suggested_interval_minutes: None,
                 user_info: None,
                 suggested_name: Some("Original".into()),
