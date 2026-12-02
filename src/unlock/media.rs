@@ -31,6 +31,7 @@ pub enum MediaStatus {
     Checking,
     Unlocked,
     OriginalsOnly,
+    Unverified,
     Blocked,
     Failed,
     TimedOut,
@@ -57,7 +58,7 @@ pub struct MediaService {
     pub url: &'static str,
 }
 
-pub const MEDIA_SERVICES: [MediaService; 13] = [
+pub const MEDIA_SERVICES: [MediaService; 16] = [
     MediaService {
         id: "netflix",
         name: "Netflix",
@@ -96,9 +97,21 @@ pub const MEDIA_SERVICES: [MediaService; 13] = [
     },
     MediaService {
         id: "bilibili",
-        name: "Bilibili",
+        name: "Bilibili · Mainland China",
         category: MediaCategory::Streaming,
         url: "https://api.bilibili.com/pgc/player/web/playurl?avid=82846771&qn=0&type=&otype=json&ep_id=307247&fourk=1&fnver=0&fnval=16&module=bangumi",
+    },
+    MediaService {
+        id: "bilibili-hk-mo-tw",
+        name: "Bilibili · HK, Macao, Taiwan",
+        category: MediaCategory::Streaming,
+        url: "https://api.bilibili.com/pgc/player/web/playurl?avid=18281381&cid=29892777&ep_id=183799&qn=0&fnval=16&module=bangumi",
+    },
+    MediaService {
+        id: "bahamut",
+        name: "Bahamut Anime",
+        category: MediaCategory::Streaming,
+        url: "https://ani.gamer.com.tw/",
     },
     MediaService {
         id: "tiktok",
@@ -123,6 +136,12 @@ pub const MEDIA_SERVICES: [MediaService; 13] = [
         name: "Gemini",
         category: MediaCategory::Ai,
         url: "https://gemini.google.com/",
+    },
+    MediaService {
+        id: "muse",
+        name: "Muse AI",
+        category: MediaCategory::Ai,
+        url: "https://muse.ai/",
     },
     MediaService {
         id: "copilot",
@@ -404,14 +423,17 @@ fn classify_service(id: &str, status: u16, body: &str) -> (MediaStatus, Option<S
                 (MediaStatus::Failed, region)
             }
         }
-        "bilibili" => {
+        "bilibili" | "bilibili-hk-mo-tw" => {
             #[derive(Deserialize)]
             struct BiliReply {
                 code: i64,
             }
             if status == 200 {
                 match serde_json::from_str::<BiliReply>(body) {
-                    Ok(reply) if reply.code == 0 => (MediaStatus::Unlocked, Some("CN".into())),
+                    Ok(reply) if reply.code == 0 => (
+                        MediaStatus::Unlocked,
+                        (id == "bilibili").then(|| "CN".into()),
+                    ),
                     Ok(reply) if reply.code == -10403 => (MediaStatus::Blocked, None),
                     _ => (MediaStatus::Failed, None),
                 }
@@ -764,6 +786,88 @@ fn probe_steam(agent: &ureq::Agent) -> Result<(MediaStatus, Option<String>), ure
     }
 }
 
+fn classify_muse(host: Option<&str>, status: u16, body: &str) -> MediaStatus {
+    if host == Some("auth.muse.ai")
+        || body.contains("static.facebook.com/images/logos")
+        || body.contains("Sorry, something went wrong")
+    {
+        MediaStatus::Unverified
+    } else if matches!(status, 403 | 451) {
+        MediaStatus::Blocked
+    } else if host == Some("muse.ai") && (200..300).contains(&status) {
+        MediaStatus::Unlocked
+    } else {
+        MediaStatus::Failed
+    }
+}
+
+fn probe_muse(
+    agent: &ureq::Agent,
+    url: &str,
+) -> Result<(MediaStatus, Option<String>), ureq::Error> {
+    use ureq::ResponseExt as _;
+    let response = agent.get(url).header("User-Agent", USER_AGENT).call()?;
+    let host = response.get_uri().host().map(str::to_owned);
+    let (status, body) = read_bounded_text(response, MAX_BODY_BYTES);
+    Ok((classify_muse(host.as_deref(), status, &body), None))
+}
+
+fn probe_bahamut(
+    agent: &ureq::Agent,
+    url: &str,
+) -> Result<(MediaStatus, Option<String>), ureq::Error> {
+    let get = |path: &str| {
+        agent
+            .get(format!("{url}{path}"))
+            .header("User-Agent", USER_AGENT)
+    };
+    let (status, body) = read_bounded_text(get("ajax/getdeviceid.php").call()?, MAX_JSON_BYTES);
+    if !(200..300).contains(&status) {
+        return Ok((MediaStatus::Failed, None));
+    }
+    let Some(device) = serde_json::from_str::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|value| value.get("deviceid")?.as_str().map(str::to_owned))
+        .filter(|id| !id.is_empty() && id.len() <= 128)
+    else {
+        return Ok((MediaStatus::Failed, None));
+    };
+    let (status, body) = read_bounded_text(
+        get("ajax/token.php")
+            .query("adID", "89422")
+            .query("sn", "37783")
+            .query("device", device.as_str())
+            .call()?,
+        MAX_JSON_BYTES,
+    );
+    let result = classify_bahamut(status, &body);
+    let region = (result == MediaStatus::Unlocked)
+        .then(|| {
+            let (_, body) = read_bounded_text(get("").call().ok()?, MAX_BODY_BYTES);
+            let code = body.split_once("data-geo=\"")?.1.split_once('"')?.0;
+            (code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_alphabetic()))
+                .then(|| code.to_ascii_uppercase())
+        })
+        .flatten();
+    Ok((result, region))
+}
+
+fn classify_bahamut(status: u16, body: &str) -> MediaStatus {
+    match status {
+        403 | 451 => MediaStatus::Blocked,
+        200..=299 => match serde_json::from_str::<serde_json::Value>(body) {
+            Ok(response) if response.get("animeSn").is_some() => MediaStatus::Unlocked,
+            Ok(response)
+                if response.get("error").is_some() || response.get("message").is_some() =>
+            {
+                MediaStatus::Blocked
+            }
+            _ => MediaStatus::Failed,
+        },
+        _ => MediaStatus::Failed,
+    }
+}
+
 pub fn probe_service(port: u16, service_id: &str) -> MediaResult {
     let checked_at = Some(utc_timestamp_now());
     let Some(service) = MEDIA_SERVICES.iter().find(|s| s.id == service_id) else {
@@ -792,6 +896,8 @@ pub fn probe_service(port: u16, service_id: &str) -> MediaResult {
         "dazn" => probe_dazn(&agent),
         "tiktok" => probe_tiktok(&agent),
         "steam" => probe_steam(&agent),
+        "muse" => probe_muse(&agent, service.url),
+        "bahamut" => probe_bahamut(&agent, service.url),
         _ => agent
             .get(service.url)
             .header("User-Agent", USER_AGENT)
@@ -875,11 +981,19 @@ pub fn probe_site(port: u16, site_id: &str) -> SiteStatus {
     let Some(site) = SITE_TARGETS.iter().find(|s| s.id == site_id) else {
         return SiteStatus::Failed;
     };
+    probe_site_url(port, site.url)
+}
+
+/// Measure a user-selected HTTPS site through the active local mixed port.
+pub fn probe_site_url(port: u16, target: &str) -> SiteStatus {
+    let Some(url) = crate::app::parse_probe_url(target) else {
+        return SiteStatus::Failed;
+    };
     let Some(agent) = proxy_agent(port) else {
         return SiteStatus::Failed;
     };
     let started = Instant::now();
-    match agent.get(site.url).header("User-Agent", USER_AGENT).call() {
+    match agent.get(url.as_str()).header("User-Agent", USER_AGENT).call() {
         Ok(response) => {
             let status = response.status().as_u16();
             let ms = started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
@@ -1043,12 +1157,50 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn catalog_contains_thirteen_unique_services() {
-        assert_eq!(MEDIA_SERVICES.len(), 13);
+    fn catalog_contains_unique_ids_and_keeps_existing_service_ids() {
         let ids: HashSet<_> = MEDIA_SERVICES.iter().map(|s| s.id).collect();
-        assert_eq!(ids.len(), 13);
-        let defaults = default_media_results();
-        assert_eq!(defaults.len(), 13);
+        assert_eq!(ids.len(), MEDIA_SERVICES.len());
+        for id in [
+            "bilibili",
+            "bilibili-hk-mo-tw",
+            "muse",
+            "bahamut",
+            "dazn",
+            "copilot",
+            "steam",
+        ] {
+            assert!(ids.contains(id), "{id}");
+        }
+        assert_eq!(default_media_results().len(), MEDIA_SERVICES.len());
+    }
+
+    #[test]
+    fn new_media_checks_distinguish_availability_from_an_unverified_response() {
+        assert_eq!(
+            classify_service("bilibili-hk-mo-tw", 200, r#"{"code":0}"#),
+            (MediaStatus::Unlocked, None)
+        );
+        assert_eq!(
+            classify_service("bilibili", 200, r#"{"code":-10403}"#),
+            (MediaStatus::Blocked, None)
+        );
+        assert_eq!(
+            classify_muse(Some("auth.muse.ai"), 200, ""),
+            MediaStatus::Unverified
+        );
+        assert_eq!(
+            classify_muse(Some("unrelated.test"), 200, ""),
+            MediaStatus::Failed
+        );
+        assert_eq!(
+            classify_bahamut(200, r#"{"animeSn":37783}"#),
+            MediaStatus::Unlocked
+        );
+        assert_eq!(
+            classify_bahamut(200, r#"{"error":"region unavailable"}"#),
+            MediaStatus::Blocked
+        );
+        assert_eq!(classify_bahamut(503, ""), MediaStatus::Failed);
     }
 
     #[test]
@@ -1101,7 +1253,7 @@ mod tests {
             },
         ];
         let merged = merge_saved_media_results(&saved);
-        assert_eq!(merged.len(), 13);
+        assert_eq!(merged.len(), MEDIA_SERVICES.len());
         assert_eq!(merged[0].status, MediaStatus::Unlocked);
         let claude = merged.iter().find(|r| r.id == "claude").unwrap();
         assert_eq!(claude.status, MediaStatus::Pending);

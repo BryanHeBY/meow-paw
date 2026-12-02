@@ -2357,6 +2357,43 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
             window.render_frame(cx);
             assert_eq!(input.read(cx).value().as_ref(), "missing");
             assert!(window.try_find("rules-payload-search").is_some());
+#[gpui_kit::test]
+fn unlock_actions_and_descriptions_fit_within_the_narrow_content_area(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    cx.update(gpui_kit::init);
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Unlock, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+
+    for width in [640., 760.] {
+        ui.simulate_resize(size(px(width), px(520.)));
+        ui.update(|window, cx| {
+            window.render_frame(cx);
+            let run = window.find("media-unlock-run-all").bounds();
+            let clear = window.find("media-unlock-clear").bounds();
+            let description = window.find("unlock-media-description").bounds();
+            assert!(run.origin.x + run.size.width <= clear.origin.x);
+            assert!(clear.origin.x + clear.size.width <= px(width));
+            assert!(description.origin.x + description.size.width <= px(width));
+            assert!(description.origin.y >= clear.origin.y + clear.size.height);
+            window.click("unlock-tab-routes", cx);
+            window.render_frame(cx);
+            let routes = window.find("unlock-routes-description").bounds();
+            assert!(routes.origin.x + routes.size.width <= px(width));
+            window.click("unlock-tab-media", cx);
+        });
+    }
+}
+
             input.update(cx, |input, cx| input.set_value("", window, cx));
         });
     }

@@ -25,6 +25,7 @@ gpui_kit::assets::icon_assets!(
         FileText,
         ArrowDownAZ,
         RadioTower,
+        RefreshCw,
         WifiOff,
         Eye,
         EyeOff,

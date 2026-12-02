@@ -228,6 +228,11 @@ fn media_status_presentation(
             palette.up,
             palette.warn_fill,
         ),
+        MediaStatus::Unverified => (
+            locale.message(Message::UnlockStatusUnverified),
+            palette.warn,
+            palette.warn_fill,
+        ),
         MediaStatus::Blocked => (
             locale.message(Message::UnlockStatusBlocked),
             palette.error,
@@ -259,6 +264,13 @@ fn media_status_presentation(
             palette.canvas,
         ),
     }
+}
+
+fn media_columns(width: Pixels) -> usize {
+    // Each service needs room for its status and the per-service refresh control.
+    ((f32::from(width) + 12.) / (245. + 12.))
+        .floor()
+        .clamp(1., 3.) as usize
 }
 
 impl Paw {
@@ -299,12 +311,17 @@ impl Paw {
         tools.actions = Some(tab_bar.into_any_element());
 
         match self.unlock_tab {
-            UnlockTab::Media => self.unlock_media_panel(viewport, cx),
+            UnlockTab::Media => self.unlock_media_panel(viewport, tools, cx),
             UnlockTab::Routes => self.unlock_routes_panel(cx),
         }
     }
 
-    fn unlock_media_panel(&self, viewport: Pixels, cx: &mut Context<Self>) -> Div {
+    fn unlock_media_panel(
+        &self,
+        viewport: Pixels,
+        tools: &mut PageTools,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let palette = self.content_palette();
         let (_, port) = self.state();
         let running_engine = port.is_some();
@@ -329,96 +346,78 @@ impl Paw {
             .iter()
             .any(|r| r.status != MediaStatus::Pending);
 
-        let toolbar = themed_card(palette)
+        tools.toolbar = Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .when(busy, |row| {
+                    row.child(
+                        semantic_secondary_button(
+                            palette,
+                            "media-unlock-cancel",
+                            self.locale.message(Message::UnlockCancel),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.media_unlock.cancel();
+                            let _ = this
+                                .preferences
+                                .set_unlock_media_results(this.media_unlock.results.clone());
+                            cx.notify();
+                        })),
+                    )
+                })
+                .when(!busy, |row| {
+                    row.child(
+                        subscription_button(
+                            "media-unlock-run-all",
+                            format!(
+                                "{} ({})",
+                                self.locale.message(Message::UnlockCheckAll),
+                                MEDIA_SERVICES.len()
+                            ),
+                            true,
+                            cx,
+                        )
+                        .disabled(!can_check)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(port) = this.state().1 {
+                                let ids = MEDIA_SERVICES.iter().map(|s| s.id).collect();
+                                this.media_unlock.start_batch(port, ids);
+                                cx.notify();
+                            }
+                        })),
+                    )
+                })
+                .child(
+                    semantic_secondary_button(
+                        palette,
+                        "media-unlock-clear",
+                        self.locale.message(Message::UnlockClearResults),
+                    )
+                    .disabled(!any_checked || busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.media_unlock.clear();
+                        let _ = this.preferences.set_unlock_media_results(Vec::new());
+                        cx.notify();
+                    })),
+                )
+                .into_any_element(),
+        );
+        let summary = themed_card(palette)
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_2()
             .child(
                 div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .flex()
-                            .items_start()
-                            .gap_2()
-                            .text_sm()
-                            .text_color(rgb(palette.muted))
-                            .child(line_icon("icons/radio-tower.svg", palette.muted, 16.))
-                            .child(self.locale.message(Message::UnlockMediaDescription)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .when(busy, |row| {
-                                row.child(
-                                    subscription_button(
-                                        "media-unlock-cancel",
-                                        self.locale.message(Message::UnlockCancel),
-                                        false,
-                                        cx,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.media_unlock.cancel();
-                                            let _ = this.preferences.set_unlock_media_results(
-                                                this.media_unlock.results.clone(),
-                                            );
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                            })
-                            .when(!busy, |row| {
-                                row.child(
-                                    subscription_button(
-                                        "media-unlock-run-all",
-                                        format!(
-                                            "{} ({})",
-                                            self.locale.message(Message::UnlockCheckAll),
-                                            MEDIA_SERVICES.len()
-                                        ),
-                                        true,
-                                        cx,
-                                    )
-                                    .disabled(!can_check)
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            if let Some(port) = this.state().1 {
-                                                let ids =
-                                                    MEDIA_SERVICES.iter().map(|s| s.id).collect();
-                                                this.media_unlock.start_batch(port, ids);
-                                                cx.notify();
-                                            }
-                                        },
-                                    )),
-                                )
-                            })
-                            .child(
-                                subscription_button(
-                                    "media-unlock-clear",
-                                    self.locale.message(Message::UnlockClearResults),
-                                    false,
-                                    cx,
-                                )
-                                .disabled(!any_checked || busy)
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.media_unlock.clear();
-                                        let _ =
-                                            this.preferences.set_unlock_media_results(Vec::new());
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    ),
+                    .id("unlock-media-description")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(rgb(palette.muted))
+                    .child(self.locale.message(Message::UnlockMediaDescription)),
             )
             .when(!running_engine, |card| {
                 card.child(
@@ -471,13 +470,7 @@ impl Paw {
                 )
             });
 
-        let cols = if viewport >= px(980.) {
-            3
-        } else if viewport >= px(640.) {
-            2
-        } else {
-            1
-        };
+        let cols = media_columns(viewport);
         let mut grid = div().flex().flex_col().gap_3();
         let services: Vec<_> = MEDIA_SERVICES.iter().enumerate().collect();
         for chunk in services.chunks(cols) {
@@ -496,7 +489,6 @@ impl Paw {
                     media_status_presentation(self.locale, palette, status);
                 let service_id = service.id;
                 let can_retry = running_engine && status != MediaStatus::Checking;
-                let show_dot = !matches!(status, MediaStatus::Pending | MediaStatus::Cancelled);
                 let status_pill = div()
                     .flex_shrink_0()
                     .rounded_full()
@@ -506,9 +498,6 @@ impl Paw {
                     .flex()
                     .items_center()
                     .gap(px(5.))
-                    .when(show_dot, |pill| {
-                        pill.child(div().size(px(6.)).rounded_full().bg(rgb(status_fg)))
-                    })
                     .child(
                         div()
                             .text_xs()
@@ -518,13 +507,24 @@ impl Paw {
                     );
                 let card = card_surface(palette)
                     .id(("media-service-card", index))
+                    .test_support()
+                    .relative()
+                    .overflow_hidden()
                     .min_w_0()
                     .flex_1()
                     .p_3()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .hover(move |s| s.bg(rgb(palette.hover)))
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(px(3.))
+                            .bg(rgb(status_fg)),
+                    )
                     .child(
                         div()
                             .flex()
@@ -541,11 +541,19 @@ impl Paw {
                                     .child(
                                         div()
                                             .min_w_0()
-                                            .truncate()
                                             .text_sm()
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(rgb(palette.text))
-                                            .child(service.name),
+                                            .child(match (self.locale, service.id) {
+                                                (Locale::ZhCn, "bilibili") => {
+                                                    "哔哩哔哩（中国大陆）"
+                                                }
+                                                (Locale::ZhCn, "bilibili-hk-mo-tw") => {
+                                                    "哔哩哔哩（港澳台）"
+                                                }
+                                                (Locale::ZhCn, "bahamut") => "巴哈姆特动画疯",
+                                                _ => service.name,
+                                            }),
                                     )
                                     .child(
                                         div()
@@ -558,7 +566,7 @@ impl Paw {
                                 ghost_icon_button(
                                     palette,
                                     ("media-retry", index),
-                                    "icons/target.svg",
+                                    "icons/refresh-cw.svg",
                                     self.locale.message(Message::UnlockRetry),
                                     !can_retry,
                                 )
@@ -629,7 +637,7 @@ impl Paw {
             grid = grid.child(row);
         }
 
-        div().flex().flex_col().gap_3().child(toolbar).child(grid)
+        div().flex().flex_col().gap_3().child(summary).child(grid)
     }
 
     fn unlock_routes_panel(&self, cx: &mut Context<Self>) -> Div {
@@ -754,12 +762,12 @@ impl Paw {
                 .gap_3()
                 .child(
                     div()
-                        .flex()
-                        .items_start()
-                        .gap_2()
+                        .id("unlock-routes-description")
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
                         .text_sm()
                         .text_color(rgb(palette.muted))
-                        .child(line_icon("icons/radio-tower.svg", palette.muted, 16.))
                         .child(self.locale.unlock_manual_detail(ROUTE_LIMIT)),
                 )
                 .when_some(summary, |panel, message| {
