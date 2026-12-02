@@ -177,9 +177,17 @@ impl Render for MergeEditorPanel {
             .flex_col()
             .gap_3()
             .child(div().text_xs().text_color(rgb(palette.muted)).child(hint))
-            .child(Textarea::new(&self.textarea).h(px(200.)))
+            .child(
+                Textarea::new(&self.textarea)
+                    .h(px(200.))
+                    .font_family(typography::mono_font(cx))
+                    .text_xs(),
+            )
             .child(
                 div()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(rgb(palette.divider))
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -426,7 +434,7 @@ impl Render for RulesEditorPanel {
                         .py_1()
                         .rounded_md()
                         .border_1()
-                        .border_color(rgb(palette.line))
+                        .border_color(rgb(palette.divider))
                         .bg(rgb(palette.canvas))
                         .child(
                             div()
@@ -498,10 +506,15 @@ impl Render for RulesEditorPanel {
                                     )),
                                 )
                                 .child(
-                                    semantic_secondary_button(
+                                    ghost_icon_button(
                                         palette,
                                         ("custom-rule-del", index),
-                                        "✕",
+                                        "icons/close.svg",
+                                        match locale {
+                                            Locale::En => "Delete",
+                                            Locale::ZhCn => "删除",
+                                        },
+                                        false,
                                     )
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
@@ -522,20 +535,37 @@ impl Render for RulesEditorPanel {
             .flex_col()
             .gap_3()
             .children(quick_row)
-            .child(div().flex().flex_wrap().gap_1().children(
-                RuleKind::ALL.into_iter().enumerate().map(|(idx, kind)| {
-                    subscription_button(("rule-kind", idx), kind.as_str(), self.kind == kind, cx)
-                        .px_2()
-                        .py_1()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.kind = kind;
-                            if !kind.supports_no_resolve() {
-                                this.no_resolve = false;
-                            }
-                            cx.notify();
-                        }))
-                }),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(section_label(
+                        palette,
+                        locale.message(Message::RuleTypeColumn),
+                    ))
+                    .child(div().flex().flex_wrap().gap_1().children(
+                        RuleKind::ALL.into_iter().enumerate().map(|(idx, kind)| {
+                            subscription_button(
+                                ("rule-kind", idx),
+                                kind.as_str(),
+                                self.kind == kind,
+                                cx,
+                            )
+                            .px_2()
+                            .py_1()
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.kind = kind;
+                                    if !kind.supports_no_resolve() {
+                                        this.no_resolve = false;
+                                    }
+                                    cx.notify();
+                                },
+                            ))
+                        }),
+                    )),
+            )
             .child(
                 div()
                     .flex()
@@ -593,23 +623,32 @@ impl Render for RulesEditorPanel {
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
+                    .flex_col()
                     .gap_1()
-                    .children(targets.into_iter().enumerate().map(|(idx, target)| {
-                        let selected = self.target == target;
-                        let target_val = target.clone();
-                        subscription_button(("rule-target", idx), target, selected, cx)
-                            .px_2()
-                            .py_1()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.target = target_val.clone();
-                                cx.notify();
-                            }))
-                    })),
+                    .child(section_label(
+                        palette,
+                        locale.message(Message::RulePolicyColumn),
+                    ))
+                    .child(div().flex().flex_wrap().gap_1().children(
+                        targets.into_iter().enumerate().map(|(idx, target)| {
+                            let selected = self.target == target;
+                            let target_val = target.clone();
+                            subscription_button(("rule-target", idx), target, selected, cx)
+                                .px_2()
+                                .py_1()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.target = target_val.clone();
+                                    cx.notify();
+                                }))
+                        }),
+                    )),
             )
             .child(list_body)
             .child(
                 div()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(rgb(palette.divider))
                     .flex()
                     .items_center()
                     .justify_end()

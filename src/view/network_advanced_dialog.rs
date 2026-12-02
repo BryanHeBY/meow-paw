@@ -115,46 +115,48 @@ impl Render for NetworkAdvancedPanel {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "/usr/local/bin/meow".into());
 
-        let tabs = div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .child(
-                subscription_button(
-                    "net-tab-runtime",
-                    locale.message(Message::NetAdvTabRuntime),
-                    self.tab == NetTab::Runtime,
-                    cx,
+        let tabs = div().flex().child(
+            segmented_trough(palette)
+                .child(
+                    segmented_item(
+                        palette,
+                        "net-tab-runtime",
+                        locale.message(Message::NetAdvTabRuntime),
+                        self.tab == NetTab::Runtime,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tab = NetTab::Runtime;
+                        cx.notify();
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.tab = NetTab::Runtime;
-                    cx.notify();
-                })),
-            )
-            .child(
-                subscription_button(
-                    "net-tab-bypass",
-                    locale.message(Message::NetAdvTabBypassPac),
-                    self.tab == NetTab::BypassPac,
-                    cx,
+                .child(
+                    segmented_item(
+                        palette,
+                        "net-tab-bypass",
+                        locale.message(Message::NetAdvTabBypassPac),
+                        self.tab == NetTab::BypassPac,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tab = NetTab::BypassPac;
+                        cx.notify();
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.tab = NetTab::BypassPac;
-                    cx.notify();
-                })),
-            )
-            .child(
-                subscription_button(
-                    "net-tab-service",
-                    locale.message(Message::NetAdvTabServiceTun),
-                    self.tab == NetTab::ServiceTun,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.tab = NetTab::ServiceTun;
-                    cx.notify();
-                })),
-            );
+                .child(
+                    segmented_item(
+                        palette,
+                        "net-tab-service",
+                        locale.message(Message::NetAdvTabServiceTun),
+                        self.tab == NetTab::ServiceTun,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tab = NetTab::ServiceTun;
+                        cx.notify();
+                    })),
+                ),
+        );
 
         let body = match self.tab {
             NetTab::Runtime => {
@@ -166,11 +168,13 @@ impl Render for NetworkAdvancedPanel {
                                       title: &'static str,
                                       subtitle: Option<&'static str>,
                                       checked: bool,
+                                      first: bool,
                                       on_change: ToggleCb| {
                         div()
                             .py_2()
-                            .border_b_1()
-                            .border_color(rgb(palette.line))
+                            .when(!first, |row| {
+                                row.border_t_1().border_color(rgb(palette.divider))
+                            })
                             .flex()
                             .items_center()
                             .justify_between()
@@ -200,12 +204,12 @@ impl Render for NetworkAdvancedPanel {
                     div()
                         .flex()
                         .flex_col()
-                        .gap_2()
                         .child(toggle_row(
                             "rt-ipv6",
                             locale.message(Message::NetAdvIpv6),
                             None,
                             cfg.ipv6,
+                            true,
                             Box::new(|this, next, cx| {
                                 this.patch_runtime(
                                     RuntimeConfigPatch {
@@ -221,6 +225,7 @@ impl Render for NetworkAdvancedPanel {
                             locale.message(Message::NetAdvUnifiedDelay),
                             None,
                             cfg.unified_delay,
+                            false,
                             Box::new(|this, next, cx| {
                                 this.patch_runtime(
                                     RuntimeConfigPatch {
@@ -236,6 +241,7 @@ impl Render for NetworkAdvancedPanel {
                             locale.message(Message::NetAdvTcpConcurrent),
                             None,
                             cfg.tcp_concurrent,
+                            false,
                             Box::new(|this, next, cx| {
                                 this.patch_runtime(
                                     RuntimeConfigPatch {
@@ -251,6 +257,7 @@ impl Render for NetworkAdvancedPanel {
                             locale.message(Message::NetAdvAllowLan),
                             Some(locale.message(Message::NetAdvAllowLanWarn)),
                             cfg.allow_lan,
+                            false,
                             Box::new(|this, next, cx| {
                                 this.patch_runtime(
                                     RuntimeConfigPatch {
@@ -264,10 +271,12 @@ impl Render for NetworkAdvancedPanel {
                         .child(
                             div()
                                 .py_2()
-                                .border_b_1()
-                                .border_color(rgb(palette.line))
+                                .border_t_1()
+                                .border_color(rgb(palette.divider))
                                 .flex()
-                                .flex_col()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
                                 .gap_2()
                                 .child(
                                     div()
@@ -276,21 +285,21 @@ impl Render for NetworkAdvancedPanel {
                                         .child(locale.message(Message::NetAdvLogLevel)),
                                 )
                                 .child(
-                                    div().flex().flex_wrap().gap_1().children(
+                                    segmented_trough(palette).children(
                                         ["debug", "info", "warning", "error", "silent"]
                                             .into_iter()
                                             .enumerate()
                                             .map(|(i, lvl)| {
                                                 let active =
                                                     cfg.log_level.eq_ignore_ascii_case(lvl);
-                                                subscription_button(
+                                                segmented_item(
+                                                    palette,
                                                     ("rt-log-lvl", i),
                                                     lvl,
                                                     active,
-                                                    cx,
+                                                    false,
                                                 )
                                                 .px_2()
-                                                .py_1()
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.patch_runtime(
                                                         RuntimeConfigPatch {
@@ -307,8 +316,12 @@ impl Render for NetworkAdvancedPanel {
                         .child(
                             div()
                                 .py_2()
+                                .border_t_1()
+                                .border_color(rgb(palette.divider))
                                 .flex()
-                                .flex_col()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
                                 .gap_2()
                                 .child(
                                     div()
@@ -316,19 +329,19 @@ impl Render for NetworkAdvancedPanel {
                                         .font_weight(FontWeight::MEDIUM)
                                         .child(locale.message(Message::NetAdvFindProcess)),
                                 )
-                                .child(div().flex().flex_wrap().gap_1().children(
+                                .child(segmented_trough(palette).children(
                                     ["strict", "always", "off"].into_iter().enumerate().map(
                                         |(i, mode)| {
                                             let active =
                                                 cfg.find_process_mode.eq_ignore_ascii_case(mode);
-                                            subscription_button(
+                                            segmented_item(
+                                                palette,
                                                 ("rt-proc-mode", i),
                                                 mode,
                                                 active,
-                                                cx,
+                                                false,
                                             )
                                             .px_2()
-                                            .py_1()
                                             .on_click(
                                                 cx.listener(move |this, _, _, cx| {
                                                     this.patch_runtime(
@@ -381,7 +394,12 @@ impl Render for NetworkAdvancedPanel {
                             .text_color(rgb(palette.muted))
                             .child(locale.message(Message::NetAdvBypassTitle)),
                     )
-                    .child(Textarea::new(&self.bypass_input).h(px(120.)))
+                    .child(
+                        Textarea::new(&self.bypass_input)
+                            .h(px(120.))
+                            .font_family(typography::mono_font(cx))
+                            .text_xs(),
+                    )
                     .child(
                         div()
                             .flex()
@@ -426,19 +444,25 @@ impl Render for NetworkAdvancedPanel {
                             .child(pac),
                     )
                     .child(
-                        div().flex().justify_end().child(
-                            subscription_button(
-                                "net-bypass-save",
-                                locale.message(Message::EnhanceSave),
-                                true,
-                                cx,
-                            )
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.save_bypass_prefs(window, cx);
-                                },
-                            )),
-                        ),
+                        div()
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(rgb(palette.divider))
+                            .flex()
+                            .justify_end()
+                            .child(
+                                subscription_button(
+                                    "net-bypass-save",
+                                    locale.message(Message::EnhanceSave),
+                                    true,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.save_bypass_prefs(window, cx);
+                                    },
+                                )),
+                            ),
                     )
                     .into_any_element()
             }

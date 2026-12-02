@@ -233,41 +233,53 @@ impl Paw {
         };
         div()
             .mx_4()
-            .py_2()
+            .py_3()
             .border_t_1()
-            .border_color(rgb(palette.line))
+            .border_color(rgb(palette.divider))
             .flex()
             .flex_col()
-            .gap_1()
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+            .gap_2()
             .child(
                 div()
-                    .id("theme-options")
-                    .role(Role::Group)
-                    .aria_label(title)
                     .flex()
                     .flex_wrap()
-                    .gap_1()
-                    .children(
-                        options
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, (mode, message))| {
-                                let selected = mode == effective;
-                                let label = self.locale.message(message);
-                                Button::new(("theme-choice", index))
-                                    .label(label)
-                                    .accessibility_label(label)
-                                    .when(selected, |button| button.primary())
-                                    .selected(selected)
-                                    .toggled(selected)
-                                    .disabled(self.dark_preview)
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    )
+                    .child(
+                        segmented_trough(palette)
+                            .id("theme-options")
+                            .role(Role::Group)
+                            .aria_label(title)
+                            .flex_shrink_0()
+                            .children(options.into_iter().enumerate().map(
+                                |(index, (mode, message))| {
+                                    let selected = mode == effective;
+                                    let label = self.locale.message(message);
+                                    segmented_item(
+                                        palette,
+                                        ("theme-choice", index),
+                                        label,
+                                        selected,
+                                        self.dark_preview,
+                                    )
                                     .track_focus(&self.theme_choice_focus[index])
-                                    .on_click(cx.listener(move |paw, _, window, cx| {
-                                        paw.theme_choice_focus[index].focus(window, cx);
-                                        paw.select_theme(mode, cx);
-                                    }))
-                            }),
+                                    .on_click(cx.listener(
+                                        move |paw, _, window, cx| {
+                                            paw.theme_choice_focus[index].focus(window, cx);
+                                            paw.select_theme(mode, cx);
+                                        },
+                                    ))
+                                },
+                            )),
                     ),
             )
             .when(self.dark_preview, |row| {

@@ -60,7 +60,7 @@ pub(super) fn themed_panel_with_action(
                 .id(("empty-state-art", art as usize))
                 .test_support()
                 .flex_shrink_0()
-                .size(px(36.))
+                .size(px(28.))
                 .rounded_full()
                 .bg(rgb(palette.accent_fill))
                 .flex()
@@ -70,7 +70,7 @@ pub(super) fn themed_panel_with_action(
                     Art::Waiting => gpui_kit::component::spinner::Spinner::new()
                         .color(rgb(palette.accent).into())
                         .into_any_element(),
-                    _ => line_icon(art.asset(), palette.accent, 18.).into_any_element(),
+                    _ => line_icon(art.asset(), palette.accent, 15.).into_any_element(),
                 }),
         )
         .child(

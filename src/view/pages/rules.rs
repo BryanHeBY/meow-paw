@@ -15,9 +15,9 @@ fn policy_badge_colors(palette: Palette, proxy: &str) -> (u32, u32) {
     });
     match hash % 4 {
         0 => (palette.accent, palette.accent_fill),
-        1 => (palette.down, palette.accent_fill),
+        1 => (palette.good, palette.good_fill),
         2 => (palette.up, palette.warn_fill),
-        _ => (palette.warn, palette.warn_fill),
+        _ => (palette.text, palette.canvas),
     }
 }
 
@@ -31,7 +31,7 @@ impl Paw {
         let palette = self.content_palette();
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot) {
-            let button = secondary_button(
+            let button = semantic_secondary_button(
                 palette,
                 "refresh-rules",
                 self.locale.message(Message::RefreshRules),
@@ -40,26 +40,26 @@ impl Paw {
                 this.read_rules();
                 cx.notify();
             }));
-            let rules_tab = subscription_button(
+            let rules_tab = segmented_item(
+                palette,
                 "rules-tab",
                 self.locale.message(Message::Rules),
                 !self.rule_sets_open,
-                cx,
+                false,
             )
-            .toggled(!self.rule_sets_open)
             .track_focus(&self.rules_tab_focus)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.rules_tab_focus.focus(window, cx);
                 this.rule_sets_open = false;
                 cx.notify();
             }));
-            let rule_sets_tab = subscription_button(
+            let rule_sets_tab = segmented_item(
+                palette,
                 "rule-sets-tab",
                 self.locale.message(Message::RuleSets),
                 self.rule_sets_open,
-                cx,
+                false,
             )
-            .toggled(self.rule_sets_open)
             .track_focus(&self.rule_sets_tab_focus)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.rule_sets_tab_focus.focus(window, cx);
@@ -79,10 +79,8 @@ impl Paw {
                 .items_center()
                 .gap_2()
                 .child(
-                    div()
-                        .flex()
+                    segmented_trough(palette)
                         .flex_shrink_0()
-                        .gap_2()
                         .child(rules_tab)
                         .child(rule_sets_tab),
                 );
@@ -165,7 +163,7 @@ impl Paw {
                     }
                     if results.is_empty() {
                         let (title, detail) = rule_empty_copy(rules.len());
-                        return page.child(empty_state::themed_panel(
+                        return page.child(empty_state::centered_panel(
                             palette,
                             if rules.is_empty() {
                                 EmptyArt::NoTelemetry
@@ -174,6 +172,7 @@ impl Paw {
                             },
                             self.locale.message(title),
                             self.locale.message(detail),
+                            None,
                         ));
                     }
                     tools.body_mode = page_shell::BodyMode::FullBleed;
@@ -204,6 +203,7 @@ impl Paw {
                                 };
                                 rule_row(
                                     div()
+                                        .font_features(typography::tabular_nums())
                                         .text_xs()
                                         .text_color(rgb(palette.muted))
                                         .child(line.to_string()),
@@ -245,17 +245,21 @@ impl Paw {
                                                 }),
                                         )
                                         .child(
-                                            semantic_secondary_button(
-                                                palette,
-                                                ("rule-copy", slot),
-                                                locale.message(Message::Copy),
-                                            )
-                                            .px_1()
-                                            .py_0()
-                                            .text_xs()
-                                            .flex_shrink_0()
-                                            .on_click(
-                                                move |_, window, cx| {
+                                            SemanticButton::new(("rule-copy", slot))
+                                                .accessibility_label(locale.message(Message::Copy))
+                                                .flex_shrink_0()
+                                                .rounded_sm()
+                                                .px_2()
+                                                .py(px(2.))
+                                                .text_xs()
+                                                .text_color(rgb(palette.muted))
+                                                .cursor_pointer()
+                                                .hover(move |s| {
+                                                    s.bg(rgb(palette.hover))
+                                                        .text_color(rgb(palette.text))
+                                                })
+                                                .child(locale.message(Message::Copy))
+                                                .on_click(move |_, window, cx| {
                                                     notice::copy(
                                                         copy_text.clone(),
                                                         locale,
@@ -263,8 +267,7 @@ impl Paw {
                                                         window,
                                                         cx,
                                                     );
-                                                },
-                                            ),
+                                                }),
                                         ),
                                     div()
                                         .min_w_0()
@@ -278,16 +281,18 @@ impl Paw {
                                                 .truncate(),
                                         ),
                                 )
-                                .h(px(34.))
+                                .h(px(36.))
                                 .border_b_1()
-                                .border_color(rgb(palette.line))
+                                .border_color(rgb(palette.divider))
+                                .hover(move |s| s.bg(rgb(palette.hover)))
                             })
                             .collect()
                     })
                     .flex_1()
                     .min_h_0()
                     .track_scroll(&self.rules_scroll);
-                    let table = themed_card(palette)
+                    let table = card_surface(palette)
+                        .overflow_hidden()
                         .flex_1()
                         .min_h_0()
                         .flex()
@@ -314,8 +319,10 @@ impl Paw {
                             .id("rules-table-header")
                             .test_support()
                             .flex_shrink_0()
-                            .bg(rgb(palette.accent_fill))
-                            .rounded_md(),
+                            .py_2()
+                            .bg(rgb(palette.chrome))
+                            .border_b_1()
+                            .border_color(rgb(palette.divider)),
                         )
                         .child(list);
                     page.flex_1().min_h_0().child(table)
@@ -344,11 +351,12 @@ impl Paw {
                             .into_any_element(),
                     );
                     tools.toolbar = Some(actions.into_any_element());
-                    page.child(empty_state::themed_panel(
+                    page.child(empty_state::centered_panel(
                         palette,
                         EmptyArt::Unavailable,
                         self.locale.message(Message::NoRuleSnapshot),
                         self.locale.message(Message::RefreshRulesDetail),
+                        None,
                     ))
                 }
             };
@@ -366,19 +374,17 @@ impl Paw {
             meow_paw::app::RuleProviderRefresh::Queued(_)
                 | meow_paw::app::RuleProviderRefresh::Running(_)
         ) || !self.rule_set_refresh_queue.is_empty();
-        let read = subscription_button(
+        let read = semantic_secondary_button_state(
+            palette,
             "read-rule-sets",
             self.locale.message(if pending {
                 Message::ReadingRuleSets
             } else {
                 Message::ReadRuleSets
             }),
-            false,
-            cx,
+            pending || refreshing,
         )
         .track_focus(&self.rule_sets_read_focus)
-        .disabled(pending || refreshing)
-        .when(pending, |read| read.opacity(0.65))
         .on_click(cx.listener(|this, _, _, cx| {
             if this.snapshot.rule_provider_pending {
                 return;
@@ -541,7 +547,7 @@ impl Paw {
                     let refresh = self.rule_set_refresh(name, &label, index, cx);
                     div()
                         .border_t_1()
-                        .border_color(rgb(palette.line))
+                        .border_color(rgb(palette.divider))
                         .pt_2()
                         .min_w_0()
                         .child(

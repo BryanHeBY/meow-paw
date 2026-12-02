@@ -351,7 +351,9 @@ impl Paw {
         let highlight_wrap = |target: SettingTarget, inner: Div| -> Div {
             if highlight == Some(target) {
                 inner
-                    .rounded_md()
+                    .mx_2()
+                    .px_2()
+                    .rounded_lg()
                     .bg(rgb(palette.accent_fill))
                     .border_1()
                     .border_color(rgb(palette.accent))
@@ -431,6 +433,14 @@ impl Paw {
                         .child(self.locale.message(Message::CopyProxyEnvDescription))
                         .child(
                             div()
+                                .mt(px(2.))
+                                .px_2()
+                                .py(px(3.))
+                                .rounded_md()
+                                .border_1()
+                                .border_color(rgb(palette.divider))
+                                .bg(rgb(palette.canvas))
+                                .font_family(typography::mono_font(cx))
                                 .text_xs()
                                 .text_color(rgb(palette.text))
                                 .truncate()
@@ -617,10 +627,15 @@ impl Paw {
             .border_color(rgb(if highlight == Some(SettingTarget::MixedProxyPort) {
                 palette.accent
             } else {
-                palette.line
+                palette.divider
             }))
             .when(highlight == Some(SettingTarget::MixedProxyPort), |el| {
-                el.px_2().rounded_md().bg(rgb(palette.accent_fill))
+                el.mx_2()
+                    .px_2()
+                    .rounded_lg()
+                    .bg(rgb(palette.accent_fill))
+                    .border_1()
+                    .border_color(rgb(palette.accent))
             })
             .flex()
             .flex_col()
@@ -734,77 +749,76 @@ impl Paw {
                 .mx_4()
                 .py_3()
                 .border_t_1()
-                .border_color(rgb(palette.line))
+                .border_color(rgb(palette.divider))
                 .flex()
                 .flex_col()
                 .gap_2()
                 .child(
                     div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(format!(
-                            "{}: {}",
-                            self.locale.message(Message::Language),
-                            match self.locale {
-                                Locale::En => "English",
-                                Locale::ZhCn => "简体中文",
-                            }
-                        )),
-                )
-                .child(
-                    div()
-                        .id("language-options")
-                        .role(Role::Group)
-                        .aria_label(self.locale.message(Message::SavedLanguage))
                         .flex()
                         .flex_wrap()
-                        .gap_1()
-                        .p_1()
-                        .rounded_lg()
-                        .bg(rgb(palette.canvas))
-                        .children(
-                            [
-                                LanguagePreference::System,
-                                LanguagePreference::En,
-                                LanguagePreference::ZhCn,
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, choice)| {
-                                let selected = if can_save_language {
-                                    choice == saved_language
-                                } else {
-                                    matches!(
-                                        (choice, self.locale),
-                                        (LanguagePreference::En, Locale::En)
-                                            | (LanguagePreference::ZhCn, Locale::ZhCn)
-                                    )
-                                };
-                                subscription_button(
-                                    ("language-choice", index),
-                                    language_name(choice),
-                                    selected,
-                                    cx,
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(self.locale.message(Message::Language)),
                                 )
-                                .px_3()
-                                .py_1()
-                                .track_focus(&self.language_choice_focus[index])
-                                .selected(selected)
-                                .toggled(selected)
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        this.language_choice_focus[index].focus(window, cx);
-                                        this.apply_language(choice, window, cx);
-                                    },
-                                ))
-                            }),
+                                .child(
+                                    div()
+                                        .mt_1()
+                                        .text_xs()
+                                        .text_color(rgb(palette.muted))
+                                        .child(self.locale.message(Message::LanguageLiveApplied)),
+                                ),
+                        )
+                        .child(
+                            segmented_trough(palette)
+                                .id("language-options")
+                                .role(Role::Group)
+                                .aria_label(self.locale.message(Message::SavedLanguage))
+                                .flex_shrink_0()
+                                .children(
+                                    [
+                                        LanguagePreference::System,
+                                        LanguagePreference::En,
+                                        LanguagePreference::ZhCn,
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(index, choice)| {
+                                        let selected = if can_save_language {
+                                            choice == saved_language
+                                        } else {
+                                            matches!(
+                                                (choice, self.locale),
+                                                (LanguagePreference::En, Locale::En)
+                                                    | (LanguagePreference::ZhCn, Locale::ZhCn)
+                                            )
+                                        };
+                                        segmented_item(
+                                            palette,
+                                            ("language-choice", index),
+                                            language_name(choice),
+                                            selected,
+                                            false,
+                                        )
+                                        .track_focus(&self.language_choice_focus[index])
+                                        .on_click(
+                                            cx.listener(move |this, _, window, cx| {
+                                                this.language_choice_focus[index].focus(window, cx);
+                                                this.apply_language(choice, window, cx);
+                                            }),
+                                        )
+                                    }),
+                                ),
                         ),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(palette.muted))
-                        .child(self.locale.message(Message::LanguageLiveApplied)),
                 )
                 .when(!can_save_language, |el| {
                     el.child(
@@ -862,7 +876,7 @@ impl Paw {
                 .mx_4()
                 .py_3()
                 .border_t_1()
-                .border_color(rgb(palette.line))
+                .border_color(rgb(palette.divider))
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -880,41 +894,51 @@ impl Paw {
                 )
                 .child(
                     div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .p_1()
                         .rounded_lg()
+                        .border_1()
+                        .border_color(rgb(palette.divider))
                         .bg(rgb(palette.canvas))
-                        .children(START_PAGE_CHOICES.into_iter().enumerate().map(
-                            |(index, (key, msg))| {
-                                let selected = active_start_page == key;
-                                subscription_button(
-                                    ("start-page-choice", index),
-                                    self.locale.message(msg),
-                                    selected,
-                                    cx,
+                        .p(px(3.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .children(START_PAGE_CHOICES.chunks(4).enumerate().map(
+                            |(row_idx, chunk)| {
+                                div().flex().items_center().gap(px(3.)).children(
+                                    chunk.iter().enumerate().map(|(col_idx, &(key, msg))| {
+                                        let index = row_idx * 4 + col_idx;
+                                        let selected = active_start_page == key;
+                                        segmented_item(
+                                            palette,
+                                            ("start-page-choice", index),
+                                            self.locale.message(msg),
+                                            selected,
+                                            false,
+                                        )
+                                        .flex_1()
+                                        .min_w_0()
+                                        .px_2()
+                                        .on_click(
+                                            cx.listener(move |this, _, window, cx| {
+                                                let target = (key != "home").then_some(key);
+                                                if this
+                                                    .preferences
+                                                    .set_default_start_page(target)
+                                                    .is_err()
+                                                {
+                                                    notice::report(
+                                                        "settings-start-page",
+                                                        this.locale,
+                                                        Err(Message::SettingsSaveFailed),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
+                                                cx.notify();
+                                            }),
+                                        )
+                                    }),
                                 )
-                                .px_2()
-                                .py_1()
-                                .selected(selected)
-                                .toggled(selected)
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        let target = (key != "home").then_some(key);
-                                        if this.preferences.set_default_start_page(target).is_err()
-                                        {
-                                            notice::report(
-                                                "settings-start-page",
-                                                this.locale,
-                                                Err(Message::SettingsSaveFailed),
-                                                window,
-                                                cx,
-                                            );
-                                        }
-                                        cx.notify();
-                                    },
-                                ))
                             },
                         )),
                 ),
@@ -925,7 +949,7 @@ impl Paw {
                 .mx_4()
                 .py_3()
                 .border_t_1()
-                .border_color(rgb(palette.line))
+                .border_color(rgb(palette.divider))
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -955,8 +979,15 @@ impl Paw {
                         )
                         .child(
                             div()
-                                .w(px(90.))
-                                .child(Input::new(&self.default_probe_timeout_input)),
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .w(px(76.))
+                                        .child(Input::new(&self.default_probe_timeout_input)),
+                                )
+                                .child(div().text_xs().text_color(rgb(palette.muted)).child("ms")),
                         )
                         .child(
                             subscription_button(
@@ -1010,7 +1041,7 @@ impl Paw {
         let advanced = settings_card(
             palette,
             self.locale.message(Message::SettingsAdvanced),
-            "icons/house.svg",
+            "icons/list-filter.svg",
         )
         .child(highlight_wrap(
             SettingTarget::BackupAndRestore,
@@ -1239,7 +1270,8 @@ impl Paw {
                 palette,
                 self.locale.message(Message::QuitApplication),
                 self.locale.message(Message::QuitDescription),
-                subscription_button("quit-paw", self.locale.message(Message::QuitPaw), false, cx)
+                danger_button(palette, "quit-paw", self.locale.message(Message::QuitPaw))
+                    .h(px(32.))
                     .on_click(cx.listener(|this, _, _, cx| this.request_quit(cx))),
             ),
         ));

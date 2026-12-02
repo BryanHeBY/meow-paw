@@ -101,32 +101,48 @@ impl Paw {
                 cx.notify();
             }));
             let pause_context = self.snapshot.clone();
-            let pause = subscription_button(
-                "log-pause",
-                self.locale.message(if paused {
-                    Message::ResumeLogs
-                } else {
-                    Message::PauseLogs
-                }),
-                paused,
-                cx,
-            )
-            .track_focus(&self.log_pause_focus)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.log_pause_focus.focus(window, cx);
-                this.refresh();
-                if !log_review_context_changed(&pause_context, &this.snapshot)
-                    && let Some(history) = this.snapshot.logs.as_ref()
-                {
-                    this.log_review.toggle_pause(|| history.recent());
-                }
-                cx.notify();
-            }));
-            let order = subscription_button(
+            let pause = if paused {
+                subscription_button(
+                    "log-pause",
+                    self.locale.message(Message::ResumeLogs),
+                    true,
+                    cx,
+                )
+                .track_focus(&self.log_pause_focus)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.log_pause_focus.focus(window, cx);
+                    this.refresh();
+                    if !log_review_context_changed(&pause_context, &this.snapshot)
+                        && let Some(history) = this.snapshot.logs.as_ref()
+                    {
+                        this.log_review.toggle_pause(|| history.recent());
+                    }
+                    cx.notify();
+                }))
+                .into_any_element()
+            } else {
+                semantic_secondary_button(
+                    palette,
+                    "log-pause",
+                    self.locale.message(Message::PauseLogs),
+                )
+                .track_focus(&self.log_pause_focus)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.log_pause_focus.focus(window, cx);
+                    this.refresh();
+                    if !log_review_context_changed(&pause_context, &this.snapshot)
+                        && let Some(history) = this.snapshot.logs.as_ref()
+                    {
+                        this.log_review.toggle_pause(|| history.recent());
+                    }
+                    cx.notify();
+                }))
+                .into_any_element()
+            };
+            let order = semantic_secondary_button(
+                palette,
                 "log-order",
                 self.locale.message(self.log_review.order.label()),
-                false,
-                cx,
             )
             .track_focus(&self.log_order_focus)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -150,15 +166,14 @@ impl Paw {
                 cx.notify();
             }));
             let clear_context = self.snapshot.clone();
-            let clear = subscription_button(
+            let clear = danger_button(
+                palette,
                 "clear-logs",
                 self.locale.message(if paused {
                     Message::ClearLiveLogs
                 } else {
                     Message::ClearLogs
                 }),
-                false,
-                cx,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.refresh();
@@ -176,7 +191,7 @@ impl Paw {
                     .collect::<Vec<_>>()
                     .join("\n");
                 let locale = self.locale;
-                subscription_button("copy-all-logs", locale.message(Message::Copy), false, cx)
+                semantic_secondary_button(palette, "copy-all-logs", locale.message(Message::Copy))
                     .on_click(move |_, window, cx| {
                         notice::copy(text.clone(), locale, Message::LogCopied, window, cx);
                     })
@@ -211,21 +226,20 @@ impl Paw {
                     history.state() == meow_paw::app::LogStreamState::Unavailable,
                     |panel| panel.child(retry),
                 );
-            let level_filters = div().flex().flex_wrap().gap_1().children(
+            let level_filters = segmented_trough(palette).flex_wrap().children(
                 LogLevelFilter::ALL
                     .into_iter()
                     .enumerate()
                     .map(|(index, level)| {
                         let selected = self.log_level == level;
-                        subscription_button(
+                        segmented_item(
+                            palette,
                             ("log-level-filter", index),
                             self.locale.message(level.label()),
                             selected,
-                            cx,
+                            false,
                         )
-                        .toggled(selected)
                         .px_2()
-                        .py_1()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.log_level = level;
                             let _ = this.preferences.set_log_level(level.saved_name());
@@ -270,10 +284,10 @@ impl Paw {
             }
             if entries.is_empty() && (paused || guidance.is_none()) {
                 self.logs_list_state.reset(0);
-                return panel.child(empty_state::themed_panel(
+                return panel.child(empty_state::centered_panel(
                     palette,
                     if paused {
-                        EmptyArt::NoTelemetry
+                        EmptyArt::NoLogs
                     } else {
                         EmptyArt::Waiting
                     },
@@ -287,6 +301,7 @@ impl Paw {
                     } else {
                         Message::WaitingForLogsDetail
                     }),
+                    None,
                 ));
             }
             if entries.is_empty() {
@@ -295,11 +310,12 @@ impl Paw {
             }
             if visible.is_empty() {
                 self.logs_list_state.reset(0);
-                return panel.child(empty_state::themed_panel(
+                return panel.child(empty_state::centered_panel(
                     palette,
                     EmptyArt::NoMatches,
                     self.locale.message(Message::NoMatchingLogs),
                     self.locale.message(Message::LogFilterDetail),
+                    None,
                 ));
             }
 
@@ -415,6 +431,7 @@ impl Paw {
             let query_norm = query.trim().to_lowercase();
             let pattern = Arc::new(pattern);
             let locale = self.locale;
+            let mono_font = typography::mono_font(cx);
             let list_view = gpui_kit::list(self.logs_list_state.clone(), move |index, _, _| {
                 let Some(entry) = visible.get(index) else {
                     return div().into_any_element();
@@ -435,11 +452,13 @@ impl Paw {
                     .flex_shrink_0()
                     .items_center()
                     .gap_2()
-                    .when(!stacked, |metadata| metadata.w(px(138.)))
+                    .when(!stacked, |metadata| metadata.w(px(142.)))
                     .child(
                         div()
-                            .when(!stacked, |time| time.w(px(70.)))
-                            .text_sm()
+                            .font_features(typography::tabular_nums())
+                            .when(!stacked, |time| time.w(px(68.)))
+                            .font_family(mono_font.clone())
+                            .text_xs()
                             .text_color(rgb(palette.muted))
                             .child(highlighted_log_text(
                                 palette,
@@ -450,9 +469,11 @@ impl Paw {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .rounded_md()
+                            .min_w(px(52.))
+                            .text_center()
+                            .rounded_full()
                             .px_2()
-                            .py_1()
+                            .py(px(1.))
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(fg))
@@ -469,7 +490,8 @@ impl Paw {
                     .min_w_0()
                     .when(stacked, |message| message.w_full())
                     .when(!stacked, |message| message.flex_1())
-                    .text_sm()
+                    .font_family(mono_font.clone())
+                    .text_size(px(12.5))
                     .child(highlighted_log_text(
                         palette,
                         entry.message.clone(),
@@ -495,9 +517,11 @@ impl Paw {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .py_1()
+                        .px_3()
+                        .py(px(6.))
                         .border_b_1()
-                        .border_color(rgb(palette.line))
+                        .border_color(rgb(palette.divider))
+                        .hover(move |s| s.bg(rgb(palette.hover)))
                         .child(
                             div()
                                 .w_full()
@@ -516,9 +540,11 @@ impl Paw {
                         .flex()
                         .items_start()
                         .gap_2()
-                        .py_1()
+                        .px_3()
+                        .py(px(6.))
                         .border_b_1()
-                        .border_color(rgb(palette.line))
+                        .border_color(rgb(palette.divider))
+                        .hover(move |s| s.bg(rgb(palette.hover)))
                         .child(metadata)
                         .child(message)
                         .child(copy_btn)
@@ -530,7 +556,8 @@ impl Paw {
             .w_full();
 
             return panel.flex_1().min_h_0().child(
-                themed_card(palette)
+                card_surface(palette)
+                    .overflow_hidden()
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -541,11 +568,12 @@ impl Paw {
         let _ = (viewport, tools, cx);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if active_telemetry(&self.snapshot) {
-            return empty_state::themed_panel(
+            return empty_state::centered_panel(
                 palette,
                 EmptyArt::Waiting,
                 self.locale.message(Message::WaitingForLogs),
                 self.locale.message(Message::WaitingForLogsDetail),
+                None,
             );
         }
         self.telemetry_placeholder(Message::NoRunningSession, Message::StartToViewLogs)

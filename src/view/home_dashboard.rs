@@ -76,7 +76,7 @@ pub(super) fn card_header(
     surface(palette).id(id).child(
         div()
             .px_4()
-            .py(px(10.))
+            .py(px(8.))
             .border_b_1()
             .border_color(rgb(palette.divider))
             .flex()
@@ -84,13 +84,13 @@ pub(super) fn card_header(
             .gap_2()
             .child(
                 div()
-                    .size(px(30.))
-                    .rounded(px(8.))
+                    .size(px(26.))
+                    .rounded(px(7.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .bg(rgb(palette.accent_fill))
-                    .child(line_icon(icon, palette.accent, 16.)),
+                    .child(line_icon(icon, palette.accent, 14.)),
             )
             .child(
                 typography::card_title(palette, title)

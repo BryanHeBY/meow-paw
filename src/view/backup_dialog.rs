@@ -74,7 +74,7 @@ impl Render for BackupDialogPanel {
                         .py_1()
                         .rounded_md()
                         .border_1()
-                        .border_color(rgb(palette.line))
+                        .border_color(rgb(palette.divider))
                         .bg(rgb(palette.canvas))
                         .child(
                             div()
@@ -91,11 +91,14 @@ impl Render for BackupDialogPanel {
                                         .font_family(typography::mono_font(cx))
                                         .child(item.filename.clone()),
                                 )
-                                .child(compact_chip(
-                                    format!("{size_kb} KB"),
-                                    palette.muted,
-                                    palette.surface,
-                                )),
+                                .child(
+                                    compact_chip(
+                                        format!("{size_kb} KB"),
+                                        palette.muted,
+                                        palette.surface,
+                                    )
+                                    .font_features(typography::tabular_nums()),
+                                ),
                         )
                         .child(
                             div()
@@ -182,12 +185,16 @@ impl Render for BackupDialogPanel {
                                     },
                                 )
                                 .child(
-                                    semantic_secondary_button(
+                                    ghost_icon_button(
                                         palette,
                                         ("backup-delete", index),
-                                        "✕",
+                                        "icons/close.svg",
+                                        match locale {
+                                            Locale::En => "Delete",
+                                            Locale::ZhCn => "删除",
+                                        },
+                                        self.busy,
                                     )
-                                    .disabled(self.busy)
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
                                             let _ = delete_local_backup(
@@ -251,9 +258,9 @@ impl Render for BackupDialogPanel {
             .child(history)
             .child(
                 div()
-                    .pt_2()
+                    .pt_3()
                     .border_t_1()
-                    .border_color(rgb(palette.line))
+                    .border_color(rgb(palette.divider))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -263,13 +270,45 @@ impl Render for BackupDialogPanel {
                             .font_weight(FontWeight::MEDIUM)
                             .child(locale.message(Message::BackupWebDavTitle)),
                     )
-                    .child(Input::new(&self.webdav_url))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(typography::caption(
+                                palette,
+                                locale.message(Message::BackupWebDavUrlPlaceholder),
+                            ))
+                            .child(Input::new(&self.webdav_url)),
+                    )
                     .child(
                         div()
                             .flex()
                             .gap_2()
-                            .child(div().flex_1().child(Input::new(&self.webdav_user)))
-                            .child(div().flex_1().child(Input::new(&self.webdav_pass))),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(typography::caption(
+                                        palette,
+                                        locale.message(Message::BackupWebDavUserPlaceholder),
+                                    ))
+                                    .child(Input::new(&self.webdav_user)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(typography::caption(
+                                        palette,
+                                        locale.message(Message::BackupWebDavPassPlaceholder),
+                                    ))
+                                    .child(Input::new(&self.webdav_pass)),
+                            ),
                     )
                     .child(
                         div()
@@ -581,12 +620,16 @@ impl Render for BackupDialogPanel {
                                                         .into_any_element()
                                                     })
                                                     .child(
-                                                        semantic_secondary_button(
+                                                        ghost_icon_button(
                                                             palette,
                                                             ("webdav-delete", index),
-                                                            "✕",
+                                                            "icons/close.svg",
+                                                            match locale {
+                                                                Locale::En => "Delete",
+                                                                Locale::ZhCn => "删除",
+                                                            },
+                                                            self.busy,
                                                         )
-                                                        .disabled(self.busy)
                                                         .on_click(cx.listener(
                                                             move |this, _, _, cx| {
                                                                 let cfg = this.save_webdav_prefs(cx);

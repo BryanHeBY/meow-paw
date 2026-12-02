@@ -363,7 +363,7 @@ impl Paw {
                                 // Ellipsize width without clipping the macOS font's descenders.
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(13.5))
+                                .text_size(px(13.))
                                 .line_height(px(20.))
                                 .font_weight(if on {
                                     FontWeight::BOLD

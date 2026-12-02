@@ -206,7 +206,6 @@ impl Render for ColumnsDialog {
             .test_support()
             .flex()
             .flex_col()
-            .gap_1()
             .max_h(px(420.))
             .overflow_y_scroll()
             .children(ordered.into_iter().enumerate().map(|(idx, col)| {
@@ -226,9 +225,10 @@ impl Render for ColumnsDialog {
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(rgb(palette.line))
+                    .py_2()
+                    .when(idx > 0, |row| {
+                        row.border_t_1().border_color(rgb(palette.divider))
+                    })
                     .child(
                         div()
                             .flex()
@@ -287,7 +287,8 @@ impl Render for ColumnsDialog {
                             )
                             .child(
                                 div()
-                                    .w(px(42.))
+                                    .font_features(typography::tabular_nums())
+                                    .w(px(44.))
                                     .text_xs()
                                     .text_center()
                                     .text_color(rgb(palette.muted))
@@ -666,7 +667,7 @@ impl Paw {
                                     .gap_2()
                                     .when(can_close, |footer| {
                                         footer.child(
-                                            semantic_secondary_button(
+                                            danger_button(
                                                 palette,
                                                 "connection-detail-modal-kill",
                                                 locale.message(Message::CloseConnection),
@@ -758,6 +759,7 @@ impl Paw {
             };
 
             let totals_pill = div()
+                .font_features(typography::tabular_nums())
                 .flex()
                 .items_center()
                 .gap_2()
@@ -870,7 +872,7 @@ impl Paw {
                                         .on_click(|_, window, cx| window.close_dialog(cx)),
                                     )
                                     .child(
-                                        semantic_secondary_button(
+                                        danger_button(
                                             palette,
                                             "connections-close-all-confirm",
                                             locale.message(Message::ConnectionsCloseAll),
@@ -914,13 +916,13 @@ impl Paw {
                 |live| format!("{active_label} {}", live.len()),
             );
             let closed_count = self.snapshot.connection_history.recent().len();
-            let active_tab = subscription_button(
+            let active_tab = segmented_item(
+                palette,
                 "connections-active-tab",
                 active_label,
                 !self.closed_connections_open,
-                cx,
+                false,
             )
-            .toggled(!self.closed_connections_open)
             .track_focus(&self.active_connections_tab_focus)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.active_connections_tab_focus.focus(window, cx);
@@ -934,13 +936,13 @@ impl Paw {
                 this.closed_connections_open = false;
                 cx.notify();
             }));
-            let closed_tab = subscription_button(
+            let closed_tab = segmented_item(
+                palette,
                 "connections-closed-tab",
                 format!("{} {closed_count}", self.locale.message(Message::ClosedTab)),
                 self.closed_connections_open,
-                cx,
+                false,
             )
-            .toggled(self.closed_connections_open)
             .track_focus(&self.closed_connections_tab_focus)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.closed_connections_tab_focus.focus(window, cx);
@@ -963,9 +965,7 @@ impl Paw {
                 .flex_wrap()
                 .items_center()
                 .gap_2();
-            let tabs = div()
-                .flex()
-                .gap_2()
+            let tabs = segmented_trough(palette)
                 .flex_shrink_0()
                 .child(active_tab)
                 .child(closed_tab);
@@ -980,12 +980,13 @@ impl Paw {
                 list.iter().map(|row| (None, row)).collect()
             } else {
                 tools.toolbar = Some(toolbar.child(tabs).into_any_element());
-                return page.child(empty_state::themed_panel(
+                return page.child(empty_state::centered_panel(
                     palette,
                     EmptyArt::Unavailable,
                     self.locale.message(Message::LiveConnectionsUnavailable),
                     self.locale
                         .message(Message::LiveConnectionsUnavailableDetail),
+                    None,
                 ));
             };
             let value = self.connection_filter.read(cx).value();
@@ -1096,15 +1097,16 @@ impl Paw {
                         self.matching_close_panel(cx)
                             .map(|panel| div().child(panel)),
                     )
-                    .child(empty_state::themed_panel(
+                    .child(empty_state::centered_panel(
                         palette,
                         if rows.is_empty() {
-                            EmptyArt::NoTelemetry
+                            EmptyArt::NoConnections
                         } else {
                             EmptyArt::NoMatches
                         },
                         self.locale.message(title),
                         self.locale.message(detail),
+                        None,
                     ));
             }
 
@@ -1213,7 +1215,7 @@ impl Paw {
                     .py_2()
                     .bg(rgb(palette.chrome))
                     .border_b_1()
-                    .border_color(rgb(palette.line))
+                    .border_color(rgb(palette.divider))
                     .children(visible_cols.iter().zip(widths.iter()).map(|(&col, &w)| {
                         let base_label = self.locale.message(column_message(col));
                         let numeric = matches!(
@@ -1292,7 +1294,7 @@ impl Paw {
                                     .flex()
                                     .items_center()
                                     .border_b_1()
-                                    .border_color(rgb(palette.line))
+                                    .border_color(rgb(palette.divider))
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(rgb(palette.hover)))
                                     .on_click(cx.listener(move |paw, _, window, cx| {
@@ -1318,7 +1320,17 @@ impl Paw {
                                                 Some(1) => palette.up,
                                                 _ => palette.text,
                                             };
+                                            let is_tabular = right
+                                                || matches!(
+                                                    col,
+                                                    ConnectionColumn::Source
+                                                        | ConnectionColumn::Destination
+                                                        | ConnectionColumn::Start
+                                                );
                                             div()
+                                                .when(is_tabular, |d| {
+                                                    d.font_features(typography::tabular_nums())
+                                                })
                                                 .w(px(f32::from(w)))
                                                 .flex_shrink_0()
                                                 .pr_2()
@@ -1427,8 +1439,8 @@ impl Paw {
                 .and_then(|selection| {
                     detail_row_index(selection, &self.snapshot, self.closed_connections_open)
                 });
-            let table = themed_card(palette)
-                .p_0()
+            let table = card_surface(palette)
+                .overflow_hidden()
                 .children(layout.header(self.locale, self.closed_connections_open))
                 .children(results.into_iter().map(|row| {
                     let connection_order::ConnectionListRow {
@@ -1566,7 +1578,7 @@ impl Paw {
                                     .px_4()
                                     .py_3()
                                     .border_b_1()
-                                    .border_color(rgb(palette.line))
+                                    .border_color(rgb(palette.divider))
                                     .bg(rgb(palette.chrome))
                                     .flex()
                                     .flex_col()

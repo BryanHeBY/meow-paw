@@ -907,8 +907,8 @@ impl Paw {
                                                     .overflow_hidden()
                                                     .flex()
                                                     .items_center()
+                                                    .relative()
                                                     .border_1()
-                                                    .when(selected, |card| card.border_l(px(3.)))
                                                     .border_color(rgb(if selected {
                                                         palette.accent
                                                     } else {
@@ -921,6 +921,16 @@ impl Paw {
                                                     }))
                                                     .when(selected, |card| {
                                                         card.anchor_scroll(route_anchor.clone())
+                                                            .child(
+                                                                div()
+                                                                    .absolute()
+                                                                    .left(px(0.))
+                                                                    .top(px(6.))
+                                                                    .bottom(px(6.))
+                                                                    .w(px(3.))
+                                                                    .rounded_full()
+                                                                    .bg(rgb(palette.accent)),
+                                                            )
                                                     })
                                                     .child(selection)
                                                     .when_some(

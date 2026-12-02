@@ -105,50 +105,76 @@ impl Render for ProxiesGroupsPanel {
         let locale = paw.locale;
         let has_running = paw.state().1.is_some();
 
-        let tabs = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                subscription_button(
-                    "pg-tab-proxies",
-                    format!(
-                        "{} ({})",
-                        locale.message(Message::EnhanceTabCustomProxies),
-                        self.proxies.len()
-                    ),
-                    self.tab == EditorTab::Proxies,
-                    cx,
+        let tabs = div().flex().child(
+            segmented_trough(palette)
+                .child(
+                    segmented_item(
+                        palette,
+                        "pg-tab-proxies",
+                        format!(
+                            "{} ({})",
+                            locale.message(Message::EnhanceTabCustomProxies),
+                            self.proxies.len()
+                        ),
+                        self.tab == EditorTab::Proxies,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tab = EditorTab::Proxies;
+                        cx.notify();
+                    })),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.tab = EditorTab::Proxies;
-                    cx.notify();
-                })),
-            )
-            .child(
-                subscription_button(
-                    "pg-tab-groups",
-                    format!(
-                        "{} ({})",
-                        locale.message(Message::EnhanceTabCustomGroups),
-                        self.groups.len()
-                    ),
-                    self.tab == EditorTab::Groups,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.tab = EditorTab::Groups;
-                    cx.notify();
-                })),
-            );
+                .child(
+                    segmented_item(
+                        palette,
+                        "pg-tab-groups",
+                        format!(
+                            "{} ({})",
+                            locale.message(Message::EnhanceTabCustomGroups),
+                            self.groups.len()
+                        ),
+                        self.tab == EditorTab::Groups,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tab = EditorTab::Groups;
+                        cx.notify();
+                    })),
+                ),
+        );
 
         let body = match self.tab {
             EditorTab::Proxies => div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(Input::new(&self.proxy_name))
-                .child(Textarea::new(&self.proxy_yaml).h(px(110.)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(typography::caption(
+                            palette,
+                            locale.message(Message::EnhanceProxyNamePlaceholder),
+                        ))
+                        .child(Input::new(&self.proxy_name)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(typography::caption(
+                            palette,
+                            locale.message(Message::EnhanceProxyYamlPlaceholder),
+                        ))
+                        .child(
+                            Textarea::new(&self.proxy_yaml)
+                                .h(px(110.))
+                                .font_family(typography::mono_font(cx))
+                                .text_xs(),
+                        ),
+                )
                 .child(
                     div().flex().justify_end().child(
                         subscription_button(
@@ -180,7 +206,7 @@ impl Render for ProxiesGroupsPanel {
                                 .py_1()
                                 .rounded_md()
                                 .border_1()
-                                .border_color(rgb(palette.line))
+                                .border_color(rgb(palette.divider))
                                 .bg(rgb(palette.canvas))
                                 .child(
                                     div()
@@ -212,10 +238,15 @@ impl Render for ProxiesGroupsPanel {
                                         ),
                                 )
                                 .child(
-                                    semantic_secondary_button(
+                                    ghost_icon_button(
                                         palette,
                                         ("custom-proxy-del", index),
-                                        "✕",
+                                        "icons/close.svg",
+                                        match locale {
+                                            Locale::En => "Delete",
+                                            Locale::ZhCn => "删除",
+                                        },
+                                        false,
                                     )
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
@@ -233,24 +264,44 @@ impl Render for ProxiesGroupsPanel {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(Input::new(&self.group_name))
-                .child(div().flex().flex_wrap().gap_1().children(
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(typography::caption(
+                            palette,
+                            locale.message(Message::EnhanceGroupNamePlaceholder),
+                        ))
+                        .child(Input::new(&self.group_name)),
+                )
+                .child(segmented_trough(palette).flex_wrap().children(
                     GroupKind::ALL.into_iter().enumerate().map(|(idx, kind)| {
-                        subscription_button(
+                        segmented_item(
+                            palette,
                             ("pg-group-kind", idx),
                             kind.as_str(),
                             self.group_kind == kind,
-                            cx,
+                            false,
                         )
                         .px_2()
-                        .py_1()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.group_kind = kind;
                             cx.notify();
                         }))
                     }),
                 ))
-                .child(Input::new(&self.group_members))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(typography::caption(
+                            palette,
+                            locale.message(Message::EnhanceGroupMembersPlaceholder),
+                        ))
+                        .child(Input::new(&self.group_members)),
+                )
                 .child(
                     div().flex().justify_end().child(
                         subscription_button(
@@ -282,7 +333,7 @@ impl Render for ProxiesGroupsPanel {
                                 .py_1()
                                 .rounded_md()
                                 .border_1()
-                                .border_color(rgb(palette.line))
+                                .border_color(rgb(palette.divider))
                                 .bg(rgb(palette.canvas))
                                 .child(
                                     div()
@@ -318,10 +369,15 @@ impl Render for ProxiesGroupsPanel {
                                         )),
                                 )
                                 .child(
-                                    semantic_secondary_button(
+                                    ghost_icon_button(
                                         palette,
                                         ("custom-group-del", index),
-                                        "✕",
+                                        "icons/close.svg",
+                                        match locale {
+                                            Locale::En => "Delete",
+                                            Locale::ZhCn => "删除",
+                                        },
+                                        false,
                                     )
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
@@ -345,6 +401,9 @@ impl Render for ProxiesGroupsPanel {
             .child(body)
             .child(
                 div()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(rgb(palette.divider))
                     .flex()
                     .items_center()
                     .justify_end()
@@ -447,66 +506,84 @@ impl Render for ProxyChainPanel {
         }
 
         let hop_count = self.chain.hops.len();
-        let hops_view = if self.chain.hops.is_empty() {
-            div()
-                .p_3()
-                .rounded_md()
-                .bg(rgb(palette.canvas))
-                .text_xs()
-                .text_color(rgb(palette.muted))
-                .child(locale.message(Message::EnhanceProxyChainEmpty))
-        } else {
-            div().flex().flex_wrap().items_center().gap_2().children(
-                self.chain.hops.iter().enumerate().map(|(idx, hop)| {
-                    div()
+        let hops_view =
+            if self.chain.hops.is_empty() {
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(palette.canvas))
+                    .text_xs()
+                    .text_color(rgb(palette.muted))
+                    .child(locale.message(Message::EnhanceProxyChainEmpty))
+            } else {
+                let hop_btn = |id: (&'static str, usize), text: &'static str, disabled: bool| {
+                    SemanticButton::new(id)
+                        .accessibility_label(text)
+                        .disabled(disabled)
+                        .size(px(22.))
                         .flex()
                         .items_center()
-                        .gap_1()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(palette.accent))
-                        .bg(rgb(palette.accent_fill))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(palette.accent))
-                                .child(format!("{}. {hop}", idx + 1)),
-                        )
-                        .child(
-                            semantic_secondary_button(palette, ("chain-hop-left", idx), "←")
-                                .disabled(idx == 0)
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                        .justify_center()
+                        .rounded_sm()
+                        .text_xs()
+                        .text_color(rgb(if disabled {
+                            palette.line
+                        } else {
+                            palette.accent
+                        }))
+                        .when(!disabled, |btn| {
+                            btn.cursor_pointer()
+                                .hover(move |s| s.bg(rgb(palette.surface)))
+                        })
+                        .child(text)
+                };
+                div().flex().flex_wrap().items_center().gap_2().children(
+                    self.chain.hops.iter().enumerate().map(|(idx, hop)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(palette.accent))
+                            .bg(rgb(palette.accent_fill))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(palette.accent))
+                                    .child(format!("{}. {hop}", idx + 1)),
+                            )
+                            .child(hop_btn(("chain-hop-left", idx), "←", idx == 0).on_click(
+                                cx.listener(move |this, _, _, cx| {
                                     if idx > 0 && idx < this.chain.hops.len() {
                                         this.chain.hops.swap(idx - 1, idx);
                                         cx.notify();
                                     }
-                                })),
-                        )
-                        .child(
-                            semantic_secondary_button(palette, ("chain-hop-right", idx), "→")
-                                .disabled(idx + 1 >= hop_count)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if idx + 1 < this.chain.hops.len() {
-                                        this.chain.hops.swap(idx, idx + 1);
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                        .child(
-                            semantic_secondary_button(palette, ("chain-hop-rm", idx), "✕")
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                }),
+                            ))
+                            .child(
+                                hop_btn(("chain-hop-right", idx), "→", idx + 1 >= hop_count)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if idx + 1 < this.chain.hops.len() {
+                                            this.chain.hops.swap(idx, idx + 1);
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(hop_btn(("chain-hop-rm", idx), "✕", false).on_click(
+                                cx.listener(move |this, _, _, cx| {
                                     if idx < this.chain.hops.len() {
                                         this.chain.hops.remove(idx);
                                         cx.notify();
                                     }
-                                })),
-                        )
-                }),
-            )
-        };
+                                }),
+                            ))
+                    }),
+                )
+            };
 
         let picker = div()
             .id("chain-node-picker")
@@ -584,12 +661,15 @@ impl Render for ProxyChainPanel {
             .child(picker)
             .child(
                 div()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(rgb(palette.divider))
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap_2()
                     .child(
-                        semantic_secondary_button(
+                        danger_button(
                             palette,
                             "chain-undo-clear",
                             locale.message(Message::EnhanceProxyChainUndo),

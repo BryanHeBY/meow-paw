@@ -4002,7 +4002,6 @@ fn semantic_secondary_button_state(
     }
 }
 
-#[allow(dead_code)]
 fn danger_button(
     palette: Palette,
     id: impl Into<ElementId>,
@@ -4030,7 +4029,6 @@ fn danger_button(
         .child(caption)
 }
 
-#[allow(dead_code)]
 fn ghost_icon_button(
     palette: Palette,
     id: impl Into<ElementId>,
@@ -4066,7 +4064,6 @@ fn ghost_icon_button(
         })
 }
 
-#[allow(dead_code)]
 fn segmented_trough(palette: Palette) -> Div {
     div()
         .rounded_lg()
@@ -4079,7 +4076,6 @@ fn segmented_trough(palette: Palette) -> Div {
         .gap(px(2.))
 }
 
-#[allow(dead_code)]
 fn segmented_item(
     palette: Palette,
     id: impl Into<ElementId>,
@@ -4587,7 +4583,7 @@ fn proxy_tool_button(
     SemanticButton::new(SharedString::from(id))
         .accessibility_label(label.to_owned())
         .styles(|styles| styles.disabled(|state| state.opacity(0.38)))
-        .size(px(28.))
+        .size(px(26.))
         .rounded_md()
         .border_1()
         .border_color(rgb(if active {
@@ -5105,7 +5101,7 @@ fn rule_row(line: Div, kind: Div, payload: Div, policy: Div) -> Div {
         .child(line.w(px(48.)).flex_shrink_0().text_right())
         .child(kind.w(px(140.)).min_w_0().flex_shrink(1.))
         .child(payload.flex_1().min_w_0())
-        .child(policy.w(px(112.)).min_w_0().flex_shrink(1.))
+        .child(policy.w(px(144.)).min_w_0().flex_shrink(1.))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]

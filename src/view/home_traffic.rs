@@ -25,20 +25,20 @@ fn compact_stat(
         .rounded_lg()
         .bg(rgb(palette.canvas))
         .px_3()
-        .py(px(10.))
+        .py(px(8.))
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(8.))
         .child(
             div()
-                .size(px(28.))
+                .size(px(24.))
                 .rounded_full()
                 .flex_shrink_0()
                 .bg(rgb(icon_bg))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(line_icon(icon, accent, 14.)),
+                .child(line_icon(icon, accent, 13.)),
         )
         .child(
             div()

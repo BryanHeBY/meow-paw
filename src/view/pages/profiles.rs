@@ -922,12 +922,11 @@ impl Paw {
         }
         if profile_list_state(ordered_paths.len(), 0) == ProfileListState::Empty {
             page = page.child(div().id("profiles-empty").test_support().child(
-                empty_state::centered_panel(
+                empty_state::themed_panel(
                     palette,
                     EmptyArt::MissingConfig,
                     self.locale.message(Message::NoLocalProfiles),
                     self.locale.message(Message::ImportYamlDetail),
-                    None,
                 ),
             ));
         } else {

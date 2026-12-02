@@ -268,17 +268,15 @@ impl Paw {
         tools: &mut PageTools,
         cx: &mut Context<Self>,
     ) -> Div {
-        let tab_bar = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
+        let chrome = self.chrome_palette();
+        let tab_bar = segmented_trough(chrome)
             .child(
-                subscription_button(
+                segmented_item(
+                    chrome,
                     "unlock-tab-media",
                     self.locale.message(Message::UnlockTabMedia),
                     self.unlock_tab == UnlockTab::Media,
-                    cx,
+                    false,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.unlock_tab = UnlockTab::Media;
@@ -286,11 +284,12 @@ impl Paw {
                 })),
             )
             .child(
-                subscription_button(
+                segmented_item(
+                    chrome,
                     "unlock-tab-routes",
                     self.locale.message(Message::UnlockTabRoutes),
                     self.unlock_tab == UnlockTab::Routes,
-                    cx,
+                    false,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.unlock_tab = UnlockTab::Routes;
@@ -409,6 +408,7 @@ impl Paw {
                                     false,
                                     cx,
                                 )
+                                .disabled(!any_checked || busy)
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
                                         this.media_unlock.clear();
@@ -436,6 +436,7 @@ impl Paw {
                         .gap_1()
                         .child(
                             div()
+                                .font_features(typography::tabular_nums())
                                 .text_xs()
                                 .text_color(rgb(palette.muted))
                                 .child(format!(
@@ -445,12 +446,17 @@ impl Paw {
                                     self.media_unlock.total
                                 )),
                         )
-                        .child(Progress::new("media-unlock-progress").value(progress_pct)),
+                        .child(
+                            Progress::new("media-unlock-progress")
+                                .h(px(6.))
+                                .value(progress_pct),
+                        ),
                 )
             })
             .when(!busy && any_checked, |card| {
                 card.child(
                     div()
+                        .font_features(typography::tabular_nums())
                         .text_xs()
                         .text_color(rgb(if unlocked_count > 0 {
                             palette.good
@@ -472,10 +478,10 @@ impl Paw {
         } else {
             1
         };
-        let mut grid = div().flex().flex_col().gap_2();
+        let mut grid = div().flex().flex_col().gap_3();
         let services: Vec<_> = MEDIA_SERVICES.iter().enumerate().collect();
         for chunk in services.chunks(cols) {
-            let mut row = div().flex().gap_2().items_stretch();
+            let mut row = div().flex().gap_3().items_stretch();
             for &(index, service) in chunk {
                 let result = self
                     .media_unlock
@@ -490,105 +496,130 @@ impl Paw {
                     media_status_presentation(self.locale, palette, status);
                 let service_id = service.id;
                 let can_retry = running_engine && status != MediaStatus::Checking;
-                let card = div()
+                let show_dot = !matches!(status, MediaStatus::Pending | MediaStatus::Cancelled);
+                let status_pill = div()
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .px_2()
+                    .py(px(2.))
+                    .bg(rgb(status_bg))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .when(show_dot, |pill| {
+                        pill.child(div().size(px(6.)).rounded_full().bg(rgb(status_fg)))
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(status_fg))
+                            .child(status_label),
+                    );
+                let card = card_surface(palette)
                     .id(("media-service-card", index))
                     .min_w_0()
                     .flex_1()
-                    .rounded_lg()
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(rgb(palette.line))
-                    .bg(rgb(palette.surface))
+                    .p_3()
                     .flex()
-                    .items_stretch()
-                    .child(div().w(px(4.)).flex_shrink_0().bg(rgb(status_fg)))
+                    .flex_col()
+                    .gap_2()
+                    .hover(move |s| s.bg(rgb(palette.hover)))
                     .child(
                         div()
-                            .min_w_0()
-                            .flex_1()
-                            .p_3()
                             .flex()
-                            .flex_col()
+                            .items_start()
+                            .justify_between()
                             .gap_2()
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .flex_1()
                                     .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
+                                    .flex_col()
+                                    .gap(px(2.))
                                     .child(
                                         div()
                                             .min_w_0()
                                             .truncate()
                                             .text_sm()
-                                            .font_weight(FontWeight::MEDIUM)
+                                            .font_weight(FontWeight::BOLD)
                                             .text_color(rgb(palette.text))
                                             .child(service.name),
                                     )
-                                    .child(compact_chip(
-                                        category_label(self.locale, service.category),
-                                        palette.muted,
-                                        palette.canvas,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(compact_chip(status_label, status_fg, status_bg))
-                                    .when_some(region, |r, code| {
-                                        r.child(compact_chip(
-                                            format!(
-                                                "{}: {}",
-                                                self.locale.message(Message::UnlockRegion),
-                                                format_region_with_flag(&code)
-                                            ),
-                                            palette.accent,
-                                            palette.accent_fill,
-                                        ))
-                                    })
-                                    .when_some(elapsed, |r, ms| {
-                                        r.child(compact_chip(
-                                            format!("{ms} ms"),
-                                            palette.muted,
-                                            palette.canvas,
-                                        ))
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
                                     .child(
                                         div()
-                                            .min_w_0()
-                                            .truncate()
                                             .text_xs()
                                             .text_color(rgb(palette.muted))
-                                            .child(checked_at.unwrap_or_else(|| "—".into())),
-                                    )
-                                    .child(
-                                        semantic_secondary_button(
-                                            palette,
-                                            ("media-retry", index),
-                                            self.locale.message(Message::UnlockRetry),
-                                        )
-                                        .disabled(!can_retry)
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(port) = this.state().1 {
-                                                    this.media_unlock
-                                                        .retry_single(port, service_id);
-                                                    cx.notify();
-                                                }
-                                            }),
-                                        ),
+                                            .child(category_label(self.locale, service.category)),
                                     ),
+                            )
+                            .child(
+                                ghost_icon_button(
+                                    palette,
+                                    ("media-retry", index),
+                                    "icons/target.svg",
+                                    self.locale.message(Message::UnlockRetry),
+                                    !can_retry,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        if let Some(port) = this.state().1 {
+                                            this.media_unlock.retry_single(port, service_id);
+                                            cx.notify();
+                                        }
+                                    },
+                                )),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .child(status_pill)
+                            .when_some(region, |r, code| {
+                                r.child(compact_chip(
+                                    format!(
+                                        "{}: {}",
+                                        self.locale.message(Message::UnlockRegion),
+                                        format_region_with_flag(&code)
+                                    ),
+                                    palette.accent,
+                                    palette.accent_fill,
+                                ))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .pt_2()
+                            .mt_auto()
+                            .border_t_1()
+                            .border_color(rgb(palette.divider))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_features(typography::tabular_nums())
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(rgb(palette.muted))
+                                    .child(checked_at.unwrap_or_else(|| "—".into())),
+                            )
+                            .when_some(elapsed, |footer, ms| {
+                                footer.child(
+                                    div()
+                                        .font_features(typography::tabular_nums())
+                                        .flex_shrink_0()
+                                        .text_xs()
+                                        .text_color(rgb(palette.muted))
+                                        .child(format!("{ms} ms")),
+                                )
+                            }),
                     );
                 row = row.child(card);
             }
@@ -748,11 +779,16 @@ impl Paw {
                             .gap_1()
                             .child(
                                 div()
+                                    .font_features(typography::tabular_nums())
                                     .text_xs()
                                     .text_color(rgb(palette.muted))
                                     .child(format!("{done_checks}/{total_checks}")),
                             )
-                            .child(Progress::new("unlock-routes-progress").value(progress_pct)),
+                            .child(
+                                Progress::new("unlock-routes-progress")
+                                    .h(px(6.))
+                                    .value(progress_pct),
+                            ),
                     )
                 })
                 .child(
@@ -837,8 +873,9 @@ impl Paw {
                 };
                 div()
                     .py_3()
-                    .border_t_1()
-                    .border_color(rgb(palette.line))
+                    .when(index > 0 || ranked, |row| {
+                        row.border_t_1().border_color(rgb(palette.divider))
+                    })
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -846,36 +883,45 @@ impl Paw {
                     .child(div().flex().flex_wrap().gap_3().children(
                         ["Google", "Cloudflare"].into_iter().zip(row.checks).map(
                             |(label, status)| {
-                                let color = match status {
-                                    Status::Passed { .. } => palette.good,
+                                let (fg, bg) = match status {
+                                    Status::Passed { .. } => (palette.good, palette.good_fill),
                                     Status::Failed | Status::TimedOut | Status::Http(_) => {
-                                        palette.error
+                                        (palette.error, palette.error_fill)
                                     }
-                                    _ => palette.muted,
+                                    _ => (palette.muted, palette.canvas),
                                 };
                                 div()
-                                    .min_w(px(124.))
+                                    .min_w(px(140.))
                                     .flex()
                                     .flex_col()
+                                    .gap_1()
                                     .child(section_label(palette, label))
                                     .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .text_sm()
-                                            .text_color(rgb(color))
-                                            .when(
-                                                matches!(status, Status::Passed { .. }),
-                                                |value| {
-                                                    value.child(line_icon(
-                                                        "icons/circle-check.svg",
-                                                        color,
-                                                        13.,
-                                                    ))
-                                                },
-                                            )
-                                            .child(result_text(status)),
+                                        div().flex().items_center().child(
+                                            div()
+                                                .font_features(typography::tabular_nums())
+                                                .rounded_full()
+                                                .px_2()
+                                                .py(px(2.))
+                                                .bg(rgb(bg))
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(fg))
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .when(
+                                                    matches!(status, Status::Passed { .. }),
+                                                    |value| {
+                                                        value.child(line_icon(
+                                                            "icons/circle-check.svg",
+                                                            fg,
+                                                            12.,
+                                                        ))
+                                                    },
+                                                )
+                                                .child(result_text(status)),
+                                        ),
                                     )
                             },
                         ),

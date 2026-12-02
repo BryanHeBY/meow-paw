@@ -38,11 +38,17 @@ impl Layout {
             .map(|message| {
                 section_label(palette, locale.message(message)).text_color(rgb(self.palette.muted))
             });
-            row_base(self.palette).bg(rgb(self.palette.chrome)).child(
-                desktop_tracks(self.palette, cells, div().into_any_element(), closed)
-                    .id("connections-column-headings")
-                    .test_support(),
-            )
+            div()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(rgb(self.palette.divider))
+                .bg(rgb(self.palette.chrome))
+                .child(
+                    desktop_tracks(self.palette, cells, div().into_any_element(), closed)
+                        .id("connections-column-headings")
+                        .test_support(),
+                )
         })
     }
 
@@ -115,6 +121,7 @@ impl Layout {
             div()
                 .id((key, index))
                 .test_support()
+                .font_features(typography::tabular_nums())
                 .text_xs()
                 .min_w_0()
                 .truncate()
@@ -171,10 +178,11 @@ impl Layout {
 fn row_base(palette: Palette) -> Div {
     div()
         .px_3()
-        .py_1()
+        .py_2()
         .border_b_1()
-        .border_color(rgb(palette.line))
+        .border_color(rgb(palette.divider))
         .text_sm()
+        .hover(move |s| s.bg(rgb(palette.hover)))
 }
 
 fn weighted(cell: Div, grow: f32) -> Div {
