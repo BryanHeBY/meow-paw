@@ -1,10 +1,10 @@
 //! Home's route previews and current route actions.
 use super::*;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use home_dashboard::ModeReceipt;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use home_dashboard::{Mode, mode_receipt};
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use meow_paw::app::Snapshot;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use meow_paw::engine::controller::Inventory;
@@ -30,21 +30,21 @@ impl Selection {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Clone)]
 struct HomeAuthority {
     mode: ModeReceipt,
     profile: PathBuf,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Clone)]
 pub(super) struct LocateRoute {
     pub selection: Selection,
     home: Option<HomeAuthority>,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl LocateRoute {
     pub(super) fn from_proxies(group: &str, member: &str) -> Self {
         Self {
@@ -92,7 +92,7 @@ impl LocateRoute {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Paw {
     fn route_visible(&self, selection: &Selection, cx: &Context<Self>) -> bool {
         let query = self.search_pattern(Page::Proxies, &self.search.read(cx).value());
@@ -168,7 +168,7 @@ impl Paw {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn route_matches_filters(
     selection: &Selection,
     query: &page_search::Pattern,
@@ -178,7 +178,7 @@ fn route_matches_filters(
         && route_matches(&selection.member, group_filter)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn route_text(label: String) -> Div {
     div()
         .min_w_0()
@@ -421,17 +421,8 @@ impl Paw {
                 preview = preview.child("—");
             } else {
                 for selection in selections {
-                    #[cfg(any(target_os = "linux", windows))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                     let row = self.home_route_preview(selection, cx);
-                    #[cfg(target_os = "macos")]
-                    let row = div()
-                        .min_w_0()
-                        .py_1()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(line_icon("icons/git-branch.svg", palette.muted, 14.))
-                        .child(div().min_w_0().truncate().child(selection.text()));
                     preview = preview.child(row);
                 }
                 if excess > 0 {

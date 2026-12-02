@@ -808,10 +808,19 @@ impl GroupComparison {
     pub fn is_current(&self, snapshot: &Snapshot, group: &str, url: Option<&url::Url>) -> bool {
         self.group == group
             && url == Some(self.results.url())
-            && !self.interrupted
             && self.results.epoch == snapshot.probe_epoch
             && self.results.run_id == snapshot.group_run_id
             && self.mode == snapshot.mode
+    }
+
+    fn interrupt(&mut self) {
+        self.active = false;
+        self.interrupted = true;
+        for (_, status) in Arc::make_mut(&mut self.results.rows) {
+            if *status == Some(ProxyProbeStatus::Running) {
+                *status = None;
+            }
+        }
     }
 
     /// Whether this completed comparison still belongs to the current snapshot.
@@ -2614,8 +2623,7 @@ fn run(
                         .is_some_and(|g| g.valid_target(&s, index, &target));
                 if !valid {
                     if let Some(g) = &mut s.group_probe {
-                        g.active = false;
-                        g.interrupted = true;
+                        g.interrupt();
                     }
                     s.revision = s.revision.wrapping_add(1);
                     break;
@@ -2662,8 +2670,7 @@ fn run(
                     let g = s.group_probe.as_mut().unwrap();
                     g.results
                         .finish(epoch, run_id, index, &target, ProxyProbeStatus::Unavailable);
-                    g.active = false;
-                    g.interrupted = true;
+                    g.interrupt();
                     s.revision = s.revision.wrapping_add(1);
                     break;
                 }
@@ -3019,8 +3026,7 @@ fn interrupt_group_probe(s: &mut Snapshot) {
     if let Some(g) = &mut s.group_probe
         && g.active
     {
-        g.active = false;
-        g.interrupted = true;
+        g.interrupt();
     }
 }
 
@@ -3051,8 +3057,7 @@ fn finish_group_probe(
         && g.results.run_id == run_id
         && g.active
     {
-        g.active = false;
-        g.interrupted = true;
+        g.interrupt();
     }
 }
 
@@ -4571,7 +4576,7 @@ mod tests {
             );
             let g = s.group_probe.as_ref().unwrap();
             assert!(!g.active && g.interrupted);
-            assert_eq!(g.results.rows()[0].1, Some(ProxyProbeStatus::Running));
+            assert_eq!(g.results.rows()[0].1, None);
         }
     }
 

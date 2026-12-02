@@ -20,7 +20,12 @@ gpui_kit::assets::icon_assets!(
         Loader,
         Square,
         ListFilter,
+        ListOrdered,
+        Link,
+        Ellipsis,
         Clock,
+        Copy,
+        ClipboardPaste,
         CloudDownload,
         FileText,
         ArrowDownAZ,
@@ -81,6 +86,38 @@ pub(crate) fn tray_pixel(x: i32, y: i32, size: i32) -> [u8; 4] {
 
 #[cfg(all(test, any(target_os = "linux", windows)))]
 mod tests {
+    #[test]
+    fn proxy_controls_load_svg_bytes_from_the_desktop_asset_source() {
+        use gpui_kit::AssetSource;
+        for icon in [
+            "list-ordered",
+            "link",
+            "ellipsis",
+            "gauge",
+            "clock",
+            "arrow-down-a-z",
+            "square",
+            "target",
+            "eye",
+            "eye-off",
+            "search",
+            "search-x",
+            "chevron-down",
+            "chevron-right",
+            "circle-check",
+            "settings",
+            "server",
+            "list-filter",
+        ] {
+            let path = format!("icons/{icon}.svg");
+            let bytes = super::PawAssets
+                .load(&path)
+                .unwrap()
+                .unwrap_or_else(|| panic!("missing {path}"));
+            assert!(String::from_utf8_lossy(&bytes).contains("<svg"), "{path}");
+        }
+    }
+
     #[test]
     fn tray_assets_have_transparent_corners_and_an_opaque_center() {
         for size in [16, 24, 32] {

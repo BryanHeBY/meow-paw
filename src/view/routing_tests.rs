@@ -538,7 +538,7 @@ fn proxy_group_actions_align_across_states_and_apply_locally(cx: &mut TestAppCon
         gpui_kit::base::Root::new(paw, window, cx)
     });
     let paw = holder.borrow_mut().take().unwrap();
-    for width in [1120., 760., 560.] {
+    for width in [1120., 760., 560., 520.] {
         ui.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.)));
         ui.update(|window, cx| {
             window.activate_window();
@@ -550,9 +550,7 @@ fn proxy_group_actions_align_across_states_and_apply_locally(cx: &mut TestAppCon
                 "locate",
                 "group-compare",
                 "proxy-order",
-                "group-probe-url",
-                "group-details",
-                "group-filter",
+                "group-more",
                 "group-expand",
             ] {
                 let find =
@@ -576,6 +574,8 @@ fn proxy_group_actions_align_across_states_and_apply_locally(cx: &mut TestAppCon
 
     ui.simulate_resize(gpui_kit::size(gpui_kit::px(1120.), gpui_kit::px(900.)));
     ui.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("group-more:Work", cx);
         window.render_frame(cx);
         window.click("group-filter:Work", cx);
         window.render_frame(cx);
@@ -706,7 +706,7 @@ fn proxy_cards_keep_equal_tracks_and_expose_selected_protocol(cx: &mut TestAppCo
             gpui_kit::base::Root::new(paw, window, cx)
         });
         let px = gpui_kit::px;
-        for (width, columns) in [(1120., 3), (760., 2), (560., 1)] {
+        for (width, columns) in [(1120., 3), (760., 2), (640., 1), (520., 1)] {
             ui.simulate_resize(gpui_kit::size(px(width), px(738.)));
             ui.update(|window, cx| {
                 window.render_frame(cx);
@@ -731,16 +731,11 @@ fn proxy_cards_keep_equal_tracks_and_expose_selected_protocol(cx: &mut TestAppCo
                 assert!(
                     selection_mark.origin.x + selection_mark.size.width < feedback_bounds.origin.x
                 );
-                assert!(
-                    feedback_bounds.origin.x + feedback_bounds.size.width
-                        <= first_bounds.origin.x + first_bounds.size.width
-                );
                 let test_button = window.find("probe:Fixture:0");
                 assert_eq!(test_button.role(), Some(gpui_kit::Role::Button));
-                assert_eq!(
-                    test_button.label(),
-                    Some(format!("{}: Selected", locale.message(Message::Test)).as_str())
-                );
+                assert!(test_button.label().unwrap().contains(&format!("{}: Selected", locale.message(Message::Test))));
+                assert!(feedback_bounds.origin.x >= test_button.bounds().origin.x);
+                assert!(feedback_bounds.right() <= test_button.bounds().right());
                 assert!(
                     first_bounds.origin.x + first_bounds.size.width
                         <= test_button.bounds().origin.x
@@ -790,7 +785,7 @@ fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestA
         paw.update(cx, |paw, _| {
             let large = Proxy {
                 kind: "Selector".into(),
-                all: Some((0..80).map(|i| format!("Node {i}")).collect()),
+                all: Some((0..2500).map(|i| format!("Node {i}")).collect()),
                 ..Proxy::default()
             };
             let small = Proxy {
@@ -801,14 +796,14 @@ fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestA
             paw.snapshot.mode = Some(RoutingMode::Rule);
             paw.snapshot.inventory = Some(Arc::new(Inventory {
                 groups: [
-                    ("Daily".into(), large),
-                    ("Weekend".into(), small.clone()),
+                    ("Daily".into(), large.clone()),
+                    ("Weekend".into(), large),
                     ("Work".into(), small),
                 ]
                 .into(),
                 ..Inventory::default()
             }));
-            paw.expanded_groups.insert("Daily".into());
+            paw.expanded_groups.extend(["Daily".into(), "Weekend".into()]);
         });
         *result.borrow_mut() = Some(paw.clone());
         gpui_kit::base::Root::new(paw, window, cx)
@@ -820,6 +815,8 @@ fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestA
         window.activate_window();
         window.render_frame(cx);
         assert!(window.try_find("proxy-jump-menu").is_none());
+        assert!(window.try_find("proxy:Daily:2499").is_none());
+        assert!(window.try_find("proxy:Weekend:2499").is_none());
         let rail = window.find("jump-group:Work");
         assert_eq!(rail.role(), Some(gpui_kit::Role::Button));
         assert_eq!(rail.label(), Some("Jump to group: Work"));
@@ -835,6 +832,7 @@ fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestA
             px(0.),
             "hover must not move the main pane"
         );
+        let frame_start = std::time::Instant::now();
         window.click("jump-group:Daily", cx);
         window.press("tab", cx);
         window.press("tab", cx);
@@ -843,6 +841,8 @@ fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestA
         window.simulate_next_frame(cx);
         window.render_frame(cx);
         assert!(scroll.offset().y < px(-200.));
+        eprintln!("5,000-member group navigation and rendered frame: {:?}", frame_start.elapsed());
+        assert!(window.try_find("proxy:Daily:0").is_none());
         assert!(
             window.find("jump-group:Work").visible(),
             "nav rail must not scroll away"
@@ -934,6 +934,9 @@ fn locating_the_selected_route_expands_its_group_and_scrolls(cx: &mut TestAppCon
         assert!(paw.expanded_groups.contains("Group A"));
         assert!(!paw.expanded_groups.contains("Group B"));
         let scrolled = paw.proxy_group_scroll.offset().y;
+        assert!(window.try_find("proxy:Group A:0").is_none());
+        assert!(window.try_find("proxy-sticky-group-bar").is_some());
+        assert_eq!(window.find("group-compare:Group A").role(), Some(gpui_kit::Role::Button));
         let selected = window.find("proxy:Group A:60");
         let center = selected.bounds().center();
         assert_eq!(selected.checked(), Some(true));
@@ -2452,6 +2455,16 @@ fn compact_proxy_toolbar_search_opens_clears_and_restores_focus(cx: &mut TestApp
         gpui_kit::base::Root::new(paw, window, cx)
     });
     let paw = holder.borrow_mut().take().unwrap();
+    ui.simulate_resize(gpui_kit::size(gpui_kit::px(520.), gpui_kit::px(520.)));
+    ui.update(|window, cx| {
+        window.render_frame(cx);
+        for id in ["proxy-search-toggle", "proxy-probe-settings-toggle", "proxy-providers-toggle",
+            "proxy-chain", "proxy-columns-menu", "proxy-jump-menu", "group-expand:Daily Proxy"] {
+            let control = window.find(id);
+            assert!(control.visible(), "{id}");
+            assert!(control.bounds().left() >= gpui_kit::px(0.) && control.bounds().right() <= gpui_kit::px(520.), "{id}: {:?}", control.bounds());
+        }
+    });
     ui.simulate_resize(gpui_kit::size(gpui_kit::px(760.), gpui_kit::px(540.)));
     ui.update(|window, cx| {
         window.activate_window();

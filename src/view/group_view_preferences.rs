@@ -115,7 +115,15 @@ impl Paw {
             .map(|state| state.input.read(cx).value())
             .unwrap_or_else(|| self.saved_group_test_url(group));
         if value.trim().is_empty() {
-            fallback.clone()
+            self.snapshot
+                .inventory
+                .as_deref()
+                .and_then(|inventory| inventory.groups.get(group))
+                .and_then(|route| route.test_url.as_deref())
+                .map(str::trim)
+                .filter(|url| meow_paw::app::parse_probe_url(url).is_some())
+                .map(SharedString::from)
+                .unwrap_or_else(|| fallback.clone())
         } else {
             value
         }

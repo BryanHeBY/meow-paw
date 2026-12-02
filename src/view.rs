@@ -29,14 +29,14 @@ use empty_state::Art as EmptyArt;
 mod enhance_chain_dialogs;
 mod enhance_dialogs;
 mod file_picker;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod group_view_preferences;
 mod home_dashboard;
 mod home_info;
 mod home_network_cards;
 mod home_routes;
 mod home_traffic;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use crate::preferences::ProxyOrder;
 mod local_yaml_import;
 mod network_advanced_dialog;
@@ -49,9 +49,9 @@ mod profile_editor;
 mod profiles_layout;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod profiles_runtime;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod proxy_group_navigation;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod proxy_toolbar;
 mod route_controls;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -826,29 +826,31 @@ pub struct Paw {
     _probe_url_changes: Subscription,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     desktop: Option<meow_paw::app::Desktop>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     expanded_groups: std::collections::HashSet<String>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     proxy_order: std::collections::HashMap<String, ProxyOrder>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     group_route_tools: HashMap<String, GroupRouteTools>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pending_group_filters: group_view_preferences::PendingFilters,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pending_group_test_urls: group_view_preferences::PendingTestUrls,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    proxy_layouts: std::rc::Rc<std::cell::RefCell<HashMap<String, pages::proxies::GroupGeometry>>>,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     proxy_group_scroll: ScrollHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     proxy_scroll_offsets: HashMap<meow_paw::engine::controller::RoutingMode, Point<Pixels>>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     last_proxy_mode: Option<meow_paw::engine::controller::RoutingMode>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     proxy_providers_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     proxy_search_open: bool,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     proxy_search_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     proxy_search_clear_focus: FocusHandle,
     #[cfg(any(target_os = "linux", windows))]
     home_engine_details_focus: FocusHandle,
@@ -862,12 +864,10 @@ pub struct Paw {
     last_unlock_group: Option<String>,
     home_site_test: home_network_cards::HomeSiteTestState,
     home_ip: home_network_cards::HomeIpState,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     proxy_probe_settings_open: bool,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     locate_route: Option<home_routes::LocateRoute>,
-    #[cfg(target_os = "macos")]
-    mac_route_filter: Option<route_controls::MacRouteFilter>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     snapshot: meow_paw::app::Snapshot,
 }
@@ -910,7 +910,7 @@ fn subscribe_subscription_url(input: &Entity<InputState>, cx: &mut Context<Paw>)
 fn subscribe_probe_url(input: &Entity<InputState>, cx: &mut Context<Paw>) -> Subscription {
     cx.subscribe(input, |_paw: &mut Paw, _, event, cx| {
         if matches!(event, InputEvent::Change) {
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             if let Some(desktop) = &_paw.desktop {
                 desktop.invalidate_group_probe();
             }
@@ -1014,7 +1014,7 @@ fn register_page_filter_shortcut(
                 }),
             "escape" if modifiers == Modifiers::default() => paw.update(cx, |paw, cx| {
                 let handled = paw.handle_settings_search_key("escape", window, cx);
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 let handled = handled || paw.dismiss_proxy_search_shortcut(window, cx);
                 handled
             }),
@@ -1168,7 +1168,7 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
         state._default_probe_timeout_submit =
             subscribe_default_probe(&default_probe_timeout_input, window, cx);
         state.default_probe_timeout_input = default_probe_timeout_input;
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
             let locale = state.locale;
             for (name, tools) in &mut state.group_route_tools {
@@ -1189,10 +1189,6 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
                 register_page_filter_shortcut(cx.weak_entity(), window, cx);
         }
         state.profile_editor.rebind_window(window, cx);
-        #[cfg(target_os = "macos")]
-        {
-            state.mac_route_filter = None;
-        }
         state.bind_window_theme(window, cx);
         state.subscription_window = window.window_handle();
         state._subscription_url_changes = subscribe_subscription_url(&subscription_url, cx);
@@ -1225,7 +1221,7 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Paw> {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     install_provider_panel_keys(cx);
     let search = cx.new(|cx| InputState::new(window, cx));
     let profile_filter = cx.new(|cx| InputState::new(window, cx));
@@ -1305,29 +1301,31 @@ pub fn open(
                     .ok()
             }),
             binary,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             expanded_groups: Default::default(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             proxy_order: Default::default(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             group_route_tools: Default::default(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             pending_group_filters: Default::default(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             pending_group_test_urls: Default::default(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            proxy_layouts: Default::default(),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             proxy_group_scroll: ScrollHandle::new(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             proxy_scroll_offsets: Default::default(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             last_proxy_mode: None,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             proxy_providers_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             proxy_search_open: false,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             proxy_search_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             proxy_search_clear_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", windows))]
             home_engine_details_focus: cx.focus_handle(),
@@ -1343,12 +1341,10 @@ pub fn open(
             last_unlock_group: None,
             home_site_test: home_network_cards::HomeSiteTestState::default(),
             home_ip: home_network_cards::HomeIpState::default(),
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             proxy_probe_settings_open: false,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             locate_route: None,
-            #[cfg(target_os = "macos")]
-            mac_route_filter: None,
             error: None,
             show_engine_path: false,
             show_usage: false,
@@ -1538,7 +1534,7 @@ pub fn open(
                     .timer(Duration::from_millis(interval_ms))
                     .await;
                 let next_interval = weak.update(cx, |paw: &mut Paw, cx| {
-                    #[cfg(any(target_os = "linux", windows))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                     paw.flush_group_filters(false);
                     let mut changed = paw.refresh();
                     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1627,7 +1623,7 @@ impl Paw {
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         self.flush_group_filters(true);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if let Some(desktop) = &self.desktop {
@@ -1749,7 +1745,7 @@ impl Paw {
                         self.log_review.reset_pause();
                     }
                 }
-                #[cfg(any(target_os = "linux", windows))]
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 {
                     if self.snapshot.probe_epoch != snap.probe_epoch
                         || self.snapshot.profile != snap.profile
@@ -2904,7 +2900,7 @@ impl Paw {
                     self.binary = Some(path);
                     self.show_engine_path = false;
                     self.snapshot = Default::default();
-                    #[cfg(any(target_os = "linux", windows))]
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                     {
                         self.group_route_tools.clear();
                         self.restore_group_views(None);
@@ -3013,18 +3009,18 @@ impl Paw {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 const PROVIDER_PANEL_CONTEXT: &str = "PawProviderPanel";
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 const HOME_ENGINE_ERROR_CONTEXT: &str = "PawHomeEngineError";
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 struct ProviderPanelKeys;
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Global for ProviderPanelKeys {}
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn install_provider_panel_keys(cx: &mut App) {
     if cx.try_global::<ProviderPanelKeys>().is_none() {
         // The dialog's default Enter confirms/dismisses before a focused
@@ -3038,7 +3034,7 @@ fn install_provider_panel_keys(cx: &mut App) {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 struct ProviderPanel {
     owner: Entity<Paw>,
     close_focus: FocusHandle,
@@ -3046,7 +3042,7 @@ struct ProviderPanel {
     refresh_focus: HashMap<String, FocusHandle>,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl Render for ProviderPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_kit::base::{TestSupportExt, TestTextExt};
@@ -3625,7 +3621,7 @@ impl Paw {
         {
             return false;
         }
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if self.group_route_tools.values().any(|tools| {
             [tools.url.as_ref(), tools.filter.as_ref()]
                 .into_iter()
@@ -3635,7 +3631,7 @@ impl Paw {
             return false;
         }
         let input = match self.page {
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             Page::Proxies => {
                 self.open_proxy_search(window, cx);
                 return true;
@@ -4090,7 +4086,7 @@ fn segmented_item(
     button
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn provider_refresh_button(
     palette: Palette,
     locale: Locale,
@@ -4336,10 +4332,11 @@ fn mode_groups(
 ) -> Vec<(&String, &meow_paw::engine::controller::Proxy)> {
     use meow_paw::engine::controller::RoutingMode;
     let global = inventory.groups.get_key_value("GLOBAL");
-    let mut visible: Vec<_> = inventory
-        .groups
-        .iter()
-        .filter(|(name, group)| name.as_str() != "GLOBAL" && !group.hidden)
+    let mut seen = std::collections::HashSet::new();
+    let mut visible: Vec<_> = inventory.group_order.iter().chain(inventory.groups.keys())
+        .filter(|name| name.as_str() != "GLOBAL" && seen.insert(name.as_str()))
+        .filter_map(|name| inventory.groups.get_key_value(name))
+        .filter(|(_, group)| !group.hidden)
         .collect();
     if mode == Some(RoutingMode::Direct) {
         visible.clear();
@@ -4429,14 +4426,14 @@ fn direct_proxy_explanation(palette: Palette, locale: Locale) -> Div {
     )
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GroupRouteField {
     Url,
     Filter,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl GroupRouteField {
     fn label(self, locale: Locale) -> &'static str {
         match self {
@@ -4446,13 +4443,13 @@ impl GroupRouteField {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 struct GroupRouteInput {
     input: Entity<InputState>,
     _changes: Subscription,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl GroupRouteInput {
     fn new(
         name: &str,
@@ -4499,16 +4496,17 @@ impl GroupRouteInput {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Default)]
 struct GroupRouteTools {
+    more: bool,
     open: Option<GroupRouteField>,
     url: Option<GroupRouteInput>,
     filter: Option<GroupRouteInput>,
     hide_details: bool,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl GroupRouteTools {
     fn input(&self, field: GroupRouteField) -> Option<&GroupRouteInput> {
         match field {
@@ -4518,7 +4516,7 @@ impl GroupRouteTools {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn localized_proxy_tool(locale: Locale, en: &'static str, zh: &'static str) -> &'static str {
     match locale {
         Locale::En => en,
@@ -4526,7 +4524,7 @@ fn localized_proxy_tool(locale: Locale, en: &'static str, zh: &'static str) -> &
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn proxy_tool_button(
     palette: Palette,
     id: String,
@@ -4567,7 +4565,7 @@ fn proxy_tool_button(
         ))
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn proxy_tool_slot(
     kind: &'static str,
     name: &str,
@@ -4579,7 +4577,7 @@ fn proxy_tool_slot(
     })
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn proxy_tool_slot_with_tooltip(
     kind: &'static str,
     name: &str,
@@ -4594,7 +4592,7 @@ fn proxy_tool_slot_with_tooltip(
         .child(button)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn proxy_group_expand_label(locale: Locale, open: bool) -> &'static str {
     if open {
         localized_proxy_tool(locale, "Collapse group", "折叠分组")
@@ -4603,7 +4601,7 @@ fn proxy_group_expand_label(locale: Locale, open: bool) -> &'static str {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn proxy_group_expand_tooltip(
     paw: WeakEntity<Paw>,
     name: &str,
@@ -4627,14 +4625,14 @@ fn proxy_group_expand_tooltip(
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn route_grid_track() -> Div {
     // Keep intrinsic text, controls and card border/padding out of the flex basis.
     // Empty tail tracks must use exactly the same outer geometry as the filled ones.
     div().flex_1().min_w_0()
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn route_type_badge(palette: Palette, kind: &str) -> Div {
     div().flex().child(
         div()
@@ -4651,7 +4649,7 @@ fn route_type_badge(palette: Palette, kind: &str) -> Div {
     )
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn route_columns(width: Pixels) -> usize {
     if width > px(1920.) {
         5
@@ -4659,14 +4657,14 @@ fn route_columns(width: Pixels) -> usize {
         4
     } else if width > px(1024.) {
         3
-    } else if width >= px(600.) {
+    } else if width >= px(760.) {
         2
     } else {
         1
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(test)]
 fn unique_route_members(names: &[String]) -> Vec<(usize, &str)> {
     let mut seen = std::collections::HashSet::new();
     names
@@ -4677,7 +4675,7 @@ fn unique_route_members(names: &[String]) -> Vec<(usize, &str)> {
         .collect()
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl ProxyOrder {
     fn next(self) -> Self {
         match self {
@@ -4696,10 +4694,10 @@ impl ProxyOrder {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 type RouteDelayMap<'a> = std::collections::HashMap<&'a str, Option<u32>>;
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RouteDetails<'a> {
     kind: &'a str,
@@ -4711,7 +4709,7 @@ struct RouteDetails<'a> {
     current: Option<&'a str>,
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(test)]
 fn unambiguous_route_details(
     inventory: &meow_paw::engine::controller::Inventory,
 ) -> HashMap<&str, Option<RouteDetails<'_>>> {
@@ -4727,16 +4725,20 @@ fn unambiguous_route_details(
                 .map(|node| (node.name.as_str(), &node.proxy)),
         )
     {
+        kinds.entry(name).and_modify(|kind| *kind = None).or_insert_with(|| details_for_proxy(proxy));
+    }
+    kinds
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn details_for_proxy(proxy: &meow_paw::engine::controller::Proxy) -> Option<RouteDetails<'_>> {
         let kind = proxy.kind.trim();
         let valid = !kind.is_empty()
             && kind.len() <= 24
             && kind
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_+".contains(&b));
-        kinds
-            .entry(name)
-            .and_modify(|kind| *kind = None)
-            .or_insert(valid.then_some(RouteDetails {
+        valid.then_some(RouteDetails {
                 kind,
                 udp: proxy.udp == Some(true),
                 tfo: proxy.tfo,
@@ -4744,12 +4746,10 @@ fn unambiguous_route_details(
                 mptcp: proxy.mptcp,
                 smux: proxy.smux,
                 current: proxy.now.as_deref().filter(|name| !name.trim().is_empty()),
-            }));
-    }
-    kinds
+            })
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn unambiguous_route_delays(
     inventory: &meow_paw::engine::controller::Inventory,
 ) -> RouteDelayMap<'_> {
@@ -4767,7 +4767,7 @@ fn unambiguous_route_delays(
     delays
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn route_delays<'a>(
     order: ProxyOrder,
     history_delays: &'a RouteDelayMap<'a>,
@@ -4779,8 +4779,13 @@ fn route_delays<'a>(
     {
         // A comparison shares one URL and run; don't mix unrelated history.
         let mut delays = std::collections::HashMap::new();
+        let mut origins = HashMap::new();
+        for (name, origin) in inventory.groups.keys().map(|name| (name.as_str(), &meow_paw::engine::controller::Origin::Local))
+            .chain(inventory.nodes.iter().map(|node| (node.name.as_str(), &node.origin))) {
+            origins.entry(name).and_modify(|origin| *origin = None).or_insert(Some(origin));
+        }
         for (target, status) in comparison.rows() {
-            if meow_paw::app::unique_proxy(inventory, &target.name).as_ref() == Some(&target.origin)
+            if origins.get(target.name.as_str()).copied().flatten() == Some(&target.origin)
                 && let Some(meow_paw::app::ProxyProbeStatus::Measured(ms)) = status
             {
                 delays.insert(target.name.as_str(), Some(*ms));
@@ -4802,7 +4807,7 @@ fn proxy_feedback_color(palette: Palette, measured_ms: Option<u32>) -> u32 {
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn proxy_feedback_label(
     locale: Locale,
     source: Option<meow_paw::app::ProxyProbeSource>,
@@ -4826,12 +4831,12 @@ fn proxy_feedback_label(
     format!("{label}: {text}{explanation}")
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn route_delay(delays: &RouteDelayMap<'_>, name: &str) -> Option<u32> {
     delays.get(name).copied().flatten()
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn sort_route_members(
     members: &mut [(usize, &str)],
     order: ProxyOrder,
@@ -4851,12 +4856,12 @@ fn sort_route_members(
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn route_matches(name: &str, normalized_query: &str) -> bool {
     normalized_query.is_empty() || name.to_lowercase().contains(normalized_query)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn route_matches_rich(
     name: &str,
     normalized_query: &str,
@@ -5048,7 +5053,7 @@ fn traffic_bars(samples: &[Option<meow_paw::app::TrafficRate>], height: f32) -> 
     ))
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn provider_expiry_label(locale: Locale, expiry: u64, now: Option<u64>) -> Option<String> {
     const DAY: u64 = 86_400;
     let label = if expiry == 0 {
@@ -5072,7 +5077,7 @@ fn provider_expiry_label(locale: Locale, expiry: u64, now: Option<u64>) -> Optio
     Some(label)
 }
 
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn provider_quota_fraction(upload: u64, download: u64, total: u64) -> Option<f32> {
     (total > 0).then(|| upload.saturating_add(download).min(total) as f32 / total as f32)
 }
@@ -6353,7 +6358,7 @@ mod tests {
         };
         assert_eq!(
             sorted(ProxyOrder::Delay, Some(&results)),
-            ["B", "Tie", "A", "Unknown", "Changed", "Ambiguous", "Nested"]
+            ["Nested", "B", "Tie", "A", "Unknown", "Changed", "Ambiguous"]
         );
         assert_eq!(
             sorted(ProxyOrder::Delay, None),
@@ -6477,7 +6482,9 @@ mod tests {
     fn route_grid_adapts_at_desktop_breakpoints() {
         for (width, columns) in [
             (599., 1),
-            (600., 2),
+            (640., 1),
+            (759., 1),
+            (760., 2),
             (1024., 2),
             (1025., 3),
             (1450., 3),

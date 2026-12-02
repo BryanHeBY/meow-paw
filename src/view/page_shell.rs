@@ -65,7 +65,7 @@ pub(super) fn search_field(
 
 impl Paw {
     pub(super) fn active_page_scroll(&self) -> ScrollHandle {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if self.page == Page::Proxies {
             return self.proxy_group_scroll.clone();
         }

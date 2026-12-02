@@ -2,30 +2,6 @@
 use super::*;
 
 impl Paw {
-    pub(super) fn clear_group_comparison_button(
-        &self,
-        group: &str,
-        receipt: meow_paw::app::GroupProbeReceipt,
-        cx: &mut Context<Self>,
-    ) -> SemanticButton {
-        let palette = self.content_palette();
-        let label = localized_proxy_tool(self.locale, "Clear comparison results", "清除比较结果");
-        semantic_secondary_button(
-            palette,
-            SharedString::from(format!("group-clear:{group}")),
-            label,
-        )
-        .accessibility_label(format!("{label}: {group}"))
-        .text_xs()
-        .on_click(cx.listener(move |paw, _, _, cx| {
-            cx.stop_propagation();
-            if let Some(desktop) = &paw.desktop {
-                desktop.edit_group_probe(receipt, meow_paw::app::GroupProbeAction::Clear);
-            }
-            cx.notify();
-        }))
-    }
-
     pub(super) fn open_proxy_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.proxy_search_open = true;
         self.proxy_group_scroll.set_offset(point(px(0.), px(0.)));
@@ -179,6 +155,16 @@ impl Paw {
             paw.open_proxy_providers(window, cx);
         }));
 
+        let chain_label = self.locale.message(Message::EnhanceProxyChain);
+        let chain = proxy_tool_button(
+            palette,
+            "proxy-chain".into(),
+            chain_label,
+            "icons/link.svg",
+            false,
+        )
+        .on_click(cx.listener(|paw, _, window, cx| paw.open_proxy_chain_dialog(window, cx)));
+
         let columns_label = self.locale.message(Message::ProxyColumns);
         let auto_label = self.locale.message(Message::ProxyColumnsAuto);
         let current_columns = self.preferences.proxy_columns();
@@ -228,6 +214,7 @@ impl Paw {
                 provider_hint,
                 providers,
             ))
+            .child(proxy_tool_slot("chain", "toolbar", chain_label, chain))
             .child(div().flex_shrink_0().child(columns_button))
     }
 

@@ -29,7 +29,7 @@ pub(crate) struct GroupView {
     pub test_url: String,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(test)]
 impl GroupView {
     pub(crate) fn arrange_members(
         &self,
@@ -120,14 +120,14 @@ impl GroupPreferences {
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
 impl super::Preferences {
-    #[cfg(any(target_os = "linux", windows, test))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
     pub(crate) fn proxy_columns(&self) -> Option<u8> {
         self.selected
             .proxy_columns
             .filter(|columns| (1..=5).contains(columns))
     }
 
-    #[cfg(any(target_os = "linux", windows, test))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
     pub(crate) fn set_proxy_columns(&mut self, columns: Option<u8>) -> std::io::Result<()> {
         let clamped = columns.filter(|c| (1..=5).contains(c));
         self.persist(|next| {
@@ -140,7 +140,7 @@ impl super::Preferences {
         self.selected.proxy_groups.for_profile(profile)
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(crate) fn proxy_group_filter(&self, profile: &Path, group: &str) -> Option<&str> {
         self.selected
             .proxy_groups
@@ -157,7 +157,7 @@ impl super::Preferences {
             .map(|row| row.view.filter.as_str())
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(crate) fn proxy_group_test_url(&self, profile: &Path, group: &str) -> Option<&str> {
         self.selected
             .proxy_groups

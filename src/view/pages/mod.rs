@@ -2,7 +2,7 @@ mod connections;
 mod home;
 mod logs;
 mod profiles;
-mod proxies;
+pub(super) mod proxies;
 mod rules;
 pub(super) mod settings;
 pub(super) mod unlock;

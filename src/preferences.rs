@@ -5,10 +5,8 @@ pub(crate) use home::{HomeCards, HomeRouteSort, HomeTrafficRange};
 mod navigation;
 pub(crate) use navigation::PageMove;
 mod proxy_groups;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) use proxy_groups::ProxyOrder;
-#[cfg(target_os = "macos")]
-pub(crate) use proxy_groups::{GroupView, ProxyOrder};
 
 use serde::{Deserialize, Serialize};
 use std::{
