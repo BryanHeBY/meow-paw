@@ -102,6 +102,7 @@ pub enum Message {
     RuleRefreshAll,
     LogCopied,
     CopyLogLine,
+    CopyVisibleLogs,
     LogJumpToLatest,
     SettingsBasic,
     SettingsAdvanced,
@@ -607,6 +608,8 @@ pub enum Message {
     ListenerConnectionsDetail,
     NoMatchingConnections,
     ConnectionFilterDetail,
+    SortAscending,
+    SortDescending,
     ConnectionSortOriginal,
     ConnectionSortDestination,
     ConnectionSortTotalData,
@@ -967,6 +970,7 @@ fn english(key: Message) -> &'static str {
         Message::RuleRefreshAll => "Update all",
         Message::LogCopied => "Log entry copied.",
         Message::CopyLogLine => "Copy log entry",
+        Message::CopyVisibleLogs => "Copy visible logs",
         Message::LogJumpToLatest => "Jump to latest",
         Message::SettingsBasic => "Basic",
         Message::SettingsAdvanced => "Advanced",
@@ -1592,6 +1596,8 @@ fn english(key: Message) -> &'static str {
         Message::ConnectionFilterDetail => {
             "Change or clear the filter. Search destination, policy chain, matched rule, transport, or process when available."
         }
+        Message::SortAscending => "Ascending",
+        Message::SortDescending => "Descending",
         Message::ConnectionSortOriginal => "Sort: Original order",
         Message::ConnectionSortDestination => "Sort: Destination",
         Message::ConnectionSortTotalData => "Sort: Most data",
@@ -1774,7 +1780,8 @@ fn chinese(key: Message) -> &'static str {
         Message::ConnectionFieldRemoteDestination => "远端地址",
         Message::RuleRefreshAll => "全部更新",
         Message::LogCopied => "已复制日志。",
-        Message::CopyLogLine => "复制日志",
+        Message::CopyLogLine => "复制本条日志",
+        Message::CopyVisibleLogs => "复制筛选后的日志",
         Message::LogJumpToLatest => "跳到最新",
         Message::SettingsBasic => "基础",
         Message::SettingsAdvanced => "进阶",
@@ -2308,6 +2315,8 @@ fn chinese(key: Message) -> &'static str {
         Message::ConnectionFilterDetail => {
             "更改或清除筛选条件。可搜索目标地址、策略链、匹配规则、传输协议或已识别的进程。"
         }
+        Message::SortAscending => "升序",
+        Message::SortDescending => "降序",
         Message::ConnectionSortOriginal => "排序：原始顺序",
         Message::ConnectionSortDestination => "排序：目标地址",
         Message::ConnectionSortTotalData => "排序：流量从高到低",

@@ -1265,7 +1265,7 @@ impl Paw {
                     .flex()
                     .items_center()
                     .px_3()
-                    .py_2()
+                    .h(px(36.))
                     .bg(rgb(palette.chrome))
                     .border_b_1()
                     .border_color(rgb(palette.divider))
@@ -1287,7 +1287,28 @@ impl Paw {
                             Some(false) => format!("{base_label} ▲"),
                             None => base_label.to_owned(),
                         };
-                        div()
+                        let accessible_label = match active_dir {
+                            Some(desc) => format!(
+                                "{base_label} · {}",
+                                self.locale.message(if desc {
+                                    Message::SortDescending
+                                } else {
+                                    Message::SortAscending
+                                })
+                            ),
+                            None => base_label.to_owned(),
+                        };
+                        SemanticButton::new(("connection-sort-column", col as usize))
+                            .accessibility_label(accessible_label)
+                            .h_full()
+                            .justify_start()
+                            .when(numeric, |b| b.justify_end())
+                            .focus_visible(move |s| {
+                                s.bg(rgb(palette.accent_fill))
+                                    .border_b_2()
+                                    .border_color(rgb(palette.focus))
+                            })
+                            .hover(move |s| s.bg(rgb(palette.hover)))
                             .w(px(f32::from(w)))
                             .flex_shrink_0()
                             .pr_2()
@@ -1298,26 +1319,22 @@ impl Paw {
                             } else {
                                 palette.muted
                             }))
-                            .when(numeric, |d| d.text_right())
                             .truncate()
                             .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |paw, _, _, cx| {
-                                    let default_desc = numeric;
-                                    paw.connection_table_sort = match paw.connection_table_sort {
-                                        Some((c, dir)) if c == col && dir == default_desc => {
-                                            Some((col, !default_desc))
-                                        }
-                                        Some((c, _)) if c == col => None,
-                                        _ => Some((col, default_desc)),
-                                    };
-                                    paw.connections_scroll
-                                        .scroll_to_item(0, ScrollStrategy::Top);
-                                    cx.notify();
-                                }),
-                            )
-                            .child(label)
+                            .on_click(cx.listener(move |paw, _, _, cx| {
+                                let default_desc = numeric;
+                                paw.connection_table_sort = match paw.connection_table_sort {
+                                    Some((c, dir)) if c == col && dir == default_desc => {
+                                        Some((col, !default_desc))
+                                    }
+                                    Some((c, _)) if c == col => None,
+                                    _ => Some((col, default_desc)),
+                                };
+                                paw.connections_scroll
+                                    .scroll_to_item(0, ScrollStrategy::Top);
+                                cx.notify();
+                            }))
+                            .child(div().truncate().child(label))
                     }))
                     .child(div().w(px(64.)).flex_shrink_0());
 
@@ -1342,7 +1359,7 @@ impl Paw {
                                     .id(("conn-vrow", row.index))
                                     .w(px(total_width))
                                     .min_w_full()
-                                    .h(px(36.))
+                                    .h(px(40.))
                                     .px_3()
                                     .flex()
                                     .items_center()

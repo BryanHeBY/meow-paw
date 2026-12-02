@@ -226,6 +226,28 @@ fn connection_sort_is_keyboard_accessible_and_details_leave_row_positions_intact
         window.render_frame(cx);
         assert!(window.try_find(first_row).is_none());
         assert!(window.try_find(selected_row).is_some());
+
+        filter.update(cx, |input, cx| input.set_value("", window, cx));
+        paw.update(cx, |paw, cx| {
+            paw.preferences
+                .update_connection_table(|t| t.table_mode = true)
+                .unwrap();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        use crate::preferences::ConnectionColumn;
+        let header = ("connection-sort-column", ConnectionColumn::Host as usize);
+        assert_eq!(window.find(header).role(), Some(gpui_kit::Role::Button));
+        window.click(header, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(header).label(), Some("Host · Ascending"));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(header).label(), Some("Host · Descending"));
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(header).label(), Some("Host"));
+        assert_eq!(paw.read(cx).connection_table_sort, None);
     });
 }
 
