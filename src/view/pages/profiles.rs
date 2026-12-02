@@ -1127,14 +1127,15 @@ impl Paw {
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(6.))
                     .child(
                         div()
                             .flex()
-                            .items_start()
+                            .items_center()
                             .gap_2()
                             .min_w_0()
-                            .when(!self.profile_select_mode, |row| row.pr(px(30.)))
+                            .min_h(px(26.))
+                            .when(!self.profile_select_mode, |row| row.pr(px(34.)))
                             .when(self.profile_select_mode, |row| {
                                 row.child(line_icon(
                                     if is_selected_batch {
@@ -1165,12 +1166,20 @@ impl Paw {
                             ))
                             .child(
                                 div()
+                                    .id(action_id("profile-heading"))
+                                    .test_support()
                                     .min_w_0()
                                     .flex_1()
                                     .line_clamp(2)
-                                    .text_size(px(14.))
-                                    .line_height(px(18.))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_ellipsis()
+                                    .text_size(px(16.))
+                                    .line_height(px(22.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(if next || confirmed_active {
+                                        palette.accent
+                                    } else {
+                                        palette.text
+                                    }))
                                     .child(
                                         SharedString::from(name.clone()).test_text(name.clone()),
                                     ),
@@ -1296,13 +1305,10 @@ impl Paw {
                     });
                 let path = profile.clone();
                 let clickable = |id, label: String| {
-                    SemanticButton::new(id)
+                    profiles_layout::card_padding(SemanticButton::new(id))
                         .accessibility_label(label)
                         .w_full()
-                        .h_full()
                         .min_w_0()
-                        .px_3()
-                        .py_2()
                         .flex()
                         .flex_col()
                         .items_start()
@@ -1310,6 +1316,7 @@ impl Paw {
                         .rounded_md()
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgb(palette.hover)))
+                        .focus_visible(move |s| s.bg(rgb(palette.hover)))
                 };
                 let primary = if self.profile_select_mode {
                     clickable(action_id("profile-select"), name.clone())
@@ -1339,6 +1346,10 @@ impl Paw {
                             locale.profile_action_label(action, &name),
                         )
                         .child(content)
+                        .child(profiles_layout::card_action(
+                            palette,
+                            locale.message(action),
+                        ))
                         .on_click(cx.listener(move |paw, _, _, cx| {
                             paw.apply_local_profile(path.clone(), intent);
                             cx.notify();
@@ -1350,16 +1361,24 @@ impl Paw {
                             locale.profile_action_label(Message::UseOnNextStart, &name),
                         )
                         .child(content)
+                        .child(profiles_layout::card_action(
+                            palette,
+                            locale.message(Message::UseOnNextStart),
+                        ))
                         .on_click(cx.listener(move |paw, _, _, cx| {
                             paw.select_local_profile(path.clone());
                             cx.notify();
                         }))
                         .into_any_element()
                     } else {
-                        div().px_3().py_2().child(content).into_any_element()
+                        profiles_layout::card_padding(div())
+                            .child(content)
+                            .into_any_element()
                     }
                     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-                    div().px_3().py_2().child(content).into_any_element()
+                    profiles_layout::card_padding(div())
+                        .child(content)
+                        .into_any_element()
                 };
                 let drag_path = profile.clone();
                 let drop_target = profile.clone();
@@ -1394,7 +1413,7 @@ impl Paw {
                     })
                     .child(primary)
                     .when(!self.profile_select_mode, |card| {
-                        card.child(div().absolute().top_2().right_2().child(more))
+                        card.child(div().absolute().top(px(10.)).right_3().child(more))
                     })
                     .context_menu(context_builder)
             });

@@ -7,6 +7,20 @@ use columns::GAP;
 
 const CONTENT_GUTTERS: f32 = 32.;
 
+pub(super) fn card_padding<T: Styled>(card: T) -> T {
+    card.px_3().py(px(10.))
+}
+
+pub(super) fn card_action(palette: Palette, label: &'static str) -> Div {
+    div()
+        .pt_1()
+        .text_size(px(13.))
+        .line_height(px(18.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(palette.accent))
+        .child(SharedString::from(label).test_text(label))
+}
+
 pub(super) fn toolbar() -> Div {
     div().flex().flex_col().gap_2()
 }
@@ -17,22 +31,29 @@ pub(super) fn profile_card(palette: Palette, marker: u32) -> Div {
         .when(highlighted, |card| {
             card.border_l(px(3.)).border_color(rgb(marker))
         })
-        .h_full()
         .min_w_0()
         .flex()
         .flex_col()
 }
 
 pub(super) fn metadata_row(palette: Palette, icon: UiIcon, label: impl Into<SharedString>) -> Div {
+    let label = label.into();
     div()
         .min_w_0()
         .flex()
         .items_center()
         .gap_2()
-        .text_xs()
+        .text_size(px(13.))
+        .line_height(px(18.))
         .text_color(rgb(palette.muted))
         .child(line_icon(icon, palette.muted, 13.))
-        .child(div().min_w_0().truncate().child(label.into()))
+        .child(
+            div()
+                .min_w_0()
+                .line_clamp(2)
+                .text_ellipsis()
+                .child(label.clone().test_text(label)),
+        )
 }
 
 pub(super) struct Layout {
@@ -63,6 +84,7 @@ impl Layout {
         while let Some(card) = cards.next() {
             let mut row = div()
                 .flex()
+                .items_start()
                 .min_w_0()
                 .gap(px(GAP))
                 .child(div().flex_1().min_w_0().child(card));
@@ -83,16 +105,17 @@ mod tests {
     #[test]
     fn profile_grid_tracks_follow_the_workspace_width() {
         for (viewport, columns) in [
-            (600., 1),
-            (621., 1),
-            (622., 2),
-            (640., 2),
+            (520., 1),
+            (640., 1),
+            (661., 1),
+            (662., 2),
             (760., 2),
             (840., 2),
             (888., 2),
             (1008., 2),
             (1120., 3),
-            (1300., 4),
+            (1300., 3),
+            (1380., 4),
             (1900., 4),
             (2800., 5),
         ] {

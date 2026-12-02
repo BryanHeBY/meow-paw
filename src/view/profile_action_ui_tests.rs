@@ -433,6 +433,19 @@ fn subscription_rename_and_removal_do_not_expand_the_card(cx: &mut TestAppContex
         window.activate_window();
         window.render_frame(cx);
         let height = window.find(card.clone()).bounds().size.height;
+        assert!(
+            window
+                .try_find(SharedString::from(format!("profile-usage:{path:?}")))
+                .is_none()
+        );
+        assert!(
+            gpui_kit::base::test_support::texts(window)
+                .iter()
+                .any(|text| {
+                    text.visible()
+                        && text.text() == Locale::En.message(Message::SubscriptionManualOnly)
+                })
+        );
         click_profile_menu(
             window,
             menu.clone(),
@@ -482,6 +495,7 @@ fn subscription_rename_and_removal_do_not_expand_the_card(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mut TestAppContext) {
+    use gpui_kit::{SharedString, px, size};
     use meow_paw::{
         subscription::{Download, SubscriptionUserInfo, TrafficUsage},
         subscription_store::{RefreshPolicy, SubscriptionStore},
@@ -530,9 +544,9 @@ fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mu
                         used_bytes: 250,
                         total_bytes: 1000,
                     }),
-                    expires_unix: None,
+                    expires_unix: Some(1_800_000_000),
                 }),
-                suggested_name: None,
+                suggested_name: Some("Work Subscription 工作与日常网络".repeat(3)),
                 web_page_url: None,
             },
             RefreshPolicy::default(),
@@ -564,7 +578,7 @@ fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mu
             .locale
             .subscription_usage(&super::bytes(250), &super::bytes(1000));
         assert_eq!(meter.label(), Some(label.as_str()));
-        assert_eq!(state.subscription_paths, vec![path]);
+        assert_eq!(state.subscription_paths, vec![path.clone()]);
         assert_eq!(state.subscription_notice, Some(Message::SubscriptionSaved));
         assert_eq!(state.profile.as_ref(), Some(&current));
         assert_eq!(state.snapshot.profile.as_ref(), Some(&current));
@@ -575,6 +589,36 @@ fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mu
                 .all(|text| !text.text().contains(marker))
         );
     });
+
+    ui.update(|window, cx| {
+        let filter = paw.read(cx).profile_filter.clone();
+        filter.update(cx, |input, cx| {
+            input.set_value("Work Subscription", window, cx)
+        });
+    });
+    let id = |name| SharedString::from(format!("profile-{name}:{path:?}"));
+    let expiry = Locale::En.subscription_expiry(&super::provider_date(1_800_000_000).unwrap());
+    for dark in [false, true] {
+        for (width, height) in [(520., 520.), (640., 600.), (760., 738.), (1120., 738.)] {
+            ui.simulate_resize(size(px(width), px(height)));
+            ui.update(|window, cx| {
+                paw.update(cx, |paw, cx| paw.set_dark_preview(dark, cx));
+                window.render_frame(cx);
+                let card = window.find(id("card")).bounds();
+                let title = window.find(id("heading")).bounds();
+                let menu = window.find(id("more")).bounds();
+                let usage = window.find(id("usage"));
+                assert!(card.right() < px(width));
+                assert!(title.right() < menu.left());
+                assert!(card.contains(&usage.bounds().center()));
+                assert!(
+                    gpui_kit::base::test_support::texts(window)
+                        .iter()
+                        .any(|text| { text.visible() && text.text() == expiry })
+                );
+            });
+        }
+    }
 }
 
 #[gpui_kit::test]
@@ -616,8 +660,8 @@ fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mu
             gpui_kit::base::Root::new(paw, window, cx)
         });
         for (width, height, columns) in [
-            (600., 1080., 1),
-            (640., 1080., 2),
+            (520., 1080., 1),
+            (640., 1080., 1),
             (710., 1080., 2),
             (748., 1080., 2),
             (760., 1080., 2),
@@ -727,10 +771,24 @@ fn profiles_toolbar_is_permanent_and_first_card_is_compact(cx: &mut TestAppConte
                 }
                 assert!(window.try_find("profiles-yaml-drop-receiver").is_none());
                 assert!(
-                    card.top() < px(230.) && card.size.height <= px(95.),
+                    card.top() < px(230.) && (px(82.)..=px(132.)).contains(&card.size.height),
                     "{card:?}"
                 );
                 assert!(apply.size.width >= card.size.width - px(6.));
+                let heading = window
+                    .find(SharedString::from(format!("profile-heading:{path:?}")))
+                    .bounds();
+                let menu = window
+                    .find(SharedString::from(format!("profile-more:{path:?}")))
+                    .bounds();
+                assert!(heading.right() < menu.left());
+                assert!(
+                    gpui_kit::base::test_support::texts(window)
+                        .iter()
+                        .any(|text| {
+                            text.visible() && text.text() == locale.message(Message::Reload)
+                        })
+                );
                 let status = SharedString::from(format!("profile-status:{path:?}"));
                 assert!(window.find(status).visible());
             });

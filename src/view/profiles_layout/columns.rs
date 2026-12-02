@@ -1,4 +1,4 @@
-const MIN_CARD: f32 = 260.;
+const MIN_CARD: f32 = 280.;
 const WIDE_CARD: f32 = 480.;
 pub(super) const GAP: f32 = 8.;
 
@@ -14,15 +14,15 @@ mod tests {
     use super::for_content_width;
 
     #[test]
-    fn responsive_grid_preserves_the_mvr_track_bounds() {
+    fn responsive_grid_keeps_enough_room_for_profile_details() {
         for (width, expected) in [
             (0., 1),
-            (527., 1),
-            (528., 2),
-            (795., 2),
-            (796., 3),
-            (1063., 3),
-            (1064., 4),
+            (567., 1),
+            (568., 2),
+            (855., 2),
+            (856., 3),
+            (1143., 3),
+            (1144., 4),
             (1944., 4),
             (2431., 4),
             (2432., 5),
