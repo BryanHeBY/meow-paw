@@ -1697,9 +1697,7 @@ fn serve(
             "200 OK",
             r#"{"rules":[{"type":"Match","payload":"","proxy":"DIRECT"}]}"#.to_owned(),
         )
-    } else if path == "/providers/rules" {
-        ("200 OK", r#"{"providers":{}}"#.to_owned())
-    } else if path == "/providers/proxies" {
+    } else if matches!(path, "/providers/rules" | "/providers/proxies") {
         ("200 OK", r#"{"providers":{}}"#.to_owned())
     } else if method == "DELETE" && path == "/connections/row-id" {
         ("204 No Content", String::new())
