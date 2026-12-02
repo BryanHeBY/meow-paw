@@ -8,6 +8,8 @@ pub(super) enum Art {
     Waiting,
     Unavailable,
     NoRoutes,
+    NoConnections,
+    NoLogs,
     NoTelemetry,
     #[cfg(any(test, not(any(target_os = "linux", target_os = "macos", windows))))]
     Unsupported,
@@ -22,6 +24,8 @@ impl Art {
             Self::Waiting => "icons/clock.svg",
             Self::Unavailable => "icons/wifi-off.svg",
             Self::NoRoutes => "icons/git-branch.svg",
+            Self::NoConnections => "icons/globe.svg",
+            Self::NoLogs => "icons/list.svg",
             Self::NoTelemetry => "icons/gauge.svg",
             #[cfg(any(test, not(any(target_os = "linux", target_os = "macos", windows))))]
             Self::Unsupported => "icons/radio-tower.svg",
@@ -45,23 +49,19 @@ pub(super) fn themed_panel_with_action(
     detail: &'static str,
     action: Option<AnyElement>,
 ) -> Div {
-    div()
-        .rounded_lg()
-        .border_1()
-        .border_color(rgb(palette.line))
-        .bg(rgb(palette.surface))
-        .px_3()
+    card_surface(palette)
+        .px_4()
         .py_4()
         .flex()
-        .items_start()
+        .items_center()
         .gap_3()
         .child(
             div()
                 .id(("empty-state-art", art as usize))
                 .test_support()
                 .flex_shrink_0()
-                .size(px(28.))
-                .rounded_md()
+                .size(px(36.))
+                .rounded_full()
                 .bg(rgb(palette.accent_fill))
                 .flex()
                 .items_center()
@@ -86,6 +86,71 @@ pub(super) fn themed_panel_with_action(
         .when_some(action, |panel, action| {
             panel.child(div().flex_shrink_0().child(action))
         })
+}
+
+pub(super) fn centered_panel(
+    palette: Palette,
+    art: Art,
+    title: &'static str,
+    detail: &'static str,
+    action: Option<AnyElement>,
+) -> Div {
+    div()
+        .w_full()
+        .min_h(px(340.))
+        .py_8()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .child(
+            card_surface(palette)
+                .w_full()
+                .max_w(px(440.))
+                .px_6()
+                .py_6()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .id(("empty-state-art", art as usize))
+                        .test_support()
+                        .flex_shrink_0()
+                        .size(px(52.))
+                        .rounded_full()
+                        .bg(rgb(palette.accent_fill))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(match art {
+                            Art::Waiting => gpui_kit::component::spinner::Spinner::new()
+                                .color(rgb(palette.accent).into())
+                                .into_any_element(),
+                            _ => line_icon(art.asset(), palette.accent, 24.).into_any_element(),
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(palette.text))
+                        .text_center()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .max_w(px(340.))
+                        .text_size(px(13.))
+                        .text_color(rgb(palette.muted))
+                        .text_center()
+                        .child(detail),
+                )
+                .when_some(action, |panel, action| {
+                    panel.child(div().mt_1().child(action))
+                }),
+        )
 }
 
 pub(super) fn clear_search(
@@ -118,6 +183,8 @@ mod tests {
             Art::Waiting,
             Art::Unavailable,
             Art::NoRoutes,
+            Art::NoConnections,
+            Art::NoLogs,
             Art::NoTelemetry,
             Art::Unsupported,
         ] {

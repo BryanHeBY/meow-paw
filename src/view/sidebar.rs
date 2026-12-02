@@ -219,7 +219,7 @@ impl Paw {
             .flex_shrink_0()
             .bg(rgb(palette.chrome))
             .border_r_1()
-            .border_color(rgb(palette.line))
+            .border_color(rgb(palette.divider))
             .px(layout.padding())
             .flex()
             .flex_col()
@@ -236,12 +236,10 @@ impl Paw {
                 bar.child(
                     div()
                         .mb_2()
+                        .pt_2()
                         .px_2()
-                        .py_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(rgb(palette.line))
-                        .bg(rgb(palette.surface))
+                        .border_t_1()
+                        .border_color(rgb(palette.divider))
                         .text_xs()
                         .children(self.sidebar_graph(palette))
                         .child(sidebar_rate(
@@ -288,15 +286,16 @@ impl Paw {
                 let label = locale.message(page.message());
                 SemanticButton::new(("paw-nav", index))
                     .accessibility_label(label)
+                    .relative()
                     .flex()
                     .items_center()
                     .justify_start()
                     .gap(layout.row_icon_gap())
-                    .h(px(48.))
+                    .h(px(40.))
                     .px(layout.row_padding())
-                    .mb_1()
+                    .mb(px(2.))
                     .when(!labelled, |row| row.justify_center())
-                    .rounded_md()
+                    .rounded(px(8.))
                     .cursor_pointer()
                     .bg(rgb(if on {
                         palette.accent_fill
@@ -310,6 +309,18 @@ impl Paw {
                         } else {
                             palette.hover
                         }))
+                    })
+                    .when(on && labelled, |row| {
+                        row.child(
+                            div()
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(10.))
+                                .bottom(px(10.))
+                                .w(px(3.))
+                                .rounded_full()
+                                .bg(rgb(palette.accent)),
+                        )
                     })
                     .on_drag(page, move |page, _, _, cx| {
                         cx.new(|_| DraggedPage {
@@ -352,9 +363,13 @@ impl Paw {
                                 // Ellipsize width without clipping the macOS font's descenders.
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(13.))
-                                .line_height(px(22.))
-                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(px(13.5))
+                                .line_height(px(20.))
+                                .font_weight(if on {
+                                    FontWeight::BOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
                                 .child(label),
                         )
                     })
