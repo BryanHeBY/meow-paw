@@ -14,6 +14,8 @@ use std::{
 };
 
 const MEDIA_CONCURRENCY: usize = 4;
+const MEDIA_CARD_MIN_WIDTH: f32 = 280.;
+const MEDIA_CARD_GAP: f32 = 12.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::view) enum UnlockTab {
@@ -267,8 +269,8 @@ fn media_status_presentation(
 }
 
 fn media_columns(width: Pixels) -> usize {
-    // Each service needs room for its status and the per-service refresh control.
-    ((f32::from(width) + 12.) / (245. + 12.))
+    // Leave room for the service name, retry control, and localized result details.
+    ((f32::from(width) + MEDIA_CARD_GAP) / (MEDIA_CARD_MIN_WIDTH + MEDIA_CARD_GAP))
         .floor()
         .clamp(1., 3.) as usize
 }
@@ -481,10 +483,10 @@ impl Paw {
             });
 
         let cols = media_columns(viewport);
-        let mut grid = div().flex().flex_col().gap_3();
+        let mut grid = div().flex().flex_col().gap(px(MEDIA_CARD_GAP));
         let services: Vec<_> = MEDIA_SERVICES.iter().enumerate().collect();
         for chunk in services.chunks(cols) {
-            let mut row = div().flex().gap_3().items_stretch();
+            let mut row = div().flex().gap(px(MEDIA_CARD_GAP)).items_stretch();
             for &(index, service) in chunk {
                 let result = self
                     .media_unlock
@@ -492,153 +494,157 @@ impl Paw {
                     .iter()
                     .find(|r| r.id == service.id);
                 let status = result.map_or(MediaStatus::Pending, |r| r.status);
-                let region = result.and_then(|r| r.region.clone());
+                let region = result.and_then(|r| r.region.as_deref());
                 let elapsed = result.and_then(|r| r.elapsed_ms);
-                let checked_at = result.and_then(|r| r.checked_at.clone());
+                let checked_at = result.and_then(|r| r.checked_at.as_deref());
                 let (status_label, status_fg, status_bg) =
                     media_status_presentation(self.locale, palette, status);
+                let stripe = if status == MediaStatus::Pending {
+                    palette.line
+                } else {
+                    status_fg
+                };
                 let service_id = service.id;
                 let can_retry = running_engine && status != MediaStatus::Checking;
-                let status_pill = div()
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .px_2()
-                    .py(px(2.))
-                    .bg(rgb(status_bg))
-                    .flex()
-                    .items_center()
-                    .gap(px(5.))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(status_fg))
-                            .child(status_label),
-                    );
-                let card = card_surface(palette)
-                    .id(("media-service-card", index))
-                    .test_support()
-                    .relative()
-                    .overflow_hidden()
-                    .min_w_0()
-                    .flex_1()
-                    .p_3()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .bottom_0()
-                            .w(px(3.))
-                            .bg(rgb(status_fg)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(2.))
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .text_sm()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(palette.text))
-                                            .child(match (self.locale, service.id) {
-                                                (Locale::ZhCn, "bilibili") => {
-                                                    "哔哩哔哩（中国大陆）"
-                                                }
-                                                (Locale::ZhCn, "bilibili-hk-mo-tw") => {
-                                                    "哔哩哔哩（港澳台）"
-                                                }
-                                                (Locale::ZhCn, "bahamut") => "巴哈姆特动画疯",
-                                                _ => service.name,
-                                            }),
+                let name = match (self.locale, service_id) {
+                    (Locale::ZhCn, "bilibili") => "哔哩哔哩（中国大陆）",
+                    (Locale::ZhCn, "bilibili-hk-mo-tw") => "哔哩哔哩（港澳台）",
+                    (Locale::ZhCn, "bahamut") => "巴哈姆特动画疯",
+                    _ => service.name,
+                };
+                let pill = |fg, bg| {
+                    div()
+                        .rounded_full()
+                        .px_2()
+                        .py(px(2.))
+                        .bg(rgb(bg))
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(fg))
+                };
+                let card =
+                    card_surface(palette)
+                        .id(("media-service-card", index))
+                        .test_support()
+                        .relative()
+                        .overflow_hidden()
+                        .min_w_0()
+                        .flex_1()
+                        .py(px(10.))
+                        .px_3()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_1()
+                                .bottom_1()
+                                .w(px(3.))
+                                .rounded_full()
+                                .bg(rgb(stripe)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    typography::card_title(palette, name)
+                                        .id(("media-service-title", index))
+                                        .test_support()
+                                        .min_w_0()
+                                        .line_clamp(2)
+                                        .text_ellipsis(),
+                                )
+                                .child(
+                                    ghost_icon_button(
+                                        palette,
+                                        ("media-retry", index),
+                                        UiIcon::RefreshCw,
+                                        self.locale.message(Message::UnlockRetry),
+                                        !can_retry,
                                     )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(palette.muted))
-                                            .child(category_label(self.locale, service.category)),
-                                    ),
-                            )
-                            .child(
-                                ghost_icon_button(
-                                    palette,
-                                    ("media-retry", index),
-                                    UiIcon::RefreshCw,
-                                    self.locale.message(Message::UnlockRetry),
-                                    !can_retry,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        if let Some(port) = this.state().1 {
-                                            this.media_unlock.retry_single(port, service_id);
-                                            cx.notify();
-                                        }
-                                    },
-                                )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1()
-                            .child(status_pill)
-                            .when_some(region, |r, code| {
-                                r.child(compact_chip(
-                                    format!(
-                                        "{}: {}",
-                                        self.locale.message(Message::UnlockRegion),
-                                        format_region_with_flag(&code)
-                                    ),
-                                    palette.accent,
-                                    palette.accent_fill,
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            if let Some(port) = this.state().1 {
+                                                this.media_unlock.retry_single(port, service_id);
+                                                cx.notify();
+                                            }
+                                        },
+                                    )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(("media-service-status", index))
+                                .test_support()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_1()
+                                .child(pill(status_fg, status_bg).flex_shrink_0().child(
+                                    SharedString::from(status_label).test_text(status_label),
                                 ))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .pt_2()
-                            .mt_auto()
-                            .border_t_1()
-                            .border_color(rgb(palette.divider))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .font_features(typography::tabular_nums())
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(rgb(palette.muted))
-                                    .child(checked_at.unwrap_or_else(|| "—".into())),
-                            )
-                            .when_some(elapsed, |footer, ms| {
-                                footer.child(
-                                    div()
-                                        .font_features(typography::tabular_nums())
-                                        .flex_shrink_0()
-                                        .text_xs()
-                                        .text_color(rgb(palette.muted))
-                                        .child(format!("{ms} ms")),
+                                .when_some(region, |row, code| {
+                                    row.child(
+                                        pill(palette.accent, palette.accent_fill)
+                                            .id(("media-service-region", index))
+                                            .test_support()
+                                            .max_w_full()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(format!(
+                                                "{}: {}",
+                                                self.locale.message(Message::UnlockRegion),
+                                                format_region_with_flag(code)
+                                            )),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .pt_1()
+                                .mt_auto()
+                                .border_t_1()
+                                .border_color(rgb(palette.divider))
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    typography::caption(
+                                        palette,
+                                        category_label(self.locale, service.category),
+                                    )
+                                    .flex_shrink_0(),
                                 )
-                            }),
-                    );
+                                .when_some(checked_at, |footer, time| {
+                                    footer.child(
+                                        typography::caption(palette, time.to_owned())
+                                            .id(("media-service-checked-at", index))
+                                            .test_support()
+                                            .font_features(typography::tabular_nums())
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_right()
+                                            .truncate(),
+                                    )
+                                })
+                                .when_some(elapsed, |footer, ms| {
+                                    footer.child(
+                                        typography::caption(palette, format!("{ms} ms"))
+                                            .id(("media-service-elapsed", index))
+                                            .test_support()
+                                            .font_features(typography::tabular_nums())
+                                            .ml_auto()
+                                            .flex_shrink_0(),
+                                    )
+                                }),
+                        );
                 row = row.child(card);
             }
             for _ in chunk.len()..cols {
@@ -973,6 +979,118 @@ impl Paw {
                 self.locale.message(Message::Unavailable),
                 self.locale.message(Message::UnlockPlatformUnavailable),
             )
+        }
+    }
+}
+
+#[cfg(all(test, feature = "visual-test", target_os = "linux"))]
+mod tests {
+    use super::{MEDIA_CARD_GAP, MediaStatus};
+    use crate::{
+        preferences::Preferences,
+        view::{Page, open},
+    };
+    use gpui_kit::{App, TestAppContext, Window, px, test::TestWindowExt};
+    use meow_paw::i18n::{Locale, Message};
+    use std::{cell::RefCell, rc::Rc};
+
+    extern crate gpui_kit as gpui;
+
+    #[gpui_kit::test]
+    fn media_cards_fit_the_workspace_and_keep_optional_results_visible(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        for locale in [Locale::En, Locale::ZhCn] {
+            let holder = Rc::new(RefCell::new(None));
+            let capture = holder.clone();
+            let (_, ui) = cx.add_window_view(move |window, cx| {
+                let paw = open(
+                    None,
+                    None,
+                    (Page::Unlock, locale),
+                    false,
+                    (Preferences::default(), None),
+                    window,
+                    cx,
+                );
+                *capture.borrow_mut() = Some(paw.clone());
+                gpui_kit::base::Root::new(paw, window, cx)
+            });
+            let paw = holder.borrow_mut().take().unwrap();
+            for dark in [false, true] {
+                for (width, height, columns) in [
+                    (520., 520., 1usize),
+                    (640., 600., 1),
+                    (760., 738., 2),
+                    (1120., 738., 3),
+                ] {
+                    ui.simulate_resize(gpui_kit::size(px(width), px(height)));
+                    ui.update(|window, cx| {
+                        let render = |window: &mut Window, cx: &mut App| {
+                            window.render_frame(cx);
+                            let first = window.find(("media-service-card", 0usize)).bounds();
+                            let next_row = window.find(("media-service-card", columns)).bounds();
+                            assert_eq!(first.left(), next_row.left());
+                            assert_eq!(next_row.top() - first.bottom(), px(MEDIA_CARD_GAP));
+                            assert!(first.right() <= px(width));
+                            let title = window.find(("media-service-title", 0usize)).bounds();
+                            let retry = window.find(("media-retry", 0usize)).bounds();
+                            assert!(title.right() < retry.left());
+                            assert!(first.contains(&retry.center()));
+                            for index in 1..columns {
+                                let peer = window.find(("media-service-card", index)).bounds();
+                                assert_eq!(peer.top(), first.top());
+                                assert!(peer.right() <= px(width));
+                            }
+                            first
+                        };
+                        window.activate_window();
+                        paw.update(cx, |paw, cx| {
+                            paw.set_dark_preview(dark, cx);
+                            paw.media_unlock.clear();
+                            cx.notify();
+                        });
+                        let pending = render(window, cx);
+                        assert!(
+                            (px(99.)..=px(109.)).contains(&pending.size.height),
+                            "{pending:?}"
+                        );
+                        assert!(
+                            window
+                                .try_find(("media-service-checked-at", 0usize))
+                                .is_none()
+                        );
+                        assert!(window.try_find(("media-service-region", 0usize)).is_none());
+                        assert!(
+                            gpui_kit::base::test_support::texts(window)
+                                .iter()
+                                .any(|text| {
+                                    text.visible()
+                                        && text.text() == locale.message(Message::UnlockNotRun)
+                                })
+                        );
+
+                        paw.update(cx, |paw, cx| {
+                            let result = &mut paw.media_unlock.results[0];
+                            result.status = MediaStatus::Unlocked;
+                            result.region = Some("Example long region name ".repeat(16));
+                            result.checked_at = Some("2026-12-02 10:00:00 UTC".repeat(10));
+                            result.elapsed_ms = Some(u32::MAX);
+                            cx.notify();
+                        });
+                        let checked = render(window, cx);
+                        let region = window.find(("media-service-region", 0usize)).bounds();
+                        let time = window.find(("media-service-checked-at", 0usize)).bounds();
+                        let elapsed = window.find(("media-service-elapsed", 0usize)).bounds();
+                        let status = window.find(("media-service-status", 0usize)).bounds();
+                        assert!(checked.contains(&region.center()));
+                        assert!(region.right() < checked.right(), "{region:?} {checked:?}");
+                        assert!(checked.contains(&time.center()) && time.size.width > px(0.));
+                        assert!(status.bottom() < time.top());
+                        assert!(time.right() < elapsed.left());
+                        assert!(elapsed.right() < checked.right());
+                    });
+                }
+            }
         }
     }
 }
