@@ -2,9 +2,8 @@
 use super::*;
 use meow_paw::backup::{
     BackupBundle, LocalBackupInfo, WebDavConfig, build_bundle, create_local_backup,
-    delete_local_backup, encode_bundle, list_local_backups, read_local_backup,
-    restore_bundle_files, webdav_delete, webdav_download, webdav_list_backups, webdav_test,
-    webdav_upload,
+    delete_local_backup, encode_bundle, list_local_backups, read_local_backup, webdav_delete,
+    webdav_download, webdav_list_backups, webdav_test, webdav_upload,
 };
 
 struct BackupDialogPanel {
@@ -760,12 +759,19 @@ impl Paw {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> std::io::Result<()> {
-        let restored_locals = restore_bundle_files(config_dir, bundle)?;
-        if let Some(incoming) = bundle.preferences.as_object() {
-            self.preferences
-                .restore_from_bundle(incoming, &restored_locals)?;
+        self.preferences.restore_from_bundle(config_dir, bundle)?;
+        match subscription_paths(config_dir.join("subscriptions")) {
+            Ok(paths) => {
+                self.subscription_paths = paths;
+                self.subscription_metadata.clear();
+                self.subscription_metadata_started = false;
+                self.subscription_metadata_generation =
+                    self.subscription_metadata_generation.wrapping_add(1);
+                self.load_subscription_metadata(cx);
+            }
+            Err(error) => self.error = Some(error.to_string()),
         }
-        // Reload live in-memory state from restored preferences so UI and engine stay in sync.
+        // Reload live state after the preferences and records are committed.
         let lang = self.preferences.language();
         self.apply_language(lang, window, cx);
         self.apply_theme(cx);

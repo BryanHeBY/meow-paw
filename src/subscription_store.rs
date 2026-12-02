@@ -600,7 +600,7 @@ impl SubscriptionStore {
     // The directory must be private and on a local filesystem with working file
     // locks and atomic same-directory replacement, and must not be moved or
     // modified by uncooperative actors while a write is in progress.
-    fn write_guard(&self) -> io::Result<fs::File> {
+    pub(crate) fn write_guard(&self) -> io::Result<fs::File> {
         let mut dirs = fs::DirBuilder::new();
         dirs.recursive(true);
         #[cfg(unix)]

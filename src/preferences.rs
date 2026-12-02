@@ -704,53 +704,72 @@ impl Preferences {
         })
     }
 
-    /// Atomically validate, merge, and persist restored backup preferences,
-    /// registering any restored local YAML profiles so they are not orphaned.
+    /// Validate and stage preferences before replacing any profile files.
     pub fn restore_from_bundle(
         &mut self,
-        incoming: &serde_json::Map<String, serde_json::Value>,
-        restored_local_profiles: &[PathBuf],
+        config_dir: &Path,
+        bundle: &meow_paw::backup::BackupBundle,
     ) -> io::Result<()> {
-        self.persist(|next| {
-            let mut merged = serde_json::to_value(&*next)
-                .map_err(io::Error::other)?
-                .as_object()
-                .cloned()
-                .unwrap_or_default();
-            for (k, v) in incoming {
-                if matches!(
-                    k.as_str(),
-                    "engine" | "profile" | "profiles" | "profile_order"
-                ) {
-                    continue;
+        let restore = meow_paw::backup::RestorePlan::prepare(config_dir, bundle)?;
+        let incoming = bundle
+            .preferences
+            .as_object()
+            .expect("validated backup preferences");
+        let restored_local_profiles = restore.local_profiles().to_vec();
+        self.persist_with(
+            |next| {
+                let mut merged = serde_json::to_value(&*next)
+                    .map_err(io::Error::other)?
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default();
+                for (k, v) in incoming {
+                    if matches!(
+                        k.as_str(),
+                        "engine" | "profile" | "profiles" | "profile_order" | "webdav"
+                    ) {
+                        continue;
+                    }
+                    merged.insert(k.clone(), v.clone());
                 }
-                merged.insert(k.clone(), v.clone());
-            }
-            let mut validated: Selections =
-                serde_json::from_value(serde_json::Value::Object(merged)).map_err(|err| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("Backup preferences schema is invalid: {err}"),
-                    )
-                })?;
-            for path in restored_local_profiles {
-                let abs = std::path::absolute(path)?;
-                if !validated.profiles.contains(&abs) && validated.profiles.len() < PROFILE_LIMIT {
-                    validated.profiles.push(abs);
+                let mut validated: Selections =
+                    serde_json::from_value(serde_json::Value::Object(merged)).map_err(|err| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Backup preferences schema is invalid: {err}"),
+                        )
+                    })?;
+                for path in restored_local_profiles {
+                    let abs = std::path::absolute(path)?;
+                    if !validated.profiles.contains(&abs)
+                        && validated.profiles.len() < PROFILE_LIMIT
+                    {
+                        validated.profiles.push(abs);
+                    }
                 }
-            }
-            *next = validated;
-            Ok(())
-        })
+                *next = validated;
+                Ok(())
+            },
+            |staged| restore.commit(|| publish_preferences(staged)),
+        )
     }
 
     fn persist(
         &mut self,
         mutate: impl FnOnce(&mut Selections) -> io::Result<()>,
     ) -> io::Result<()> {
+        self.persist_with(mutate, publish_preferences)
+    }
+
+    fn persist_with(
+        &mut self,
+        mutate: impl FnOnce(&mut Selections) -> io::Result<()>,
+        publish: impl FnOnce(Option<(tempfile::NamedTempFile, &Path)>) -> io::Result<()>,
+    ) -> io::Result<()> {
         let Some(file) = self.file.as_ref() else {
             let mut next = self.selected.clone();
             mutate(&mut next)?;
+            publish(None)?;
             self.selected = next;
             return Ok(());
         };
@@ -775,10 +794,17 @@ impl Preferences {
         temp.as_file().sync_all()?;
         // Replace in the same directory, without truncating the existing file
         // if serialization, writing, or publication fails.
-        temp.persist(file).map_err(|err| err.error)?;
+        publish(Some((temp, file)))?;
         self.selected = next;
         Ok(())
     }
+}
+
+fn publish_preferences(staged: Option<(tempfile::NamedTempFile, &Path)>) -> io::Result<()> {
+    if let Some((temp, path)) = staged {
+        temp.persist(path).map_err(|err| err.error)?;
+    }
+    Ok(())
 }
 
 struct WriteGuard(File);
@@ -871,6 +897,27 @@ mod tests {
     use super::*;
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn bad_backup_preferences_do_not_publish_subscriptions() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Preferences::open(dir.path().join("preferences.json")).unwrap();
+        let sub_dir = dir.path().join("subscriptions");
+        fs::create_dir(&sub_dir).unwrap();
+        let record = sub_dir.join("existing.json");
+        fs::write(&record, "previous").unwrap();
+        let mut bundle = meow_paw::backup::build_bundle(dir.path()).unwrap();
+        bundle.subscriptions[0].content = "replacement".into();
+        bundle.preferences["unrecognized_preference"] = serde_json::json!(true);
+        assert_eq!(
+            prefs
+                .restore_from_bundle(dir.path(), &bundle)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(fs::read_to_string(&record).unwrap(), "previous");
+    }
+
     #[test]
     fn mixed_port_defaults_and_override_is_temporary() {
         let dir = tempfile::tempdir().unwrap();

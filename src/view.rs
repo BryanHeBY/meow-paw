@@ -681,6 +681,7 @@ pub struct Paw {
     subscription_paths: Vec<PathBuf>,
     subscription_metadata: HashMap<PathBuf, Option<SubscriptionMetadata>>,
     subscription_metadata_started: bool,
+    subscription_metadata_generation: u64,
     subscription_busy: bool,
     subscription_batch: Option<subscription_batch::Progress>,
     subscription_busy_message: Message,
@@ -1367,6 +1368,7 @@ pub fn open(
             subscription_paths,
             subscription_metadata: HashMap::new(),
             subscription_metadata_started: false,
+            subscription_metadata_generation: 0,
             subscription_busy: false,
             subscription_batch: None,
             subscription_busy_message: Message::DownloadingSubscription,
@@ -2256,6 +2258,7 @@ impl Paw {
             return;
         };
         let paths = self.subscription_paths.clone();
+        let generation = self.subscription_metadata_generation;
         cx.spawn(async move |weak, cx| {
             for chunk in paths.chunks(METADATA_BATCH_SIZE) {
                 let chunk = chunk.to_vec();
@@ -2277,6 +2280,9 @@ impl Paw {
                     .await;
                 if weak
                     .update(cx, |paw, cx| {
+                        if paw.subscription_metadata_generation != generation {
+                            return;
+                        }
                         merge_subscription_metadata(
                             &mut paw.subscription_metadata,
                             &paw.subscription_paths,

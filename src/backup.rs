@@ -220,6 +220,7 @@ pub fn build_bundle(config_dir: &Path) -> io::Result<BackupBundle> {
             obj.remove("profile");
             obj.remove("profiles");
             obj.remove("profile_order");
+            obj.remove("webdav");
         }
         parsed
     } else {
@@ -290,44 +291,187 @@ fn write_file_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Restore subscription JSONs and local YAML profiles using atomic writes per file.
-/// Return the restored local YAML paths for registration in preferences.
-pub fn restore_bundle_files(config_dir: &Path, bundle: &BackupBundle) -> io::Result<Vec<PathBuf>> {
-    fs::create_dir_all(config_dir)?;
-    if !bundle.subscriptions.is_empty() {
-        let sub_dir = config_dir.join("subscriptions");
-        fs::create_dir_all(&sub_dir)?;
-        for entry in &bundle.subscriptions {
-            if entry.directory.is_none()
-                && safe_entry_filename(&entry.filename)
-                && entry.filename.ends_with(".json")
-            {
-                write_file_atomic(&sub_dir.join(&entry.filename), entry.content.as_bytes())?;
-            }
+/// A validated set of restore destinations. Preparing it does not write to disk.
+pub struct RestorePlan<'a> {
+    config_dir: &'a Path,
+    files: Vec<(PathBuf, &'a [u8])>,
+    subscriptions: bool,
+    local_profiles: Vec<PathBuf>,
+}
+
+impl<'a> RestorePlan<'a> {
+    pub fn prepare(config_dir: &'a Path, bundle: &'a BackupBundle) -> io::Result<Self> {
+        if !bundle.preferences.is_object() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Expected backup preferences to be a JSON object",
+            ));
         }
-    }
-    let mut restored_local_profiles = Vec::new();
-    if !bundle.local_profiles.is_empty() {
+        let mut plan = Self {
+            config_dir,
+            files: Vec::new(),
+            subscriptions: !bundle.subscriptions.is_empty(),
+            local_profiles: Vec::new(),
+        };
+        let sub_dir = config_dir.join("subscriptions");
+        for entry in &bundle.subscriptions {
+            if entry.directory.is_some()
+                || !safe_entry_filename(&entry.filename)
+                || !entry.filename.ends_with(".json")
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Invalid subscription filename in backup",
+                ));
+            }
+            plan.files
+                .push((sub_dir.join(&entry.filename), entry.content.as_bytes()));
+        }
         let local_dir = config_dir.join("local-profiles");
-        ensure_profile_directory(&local_dir)?;
         for entry in &bundle.local_profiles {
             if !safe_profile_filename(&entry.filename) {
-                continue;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Invalid local profile filename in backup",
+                ));
             }
-            let target = match &entry.directory {
+            let path = match &entry.directory {
                 None => local_dir.join(&entry.filename),
                 Some(directory) if is_managed_profile_dir(directory) => {
-                    let directory = local_dir.join(directory);
-                    ensure_profile_directory(&directory)?;
-                    directory.join(&entry.filename)
+                    local_dir.join(directory).join(&entry.filename)
                 }
-                Some(_) => continue,
+                Some(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Invalid local profile directory in backup",
+                    ));
+                }
             };
-            write_file_atomic(&target, entry.content.as_bytes())?;
-            restored_local_profiles.push(target);
+            plan.files.push((path.clone(), entry.content.as_bytes()));
+            plan.local_profiles.push(path);
         }
+        let mut seen = std::collections::HashSet::new();
+        for (path, _) in &plan.files {
+            // Treat differently cased spellings of a filename as ambiguous on
+            // case-insensitive filesystems as well.
+            let key = path.strip_prefix(config_dir).expect("planned restore path");
+            if !seen.insert(key.to_string_lossy().to_lowercase()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Duplicate file in backup",
+                ));
+            }
+        }
+        Ok(plan)
     }
-    Ok(restored_local_profiles)
+
+    pub fn local_profiles(&self) -> &[PathBuf] {
+        &self.local_profiles
+    }
+
+    /// Publish the staged profiles, then the prepared preferences. Restore
+    /// originals (or remove newly created records) if any step reports failure.
+    pub fn commit(self, publish_preferences: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        fs::create_dir_all(self.config_dir)?;
+        let _subscription_guard = if self.subscriptions {
+            let dir = self.config_dir.join("subscriptions");
+            ensure_profile_directory(&dir)?;
+            Some(crate::subscription_store::SubscriptionStore::new(dir).write_guard()?)
+        } else {
+            None
+        };
+        if !self.local_profiles.is_empty() {
+            let base = self.config_dir.join("local-profiles");
+            ensure_profile_directory(&base)?;
+            for path in &self.local_profiles {
+                let parent = path.parent().expect("planned profile directory");
+                if parent != base {
+                    ensure_profile_directory(parent)?;
+                }
+            }
+        }
+        let staged = self
+            .files
+            .into_iter()
+            .map(|(path, content)| StagedRestore::prepare(path, content))
+            .collect::<io::Result<Vec<_>>>()?;
+        let mut published = Vec::new();
+        let result = (|| {
+            for file in staged {
+                file.replacement
+                    .persist(&file.path)
+                    .map_err(|err| err.error)?;
+                published.push((file.path, file.original));
+            }
+            publish_preferences()
+        })();
+        if let Err(error) = result {
+            let mut rollback_error = None;
+            for (path, original) in published.into_iter().rev() {
+                let restored = match original {
+                    Some(file) => file.persist(&path).map(|_| ()).map_err(|err| {
+                        let reason = err.error;
+                        match err.file.keep() {
+                            Ok((_, saved)) => io::Error::other(format!(
+                                "{reason}. Previous file retained at {}",
+                                saved.display()
+                            )),
+                            Err(keep_error) => io::Error::other(format!(
+                                "{reason}. Could not retain previous file: {keep_error}"
+                            )),
+                        }
+                    }),
+                    None => fs::remove_file(path),
+                };
+                if let Err(err) = restored {
+                    rollback_error.get_or_insert(err);
+                }
+            }
+            if let Some(rollback_error) = rollback_error {
+                return Err(io::Error::other(format!(
+                    "{error}. Backup rollback failed: {rollback_error}"
+                )));
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+struct StagedRestore {
+    path: PathBuf,
+    replacement: tempfile::NamedTempFile,
+    original: Option<tempfile::NamedTempFile>,
+}
+
+impl StagedRestore {
+    fn prepare(path: PathBuf, content: &[u8]) -> io::Result<Self> {
+        let dir = path.parent().expect("planned restore directory");
+        let original = match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                let mut copy = tempfile::NamedTempFile::new_in(dir)?;
+                io::copy(&mut fs::File::open(&path)?, &mut copy)?;
+                copy.as_file().sync_all()?;
+                Some(copy)
+            }
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Refusing to replace a non-file during backup restore",
+                ));
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(err) => return Err(err),
+        };
+        let mut replacement = tempfile::NamedTempFile::new_in(dir)?;
+        io::Write::write_all(&mut replacement, content)?;
+        replacement.as_file().sync_all()?;
+        Ok(Self {
+            path,
+            replacement,
+            original,
+        })
+    }
 }
 
 fn ensure_profile_directory(path: &Path) -> io::Result<()> {
@@ -360,50 +504,44 @@ pub fn read_local_backup(config_dir: &Path, filename: &str) -> io::Result<Backup
 }
 
 pub fn restore_bundle(config_dir: &Path, bundle: &BackupBundle) -> io::Result<()> {
-    fs::create_dir_all(config_dir)?;
-    let restored_locals = restore_bundle_files(config_dir, bundle)?;
-    if let Some(incoming) = bundle.preferences.as_object() {
-        let prefs_path = config_dir.join("preferences.json");
-        let mut merged = if prefs_path.is_file() {
-            fs::read_to_string(&prefs_path)
-                .ok()
-                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                .and_then(|v| v.as_object().cloned())
-                .unwrap_or_default()
-        } else {
-            serde_json::Map::new()
-        };
-        for (k, v) in incoming {
-            if matches!(
-                k.as_str(),
-                "engine" | "profile" | "profiles" | "profile_order"
-            ) {
-                continue;
-            }
-            merged.insert(k.clone(), v.clone());
+    let plan = RestorePlan::prepare(config_dir, bundle)?;
+    let prefs_path = config_dir.join("preferences.json");
+    let mut merged = match fs::read(&prefs_path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(err) => return Err(err),
+    };
+    for (k, v) in bundle
+        .preferences
+        .as_object()
+        .expect("validated backup preferences")
+    {
+        if matches!(
+            k.as_str(),
+            "engine" | "profile" | "profiles" | "profile_order" | "webdav"
+        ) {
+            continue;
         }
-        if !restored_locals.is_empty() {
-            let mut profiles = merged
-                .get("profiles")
-                .and_then(serde_json::Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            for path in restored_locals {
-                if let Ok(abs) = std::path::absolute(&path) {
-                    let s = serde_json::Value::String(abs.to_string_lossy().into_owned());
-                    if !profiles.contains(&s) {
-                        profiles.push(s);
-                    }
-                }
-            }
-            merged.insert("profiles".into(), serde_json::Value::Array(profiles));
-        }
-        let mut encoded = serde_json::to_vec_pretty(&serde_json::Value::Object(merged))
-            .map_err(io::Error::other)?;
-        encoded.push(b'\n');
-        write_file_atomic(&prefs_path, &encoded)?;
+        merged.insert(k.clone(), v.clone());
     }
-    Ok(())
+    if !plan.local_profiles().is_empty() {
+        let mut profiles = merged
+            .get("profiles")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for path in plan.local_profiles() {
+            let abs = std::path::absolute(path)?;
+            let value = serde_json::Value::String(abs.to_string_lossy().into_owned());
+            if !profiles.contains(&value) {
+                profiles.push(value);
+            }
+        }
+        merged.insert("profiles".into(), serde_json::Value::Array(profiles));
+    }
+    let mut encoded = serde_json::to_vec_pretty(&merged).map_err(io::Error::other)?;
+    encoded.push(b'\n');
+    plan.commit(|| write_file_atomic(&prefs_path, &encoded))
 }
 
 pub fn backups_dir(config_dir: &Path) -> PathBuf {
@@ -873,6 +1011,34 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[test]
+    fn failed_preference_publish_rolls_back_replaced_and_new_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub_dir = dir.path().join("subscriptions");
+        fs::create_dir(&sub_dir).unwrap();
+        let existing = sub_dir.join("old.json");
+        fs::write(&existing, "previous record").unwrap();
+        let mut bundle = build_bundle(dir.path()).unwrap();
+        bundle.subscriptions[0].content = "restored record".into();
+        bundle.subscriptions.push(BackupFileEntry {
+            filename: "new.json".into(),
+            content: "new record".into(),
+            directory: None,
+        });
+
+        let plan = RestorePlan::prepare(dir.path(), &bundle).unwrap();
+        let err = plan
+            .commit(|| {
+                assert_eq!(fs::read_to_string(&existing).unwrap(), "restored record");
+                assert!(sub_dir.join("new.json").exists());
+                Err(io::Error::other("fixture preference save failed"))
+            })
+            .unwrap_err();
+        assert_eq!(err.to_string(), "fixture preference save failed");
+        assert_eq!(fs::read_to_string(existing).unwrap(), "previous record");
+        assert!(!sub_dir.join("new.json").exists());
     }
 
     #[test]
