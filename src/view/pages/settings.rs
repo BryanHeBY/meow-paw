@@ -1,20 +1,9 @@
 use super::super::*;
-use crate::preferences::LanguagePreference;
+use crate::preferences::{LanguagePreference, ProxyShell};
 use crate::view::settings_search::{self, SettingTarget};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use meow_paw::i18n::system_locale;
 use std::path::Path;
-
-pub(in crate::view) fn proxy_env_command(port: u16) -> String {
-    if cfg!(windows) {
-        format!(
-            "set http_proxy=http://127.0.0.1:{port} && set https_proxy=http://127.0.0.1:{port} && set all_proxy=socks5://127.0.0.1:{port}"
-        )
-    } else {
-        format!(
-            "export http_proxy=http://127.0.0.1:{port} https_proxy=http://127.0.0.1:{port} all_proxy=socks5://127.0.0.1:{port}"
-        )
-    }
-}
 
 pub(in crate::view) fn open_directory_in_file_manager(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)?;
@@ -66,7 +55,77 @@ const START_PAGE_CHOICES: [(&str, Message); 8] = [
     ("settings", Message::Settings),
 ];
 
+fn settings_choice<T: Copy + Eq + 'static>(
+    id: &'static str,
+    label: &'static str,
+    selected: T,
+    choices: Vec<(T, &'static str)>,
+    save: fn(&mut Preferences, T) -> std::io::Result<()>,
+    paw: &Paw,
+    cx: &Context<Paw>,
+) -> impl IntoElement {
+    let selected_label = choices
+        .iter()
+        .find(|(value, _)| *value == selected)
+        .map_or(choices[0].1, |(_, title)| *title);
+    let palette = paw.content_palette();
+    let locale = paw.locale;
+    let owner = cx.weak_entity();
+    Button::new(id)
+        .small()
+        .w(px(130.))
+        .h(px(30.))
+        .accessibility_label(format!("{label}: {selected_label}"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .gap_2()
+                .child(selected_label)
+                .child(line_icon("icons/chevron-down.svg", palette.muted, 13.)),
+        )
+        .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+            choices.iter().fold(menu, |menu, &(value, title)| {
+                let owner = owner.clone();
+                menu.item(
+                    PopupMenuItem::new(title)
+                        .checked(value == selected)
+                        .on_click(move |_, window, cx| {
+                            let _ = owner.update(cx, |paw, cx| {
+                                if save(&mut paw.preferences, value).is_err() {
+                                    notice::report(
+                                        id,
+                                        locale,
+                                        Err(Message::SettingsSaveFailed),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                                cx.notify();
+                            });
+                        }),
+                )
+            })
+        })
+}
+
 impl Paw {
+    pub(in crate::view) fn proxy_env_command(&self) -> String {
+        let port = self.state().1.unwrap_or_else(|| {
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            {
+                self.preferences.mixed_port()
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+            {
+                meow_paw::engine::session::DEFAULT_MIXED_PORT
+            }
+        });
+        self.preferences.proxy_shell().command(port)
+    }
+
     pub(in crate::view) fn apply_language(
         &mut self,
         choice: LanguagePreference,
@@ -89,8 +148,16 @@ impl Paw {
         if let Some(tray) = cx.try_global::<crate::tray::SettingsSignals>() {
             tray.0.set_locale(next_locale);
         }
+        if let Some(input) = &self.subscription_url {
+            input.update(cx, |input, cx| {
+                input.set_placeholder(next_locale.message(Message::SubscriptionUrl), window, cx);
+            });
+        }
         self.settings_query.update(cx, |input, cx| {
             input.set_placeholder(next_locale.message(Message::SearchSettings), window, cx);
+        });
+        self.profile_filter.update(cx, |input, cx| {
+            input.set_placeholder(next_locale.message(Message::ProfileNameFilter), window, cx);
         });
         let filter_label = next_locale.message(Message::Filter);
         self.rule_filter.update(cx, |input, cx| {
@@ -169,12 +236,7 @@ impl Paw {
         let result = match (url_valid, parsed_timeout) {
             (true, Some(timeout)) => {
                 let url_opt = (!url_trimmed.is_empty()).then_some(url_trimmed);
-                if self.preferences.set_default_probe_url(url_opt).is_ok()
-                    && self
-                        .preferences
-                        .set_default_probe_timeout_ms(Some(timeout))
-                        .is_ok()
-                {
+                if self.preferences.set_default_probe(url_opt, timeout).is_ok() {
                     let effective = self
                         .preferences
                         .default_probe_url()
@@ -187,6 +249,7 @@ impl Paw {
                     if let Some(desktop) = &self.desktop {
                         desktop.set_probe_timeout_ms(timeout);
                     }
+                    window.close_dialog(cx);
                     Ok(Message::DefaultProbeSaved)
                 } else {
                     Err(Message::DefaultProbeInvalid)
@@ -194,13 +257,7 @@ impl Paw {
             }
             _ => Err(Message::DefaultProbeInvalid),
         };
-        self.default_probe_notice = Some(notice::report(
-            "save-default-probe",
-            self.locale,
-            result,
-            window,
-            cx,
-        ));
+        notice::report("save-default-probe", self.locale, result, window, cx);
         cx.notify();
     }
 
@@ -212,79 +269,121 @@ impl Paw {
     ) {
         self.settings_highlight = Some(target);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        if target != SettingTarget::MixedProxyPort {
+        {
             self.settings_port_shortcut = false;
         }
-        let query = self.settings_query.read(cx).value();
-        let visible = settings_search::Visibility::from_query(self.locale, &query);
-        let wide = window.viewport_size().width >= px(960.);
-        let left_has_any = visible.system || visible.engine;
-        let right_has_any = visible.basic || visible.advanced;
-        let two_column = left_has_any && right_has_any && wide;
-        let section_offset: f32 = match target.section() {
-            settings_search::SettingSection::System => 0.,
-            settings_search::SettingSection::Engine => {
-                if visible.system && !self.settings_port_shortcut {
-                    320.
-                } else {
-                    0.
-                }
-            }
-            settings_search::SettingSection::Basic => {
-                if two_column {
-                    0.
-                } else {
-                    let mut y = 0.;
-                    if visible.system {
-                        y += 320.;
-                    }
-                    if visible.engine {
-                        y += 340.;
-                    }
-                    y
-                }
-            }
-            settings_search::SettingSection::Advanced => {
-                if two_column {
-                    if visible.basic { 440. } else { 0. }
-                } else {
-                    let mut y = 0.;
-                    if visible.system {
-                        y += 320.;
-                    }
-                    if visible.engine {
-                        y += 340.;
-                    }
-                    if visible.basic {
-                        y += 440.;
-                    }
-                    y
-                }
-            }
+
+        let anchor_target = if target == SettingTarget::DefaultProbeTimeout {
+            SettingTarget::DefaultProbe
+        } else {
+            target
         };
-        self.body_scroll[Page::Settings as usize].set_offset(point(px(0.), px(-section_offset)));
+        if let Some(anchor) = self.settings_anchors.get(&anchor_target) {
+            anchor.scroll_to(window, cx);
+        }
         match target {
             SettingTarget::MixedProxyPort => {
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                {
-                    self.settings_port_shortcut = true;
-                    self.mixed_port_input.focus_handle(cx).focus(window, cx);
-                }
+                self.mixed_port_input.focus_handle(cx).focus(window, cx);
             }
-            SettingTarget::DefaultProbe => {
-                self.default_probe_url_input
-                    .focus_handle(cx)
-                    .focus(window, cx);
+            SettingTarget::DefaultProbe | SettingTarget::DefaultProbeTimeout => {
+                self.open_default_probe_dialog(
+                    target == SettingTarget::DefaultProbeTimeout,
+                    window,
+                    cx,
+                );
             }
-            SettingTarget::Language => {
-                self.language_choice_focus[0].focus(window, cx);
+            SettingTarget::Dns => self.open_dns_merge_dialog(window, cx),
+            SettingTarget::NetworkAdvanced => self.open_network_advanced_dialog(window, cx),
+            SettingTarget::BackupAndRestore if self.preferences.config_dir().is_some() => {
+                self.open_backup_dialog(window, cx);
             }
-            SettingTarget::EngineExecutable => {
+            SettingTarget::Language => self.language_choice_focus[0].focus(window, cx),
+            SettingTarget::EngineExecutable if self.can_change_binary() => {
                 self.engine_browse_focus.focus(window, cx);
             }
-            _ => {}
+            _ => self.settings_row_focus.focus(window, cx),
         }
         cx.notify();
+    }
+
+    fn open_default_probe_dialog(
+        &mut self,
+        focus_timeout: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let palette = self.content_palette();
+        let locale = self.locale;
+        let url = self.default_probe_url_input.clone();
+        let timeout = self.default_probe_timeout_input.clone();
+        let current_url = self
+            .preferences
+            .default_probe_url()
+            .unwrap_or(route_controls::DEFAULT_PROBE_URL)
+            .to_owned();
+        let current_timeout = self.preferences.default_probe_timeout_ms().to_string();
+        url.update(cx, |state, cx| state.set_value(current_url, window, cx));
+        timeout.update(cx, |state, cx| state.set_value(current_timeout, window, cx));
+        let focus = if focus_timeout {
+            timeout.focus_handle(cx)
+        } else {
+            url.focus_handle(cx)
+        };
+        let owner = cx.entity();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let owner = owner.clone();
+            dialog::themed(
+                dialog,
+                locale.message(Message::DefaultProbeUrl),
+                px(520.),
+                palette,
+            )
+            .on_ok(|_, _, _| false)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(palette.muted))
+                            .child(locale.message(Message::DefaultProbeUrlDescription)),
+                    )
+                    .child(
+                        Input::new(&url)
+                            .id("default-probe-url")
+                            .aria_label(locale.message(Message::DefaultProbeUrl)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(locale.message(Message::DefaultProbeTimeout))
+                            .child(
+                                div().w(px(120.)).child(
+                                    Input::new(&timeout)
+                                        .id("default-probe-timeout")
+                                        .aria_label(locale.message(Message::DefaultProbeTimeout)),
+                                ),
+                            ),
+                    ),
+            )
+            .footer(
+                semantic_secondary_button(
+                    palette,
+                    "save-default-probe",
+                    locale.message(Message::DefaultProbeSave),
+                )
+                .on_click(move |_, window, cx| {
+                    owner.update(cx, |paw, cx| paw.save_default_probe_settings(window, cx))
+                }),
+            )
+        });
+        window.on_next_frame(move |window, cx| focus.focus(window, cx));
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -349,25 +448,24 @@ impl Paw {
         let palette = self.content_palette();
         let highlight = self.settings_highlight;
         let highlight_wrap = |target: SettingTarget, inner: Div| -> Div {
-            if highlight == Some(target) {
-                inner
-                    .mx_2()
-                    .px_2()
-                    .rounded_lg()
-                    .bg(rgb(palette.accent_fill))
-                    .border_1()
-                    .border_color(rgb(palette.accent))
-            } else {
-                inner
-            }
+            let selected = highlight == Some(target)
+                || target == SettingTarget::DefaultProbe
+                    && highlight == Some(SettingTarget::DefaultProbeTimeout);
+            div().child(
+                div()
+                    .id(("settings-target", target as usize))
+                    .test_support()
+                    .anchor_scroll(self.settings_anchors.get(&target).cloned())
+                    .when(selected, |row| {
+                        row.track_focus(&self.settings_row_focus)
+                            .rounded_md()
+                            .bg(rgb(palette.accent_fill))
+                    })
+                    .child(inner),
+            )
         };
 
         let (phase, port) = self.state();
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        let effective_port = port.unwrap_or_else(|| self.preferences.mixed_port());
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-        let effective_port = port.unwrap_or(meow_paw::engine::session::DEFAULT_MIXED_PORT);
-
         // 1. SYSTEM CARD (Keep TunMode + SystemProxy at exact top position for smoke invariants)
         let system = settings_card(
             palette,
@@ -394,19 +492,9 @@ impl Paw {
             windows,
             all(target_os = "macos", feature = "macos-proxy-preview")
         ))]
-        let system = system.child(
-            div()
-                .id("settings-system-proxy")
-                .test_support()
-                .bg(rgb(if highlight == Some(SettingTarget::SystemProxy) {
-                    palette.accent_fill
-                } else {
-                    palette.surface
-                }))
-                .text_color(rgb(palette.text))
-                .child(self.system_proxy_settings(cx)),
-        );
-        let env_cmd = proxy_env_command(effective_port);
+        let system = system.child(div().id("settings-system-proxy").test_support().child(
+            highlight_wrap(SettingTarget::SystemProxy, self.system_proxy_settings(cx)),
+        ));
         let system = system
             .child(highlight_wrap(
                 SettingTarget::LocalListener,
@@ -423,61 +511,70 @@ impl Paw {
             ))
             .child(highlight_wrap(
                 SettingTarget::CopyProxyEnv,
-                form_row_with_detail(
+                settings_value_row(
                     palette,
-                    self.locale.message(Message::CopyProxyEnv),
+                    self.locale.message(Message::ProxyEnvironment),
                     div()
                         .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(self.locale.message(Message::CopyProxyEnvDescription))
-                        .child(
-                            div()
-                                .mt(px(2.))
-                                .px_2()
-                                .py(px(3.))
-                                .rounded_md()
-                                .border_1()
-                                .border_color(rgb(palette.divider))
-                                .bg(rgb(palette.canvas))
-                                .font_family(typography::mono_font(cx))
-                                .text_xs()
-                                .text_color(rgb(palette.text))
-                                .truncate()
-                                .child(env_cmd.clone()),
-                        ),
-                    subscription_button(
-                        "copy-proxy-env",
-                        self.locale.message(Message::CopyProxyEnv),
-                        false,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        notice::copy(
-                            env_cmd.clone(),
-                            this.locale,
-                            Message::ProxyEnvCopied,
-                            window,
+                        .items_center()
+                        .gap_2()
+                        .child(settings_choice(
+                            "proxy-env-shell",
+                            self.locale.message(Message::ProxyEnvironment),
+                            self.preferences.proxy_shell(),
+                            ProxyShell::ALL.map(|shell| (shell, shell.label())).to_vec(),
+                            Preferences::set_proxy_shell,
+                            self,
                             cx,
-                        );
-                    })),
+                        ))
+                        .child(
+                            Button::new("copy-proxy-env")
+                                .small()
+                                .w(px(30.))
+                                .h(px(30.))
+                                .child(line_icon("icons/copy.svg", palette.text, 15.))
+                                .accessibility_label(self.locale.message(Message::CopyProxyEnv))
+                                .tooltip(self.locale.message(Message::CopyProxyEnv))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    notice::copy(
+                                        this.proxy_env_command(),
+                                        this.locale,
+                                        Message::ProxyEnvCopied,
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        ),
                 ),
             ))
             .child(highlight_wrap(
                 SettingTarget::NetworkAdvanced,
-                form_row(
+                settings_value_row(
                     palette,
                     self.locale.message(Message::NetAdvTitle),
-                    self.locale.message(Message::NetAdvDescription),
-                    subscription_button(
+                    semantic_secondary_button(
+                        palette,
                         "settings-open-net-advanced",
                         self.locale.message(Message::NetAdvOpenDialog),
-                        false,
-                        cx,
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_network_advanced_dialog(window, cx);
+                        this.open_network_advanced_dialog(window, cx)
                     })),
+                ),
+            ))
+            .child(highlight_wrap(
+                SettingTarget::Dns,
+                settings_value_row(
+                    palette,
+                    self.locale.message(Message::SettingsDns),
+                    semantic_secondary_button(
+                        palette,
+                        "settings-open-dns",
+                        self.locale.message(Message::NetAdvOpenDialog),
+                    )
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.open_dns_merge_dialog(window, cx)),
+                    ),
                 ),
             ));
 
@@ -621,6 +718,11 @@ impl Paw {
         let port_field = div()
             .id("settings-mixed-port")
             .test_support()
+            .anchor_scroll(
+                self.settings_anchors
+                    .get(&SettingTarget::MixedProxyPort)
+                    .cloned(),
+            )
             .mx_4()
             .py_3()
             .border_t_1()
@@ -735,7 +837,6 @@ impl Paw {
             LanguagePreference::En => "English",
             LanguagePreference::ZhCn => "简体中文",
         };
-        let active_start_page = self.preferences.default_start_page().unwrap_or("home");
         let reduce_motion = self.preferences.reduce_motion();
         let sidebar_collapsed = self.preferences.sidebar_collapsed();
         let basic = settings_card(
@@ -872,140 +973,40 @@ impl Paw {
         })
         .child(highlight_wrap(
             SettingTarget::DefaultStartPage,
-            div()
-                .mx_4()
-                .py_3()
-                .border_t_1()
-                .border_color(rgb(palette.divider))
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(self.locale.message(Message::DefaultStartPage)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(palette.muted))
-                        .child(self.locale.message(Message::DefaultStartPageDescription)),
-                )
-                .child(
-                    div()
-                        .rounded_lg()
-                        .border_1()
-                        .border_color(rgb(palette.divider))
-                        .bg(rgb(palette.canvas))
-                        .p(px(3.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.))
-                        .children(START_PAGE_CHOICES.chunks(4).enumerate().map(
-                            |(row_idx, chunk)| {
-                                div().flex().items_center().gap(px(3.)).children(
-                                    chunk.iter().enumerate().map(|(col_idx, &(key, msg))| {
-                                        let index = row_idx * 4 + col_idx;
-                                        let selected = active_start_page == key;
-                                        segmented_item(
-                                            palette,
-                                            ("start-page-choice", index),
-                                            self.locale.message(msg),
-                                            selected,
-                                            false,
-                                        )
-                                        .flex_1()
-                                        .min_w_0()
-                                        .px_2()
-                                        .on_click(
-                                            cx.listener(move |this, _, window, cx| {
-                                                let target = (key != "home").then_some(key);
-                                                if this
-                                                    .preferences
-                                                    .set_default_start_page(target)
-                                                    .is_err()
-                                                {
-                                                    notice::report(
-                                                        "settings-start-page",
-                                                        this.locale,
-                                                        Err(Message::SettingsSaveFailed),
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }
-                                                cx.notify();
-                                            }),
-                                        )
-                                    }),
-                                )
-                            },
-                        )),
+            settings_value_row(
+                palette,
+                self.locale.message(Message::DefaultStartPage),
+                settings_choice(
+                    "settings-start-page",
+                    self.locale.message(Message::DefaultStartPage),
+                    START_PAGE_CHOICES
+                        .iter()
+                        .find(|(key, _)| Some(*key) == self.preferences.default_start_page())
+                        .map_or("home", |(key, _)| *key),
+                    START_PAGE_CHOICES
+                        .iter()
+                        .map(|&(key, title)| (key, self.locale.message(title)))
+                        .collect(),
+                    |prefs, page| prefs.set_default_start_page((page != "home").then_some(page)),
+                    self,
+                    cx,
                 ),
+            ),
         ))
         .child(highlight_wrap(
             SettingTarget::DefaultProbe,
-            div()
-                .mx_4()
-                .py_3()
-                .border_t_1()
-                .border_color(rgb(palette.divider))
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(self.locale.message(Message::DefaultProbeUrl)),
+            settings_value_row(
+                palette,
+                self.locale.message(Message::DefaultProbeUrl),
+                semantic_secondary_button(
+                    palette,
+                    "settings-open-default-probe",
+                    self.locale.message(Message::NetAdvOpenDialog),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(palette.muted))
-                        .child(self.locale.message(Message::DefaultProbeUrlDescription)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .min_w(px(190.))
-                                .flex_1()
-                                .child(Input::new(&self.default_probe_url_input)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .w(px(76.))
-                                        .child(Input::new(&self.default_probe_timeout_input)),
-                                )
-                                .child(div().text_xs().text_color(rgb(palette.muted)).child("ms")),
-                        )
-                        .child(
-                            subscription_button(
-                                "save-default-probe",
-                                self.locale.message(Message::DefaultProbeSave),
-                                false,
-                                cx,
-                            )
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    this.save_default_probe_settings(window, cx);
-                                },
-                            )),
-                        ),
-                )
-                .when_some(self.default_probe_notice, |row, notice| {
-                    row.child(div().text_xs().child(self.locale.message(notice)))
-                }),
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_default_probe_dialog(false, window, cx)
+                })),
+            ),
         ))
         .child(highlight_wrap(
             SettingTarget::SidebarLayout,
@@ -1392,20 +1393,5 @@ impl Paw {
                         }),
                 )
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::proxy_env_command;
-
-    #[test]
-    fn proxy_env_command_formats_loopback_ports() {
-        let cmd = proxy_env_command(7890);
-        assert!(cmd.contains("http://127.0.0.1:7890"));
-        assert!(cmd.contains("socks5://127.0.0.1:7890"));
-        assert!(cmd.contains("http_proxy="));
-        assert!(cmd.contains("https_proxy="));
-        assert!(cmd.contains("all_proxy="));
     }
 }

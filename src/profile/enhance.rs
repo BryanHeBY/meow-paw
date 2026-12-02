@@ -173,6 +173,8 @@ impl CustomRule {
 pub struct EnhanceConfig {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub global_merge: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub dns_override: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub profile_merges: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -190,6 +192,7 @@ pub struct EnhanceConfig {
 impl EnhanceConfig {
     pub fn is_empty(&self) -> bool {
         self.global_merge.trim().is_empty()
+            && self.dns_override.trim().is_empty()
             && self.profile_merges.values().all(|v| v.trim().is_empty())
             && self.custom_rules.is_empty()
             && self.custom_proxies.is_empty()
@@ -214,6 +217,7 @@ impl EnhanceConfig {
 
     pub fn has_enhancements_for(&self, profile_key: Option<&str>) -> bool {
         !self.global_merge.trim().is_empty()
+            || !self.dns_override.trim().is_empty()
             || profile_key.is_some_and(|k| !self.profile_merge(k).trim().is_empty())
             || self.custom_rules.iter().any(|r| r.enabled)
             || self.custom_proxies.iter().any(|p| p.enabled)
@@ -482,6 +486,16 @@ pub fn apply_enhancements(
                 });
             }
         }
+    }
+
+    if !config.dns_override.trim().is_empty() {
+        let dns = parse_merge_mapping(&config.dns_override).map_err(|message| EnhanceFailure {
+            stage: "DNS overrides",
+            message: message.to_owned(),
+            log: log.clone(),
+        })?;
+        let patch = Map::from_iter([("dns".to_owned(), Value::Object(dns))]);
+        deep_merge(&mut root, patch, &mut merged_keys);
     }
 
     // Stage 2: Per-Profile Merge
@@ -1137,6 +1151,30 @@ fn run_transform_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dns_override_uses_the_existing_merge_order_and_leaves_other_fields_intact() {
+        let base = Profile::parse(
+            "mode: rule\ndns: {enable: false, ipv6: true}\nrules: ['MATCH,DIRECT']\n",
+        )
+        .unwrap();
+        let mut config = EnhanceConfig {
+            global_merge: "dns: {enable: false, enhanced-mode: 'fake-ip'}\n".into(),
+            dns_override: "enable: true\nnameserver: ['1.1.1.1']\n".into(),
+            ..Default::default()
+        };
+        let (result, _) = apply_enhancements(&base, Some("test"), &config, true).unwrap();
+        assert_eq!(result.root()["dns"]["enable"], true);
+        assert_eq!(result.root()["dns"]["ipv6"], true);
+        assert_eq!(result.root()["dns"]["enhanced-mode"], "fake-ip");
+        assert_eq!(result.root()["dns"]["nameserver"][0], "1.1.1.1");
+
+        config.set_profile_merge("test".into(), "dns: {enable: false}\n".into());
+        let (result, _) = apply_enhancements(&base, Some("test"), &config, true).unwrap();
+        assert_eq!(result.root()["dns"]["enable"], false);
+        config.dns_override = "['not a mapping']".into();
+        assert!(apply_enhancements(&base, Some("test"), &config, true).is_err());
+    }
 
     #[test]
     fn global_and_profile_merge_prepend_rules_and_redact_secrets() {

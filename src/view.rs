@@ -58,6 +58,8 @@ mod route_controls;
 mod rule_provider_refresh;
 mod session_affordance;
 mod settings_search;
+#[cfg(all(test, feature = "visual-test", target_os = "linux"))]
+mod settings_ui_tests;
 mod sidebar;
 mod sidebar_layout;
 mod subscription_batch;
@@ -723,9 +725,10 @@ pub struct Paw {
     default_probe_timeout_input: Entity<InputState>,
     _default_probe_url_submit: Subscription,
     _default_probe_timeout_submit: Subscription,
-    default_probe_notice: Option<Message>,
     settings_search_selected: usize,
     settings_highlight: Option<settings_search::SettingTarget>,
+    settings_anchors: HashMap<settings_search::SettingTarget, ScrollAnchor>,
+    settings_row_focus: FocusHandle,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     quit_after_stop: bool,
     #[cfg(any(
@@ -1268,6 +1271,8 @@ pub fn open(
                 Ok(paths) => (paths, None),
                 Err(_) => (Vec::new(), Some(Message::ListSubscriptionsFailed)),
             });
+        let body_scroll: [ScrollHandle; Page::ALL.len()] = Default::default();
+        let settings_anchors = settings_search::anchors(&body_scroll[Page::Settings as usize]);
         let mut paw = Paw {
             dark_preview: false,
             system_appearance: window.appearance(),
@@ -1277,7 +1282,7 @@ pub fn open(
             _page_filter_shortcut: register_page_filter_shortcut(cx.weak_entity(), window, cx),
             page,
             window_visible: true,
-            body_scroll: Default::default(),
+            body_scroll,
             locale,
             profile,
             #[cfg(any(
@@ -1402,9 +1407,10 @@ pub fn open(
             ),
             default_probe_url_input,
             default_probe_timeout_input,
-            default_probe_notice: None,
             settings_search_selected: 0,
             settings_highlight: None,
+            settings_anchors,
+            settings_row_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             quit_after_stop: false,
             #[cfg(any(
@@ -2045,14 +2051,7 @@ impl Paw {
     ) {
         match command {
             crate::tray::TrayCommand::CopyProxyEnv => {
-                let (_, port) = self.state();
-                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                let effective_port = port.unwrap_or_else(|| self.preferences.mixed_port());
-                #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-                let effective_port = port.unwrap_or(meow_paw::engine::session::DEFAULT_MIXED_PORT);
-                cx.write_to_clipboard(ClipboardItem::new_string(
-                    pages::settings::proxy_env_command(effective_port),
-                ));
+                cx.write_to_clipboard(ClipboardItem::new_string(self.proxy_env_command()));
             }
             crate::tray::TrayCommand::OpenConfigDir => {
                 if let Some(dir) = self.preferences.config_dir() {
@@ -2945,57 +2944,61 @@ impl Paw {
         };
         let action = self.settings_proxy_action();
         let detail = actionable_proxy_error(state, self.snapshot.system_proxy_error.as_deref());
-        div()
-            .mx_4()
-            .py_3()
-            .border_t_1()
-            .border_color(rgb(palette.line))
+        let compact_status = match state {
+            ProxyState::Unavailable => Message::Unavailable,
+            _ => status,
+        };
+        let control = div()
             .flex()
-            .flex_col()
+            .items_center()
             .gap_2()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(self.locale.message(Message::SystemProxy)),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(palette.muted))
-                    .child(self.locale.message(Message::SystemProxyHelp)),
-            )
-            .child(div().text_sm().child(self.locale.message(status)))
+            .child(compact_chip(
+                self.locale.message(compact_status),
+                if matches!(state, ProxyState::On(_)) {
+                    palette.good
+                } else {
+                    palette.muted
+                },
+                if matches!(state, ProxyState::On(_)) {
+                    palette.good_fill
+                } else {
+                    palette.canvas
+                },
+            ))
+            .when_some(action, |row, action| {
+                row.child(
+                    subscription_button(
+                        "managed-system-proxy-action",
+                        self.locale.message(action.message()),
+                        false,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dispatch_system_proxy(action, Page::Settings, cx);
+                    })),
+                )
+            });
+        let help = div()
+            .child(self.locale.message(Message::SystemProxyHelp))
+            .when(compact_status != status, |row| {
+                row.child(div().child(self.locale.message(status)))
+            })
             .when_some(
                 match state {
                     ProxyState::On(port) => Some(port),
                     _ => None,
                 },
-                |row, port| row.child(div().text_xs().child(format!("127.0.0.1:{port}"))),
+                |row, port| row.child(div().child(format!("127.0.0.1:{port}"))),
             )
-            .when_some(action, |row, action| {
-                row.child(
-                    div().child(
-                        subscription_button(
-                            "managed-system-proxy-action",
-                            self.locale.message(action.message()),
-                            false,
-                            cx,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.dispatch_system_proxy(action, Page::Settings, cx);
-                        })),
-                    ),
-                )
-            })
             .when_some(detail, |row, error| {
-                row.child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(palette.error))
-                        .child(error.to_owned()),
-                )
-            })
+                row.child(div().text_color(rgb(palette.error)).child(error.to_owned()))
+            });
+        form_row_with_detail(
+            palette,
+            self.locale.message(Message::SystemProxy),
+            help,
+            control,
+        )
     }
 
     fn can_change_binary(&self) -> bool {
@@ -3718,8 +3721,8 @@ fn compact_chip(label: impl Into<SharedString>, foreground: u32, background: u32
 fn settings_card(palette: Palette, title: &'static str, icon: &'static str) -> Div {
     card_surface(palette).child(
         div()
-            .px_4()
-            .py_3()
+            .px_3()
+            .py_2()
             .flex()
             .items_center()
             .gap_2()
@@ -3730,7 +3733,7 @@ fn settings_card(palette: Palette, title: &'static str, icon: &'static str) -> D
 
 fn settings_value_row(palette: Palette, label: &'static str, value: impl IntoElement) -> Div {
     div()
-        .mx_4()
+        .mx_3()
         .min_h(px(42.))
         .py_2()
         .border_t_1()
@@ -3765,9 +3768,9 @@ fn form_row_with_detail(
     control: impl IntoElement,
 ) -> Div {
     div()
-        .mx_4()
-        .min_h(px(60.))
-        .py_3()
+        .mx_3()
+        .min_h(px(44.))
+        .py_1()
         .border_t_1()
         .border_color(rgb(palette.divider))
         .flex()
@@ -3781,7 +3784,6 @@ fn form_row_with_detail(
                 .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
                 .child(
                     div()
-                        .mt_1()
                         .text_xs()
                         .text_color(rgb(palette.muted))
                         .child(detail),

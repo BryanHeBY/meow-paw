@@ -4,6 +4,8 @@ mod home;
 pub(crate) use home::{HomeCards, HomeRouteSort, HomeTrafficRange};
 mod navigation;
 pub(crate) use navigation::PageMove;
+mod proxy_env;
+pub(crate) use proxy_env::ProxyShell;
 mod proxy_groups;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) use proxy_groups::ProxyOrder;
@@ -73,6 +75,8 @@ struct Selections {
     reduce_motion: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     mixed_port: Option<std::num::NonZeroU16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proxy_shell: Option<ProxyShell>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     sidebar_collapsed: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -235,6 +239,17 @@ impl Preferences {
     pub fn save_mixed_port(&mut self, port: std::num::NonZeroU16) -> io::Result<()> {
         self.persist(|next| {
             next.mixed_port = Some(port);
+            Ok(())
+        })
+    }
+
+    pub(crate) fn proxy_shell(&self) -> ProxyShell {
+        self.selected.proxy_shell.unwrap_or_default()
+    }
+
+    pub(crate) fn set_proxy_shell(&mut self, shell: ProxyShell) -> io::Result<()> {
+        self.persist(|next| {
+            next.proxy_shell = Some(shell);
             Ok(())
         })
     }
@@ -409,18 +424,25 @@ impl Preferences {
         self.selected.default_probe_url.as_deref()
     }
 
-    pub fn set_default_probe_url(&mut self, url: Option<&str>) -> io::Result<()> {
-        let value = match url.map(str::trim).filter(|raw| !raw.is_empty()) {
+    pub(crate) fn set_default_probe(
+        &mut self,
+        url: Option<&str>,
+        timeout_ms: u32,
+    ) -> io::Result<()> {
+        let url = match url.map(str::trim).filter(|raw| !raw.is_empty()) {
             None => None,
-            Some(raw) => {
-                let parsed = meow_paw::app::parse_probe_url(raw).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::InvalidInput, "Invalid probe URL")
-                })?;
-                Some(parsed.to_string())
-            }
+            Some(raw) => Some(
+                meow_paw::app::parse_probe_url(raw)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid probe URL"))?
+                    .to_string(),
+            ),
         };
+        if !(500..=15_000).contains(&timeout_ms) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid probe timeout"));
+        }
         self.persist(|next| {
-            next.default_probe_url = value;
+            next.default_probe_url = url;
+            next.default_probe_timeout_ms = (timeout_ms != 5000).then_some(timeout_ms);
             Ok(())
         })
     }
@@ -430,23 +452,6 @@ impl Preferences {
             .default_probe_timeout_ms
             .unwrap_or(5000)
             .clamp(500, 15_000)
-    }
-
-    pub fn set_default_probe_timeout_ms(&mut self, ms: Option<u32>) -> io::Result<()> {
-        let value = match ms {
-            None | Some(5000) => None,
-            Some(v) if (500..=15_000).contains(&v) => Some(v),
-            Some(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Timeout must be between 500 and 15000 ms",
-                ));
-            }
-        };
-        self.persist(|next| {
-            next.default_probe_timeout_ms = value;
-            Ok(())
-        })
     }
 
     pub fn unlock_media_results(&self) -> &[meow_paw::unlock::MediaResult] {

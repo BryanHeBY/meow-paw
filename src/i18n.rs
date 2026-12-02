@@ -107,6 +107,9 @@ pub enum Message {
     SettingsAdvanced,
     CopyProxyEnv,
     CopyProxyEnvDescription,
+    ProxyEnvironment,
+    SettingsDns,
+    SettingsDnsHint,
     ProxyEnvCopied,
     OpenConfigDir,
     OpenConfigDirDescription,
@@ -953,6 +956,9 @@ fn english(key: Message) -> &'static str {
         Message::SettingsBasic => "Basic",
         Message::SettingsAdvanced => "Advanced",
         Message::CopyProxyEnv => "Copy proxy env",
+        Message::ProxyEnvironment => "Proxy environment",
+        Message::SettingsDns => "DNS overrides",
+        Message::SettingsDnsHint => "Enter the DNS settings as a YAML mapping, such as enable or nameserver. Per-profile overrides take precedence.",
         Message::CopyProxyEnvDescription => {
             "Copy terminal export commands for the local mixed proxy."
         }
@@ -1739,6 +1745,9 @@ fn chinese(key: Message) -> &'static str {
         Message::SettingsBasic => "基础",
         Message::SettingsAdvanced => "进阶",
         Message::CopyProxyEnv => "复制代理环境变量",
+        Message::ProxyEnvironment => "代理环境变量",
+        Message::SettingsDns => "DNS 覆盖",
+        Message::SettingsDnsHint => "输入 YAML 格式的 DNS 设置，例如 enable 或 nameserver。单个配置的覆盖项优先。",
         Message::CopyProxyEnvDescription => "复制本地混合代理的终端环境变量命令。",
         Message::ProxyEnvCopied => "已复制代理环境变量命令。",
         Message::OpenConfigDir => "打开配置目录",

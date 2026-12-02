@@ -15,6 +15,7 @@ use meow_paw::profile::{
 #[derive(Clone)]
 pub(super) enum MergeEditorTarget {
     Global,
+    Dns,
     Profile(String, String),
     Script,
 }
@@ -32,6 +33,7 @@ impl MergeEditorPanel {
         let text = self.textarea.read(cx).value().to_string();
         match &self.target {
             MergeEditorTarget::Global => config.global_merge = text,
+            MergeEditorTarget::Dns => config.dns_override = text,
             MergeEditorTarget::Profile(key, _) => config.set_profile_merge(key.clone(), text),
             MergeEditorTarget::Script => config.script = text,
         }
@@ -42,7 +44,7 @@ impl MergeEditorPanel {
         let config = self.draft_config(cx);
         let profile_path = match &self.target {
             MergeEditorTarget::Profile(p, _) => Some(PathBuf::from(p)),
-            MergeEditorTarget::Global | MergeEditorTarget::Script => {
+            MergeEditorTarget::Global | MergeEditorTarget::Dns | MergeEditorTarget::Script => {
                 self.owner.read(cx).profile.clone()
             }
         };
@@ -165,8 +167,10 @@ impl Render for MergeEditorPanel {
             ),
         };
 
+        let editing_dns = matches!(self.target, MergeEditorTarget::Dns);
         let hint = match self.target {
             MergeEditorTarget::Script => locale.message(Message::EnhanceScriptHint),
+            MergeEditorTarget::Dns => locale.message(Message::SettingsDnsHint),
             MergeEditorTarget::Global | MergeEditorTarget::Profile(_, _) => {
                 locale.message(Message::EnhanceMergeHint)
             }
@@ -178,10 +182,15 @@ impl Render for MergeEditorPanel {
             .gap_3()
             .child(div().text_xs().text_color(rgb(palette.muted)).child(hint))
             .child(
-                Textarea::new(&self.textarea)
-                    .h(px(200.))
-                    .font_family(typography::mono_font(cx))
-                    .text_xs(),
+                div().id("enhance-text-editor").test_support().child(
+                    Textarea::new(&self.textarea)
+                        .when(editing_dns, |input| {
+                            input.aria_label(locale.message(Message::SettingsDns))
+                        })
+                        .h(px(200.))
+                        .font_family(typography::mono_font(cx))
+                        .text_xs(),
+                ),
             )
             .child(
                 div()
@@ -788,6 +797,10 @@ impl Paw {
         self.open_enhance_text_dialog(target, window, cx);
     }
 
+    pub(super) fn open_dns_merge_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_enhance_text_dialog(MergeEditorTarget::Dns, window, cx);
+    }
+
     pub(super) fn open_script_editor_dialog(
         &mut self,
         window: &mut Window,
@@ -807,6 +820,7 @@ impl Paw {
         let owner = cx.entity();
         let initial_text = match &target {
             MergeEditorTarget::Global => self.preferences.enhance_config().global_merge.clone(),
+            MergeEditorTarget::Dns => self.preferences.enhance_config().dns_override.clone(),
             MergeEditorTarget::Profile(key, _) => self
                 .preferences
                 .enhance_config()
@@ -816,12 +830,15 @@ impl Paw {
         };
         let title = match &target {
             MergeEditorTarget::Global => locale.message(Message::EnhanceGlobalMerge).to_owned(),
+            MergeEditorTarget::Dns => locale.message(Message::SettingsDns).to_owned(),
             MergeEditorTarget::Profile(_, name) => {
                 format!("{}: {name}", locale.message(Message::EnhanceProfileMerge))
             }
             MergeEditorTarget::Script => locale.message(Message::EnhanceScriptEditor).to_owned(),
         };
+        let focus_dns = matches!(target, MergeEditorTarget::Dns);
         let textarea = cx.new(|cx| TextareaState::new(window, cx).default_value(initial_text));
+        let editor_focus = textarea.focus_handle(cx);
         let panel = cx.new(|_| MergeEditorPanel {
             owner,
             target,
@@ -831,6 +848,9 @@ impl Paw {
         window.open_dialog(cx, move |dialog, _, _| {
             dialog::themed(dialog, title.clone(), px(640.), palette).child(panel.clone())
         });
+        if focus_dns {
+            window.on_next_frame(move |window, cx| editor_focus.focus(window, cx));
+        }
     }
 
     pub(super) fn open_rules_editor_dialog(

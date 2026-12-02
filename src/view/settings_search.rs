@@ -1,5 +1,7 @@
-//! Settings search filters sections and resolves direct jump targets.
+//! Settings search matches individual controls and records their layout anchors.
+use gpui_kit::{ScrollAnchor, ScrollHandle};
 use meow_paw::i18n::{Locale, Message};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingSection {
@@ -21,13 +23,14 @@ impl SettingSection {
 }
 
 #[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum SettingTarget {
     TunMode,
     SystemProxy,
     LocalListener,
     CopyProxyEnv,
     NetworkAdvanced,
+    Dns,
     EngineSession,
     EngineExecutable,
     MixedProxyPort,
@@ -37,6 +40,7 @@ pub(super) enum SettingTarget {
     ReduceMotion,
     DefaultStartPage,
     DefaultProbe,
+    DefaultProbeTimeout,
     SidebarLayout,
     BackupAndRestore,
     Autostart,
@@ -46,36 +50,6 @@ pub(super) enum SettingTarget {
     TrayBehavior,
     ApplicationVersion,
     QuitApplication,
-}
-
-impl SettingTarget {
-    pub(super) fn section(self) -> SettingSection {
-        match self {
-            Self::TunMode
-            | Self::SystemProxy
-            | Self::LocalListener
-            | Self::CopyProxyEnv
-            | Self::NetworkAdvanced => SettingSection::System,
-            Self::EngineSession
-            | Self::EngineExecutable
-            | Self::MixedProxyPort
-            | Self::OpenConfigDir => SettingSection::Engine,
-            Self::Language
-            | Self::Theme
-            | Self::ReduceMotion
-            | Self::DefaultStartPage
-            | Self::DefaultProbe
-            | Self::SidebarLayout => SettingSection::Basic,
-            Self::BackupAndRestore
-            | Self::Autostart
-            | Self::SilentStart
-            | Self::LightweightMode
-            | Self::LogFiles
-            | Self::TrayBehavior
-            | Self::ApplicationVersion
-            | Self::QuitApplication => SettingSection::Advanced,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,7 +115,7 @@ const CATALOG: &[CatalogEntry] = &[
             Message::CopyProxyEnv,
             Message::CopyProxyEnvDescription,
         ],
-        aliases: "env export http_proxy https_proxy all_proxy shell terminal 环境变量 终端 命令 复制",
+        aliases: "env export http_proxy https_proxy all_proxy shell terminal bash fish nushell cmd powershell 环境变量 终端 命令 复制",
     },
     CatalogEntry {
         target: SettingTarget::NetworkAdvanced,
@@ -154,7 +128,14 @@ const CATALOG: &[CatalogEntry] = &[
             Message::NetAdvTabBypassPac,
             Message::NetAdvTabServiceTun,
         ],
-        aliases: "pac bypass guard ipv6 lan service tun systemd configs dns 绕过 局域网 特权服务 守护",
+        aliases: "pac bypass guard ipv6 lan service tun systemd configs 绕过 局域网 特权服务 守护",
+    },
+    CatalogEntry {
+        target: SettingTarget::Dns,
+        section: SettingSection::System,
+        label: Message::SettingsDns,
+        messages: &[Message::SettingsDns],
+        aliases: "dns resolver nameserver fake-ip 域名解析",
     },
     CatalogEntry {
         target: SettingTarget::EngineSession,
@@ -242,13 +223,15 @@ const CATALOG: &[CatalogEntry] = &[
         target: SettingTarget::DefaultProbe,
         section: SettingSection::Basic,
         label: Message::DefaultProbeUrl,
-        messages: &[
-            Message::SettingsBasic,
-            Message::DefaultProbeUrl,
-            Message::DefaultProbeUrlDescription,
-            Message::DefaultProbeTimeout,
-        ],
-        aliases: "probe latency test url timeout ping 204 测速 延迟 超时",
+        messages: &[Message::SettingsBasic, Message::DefaultProbeUrl],
+        aliases: "probe latency test url ping 204 测速 延迟",
+    },
+    CatalogEntry {
+        target: SettingTarget::DefaultProbeTimeout,
+        section: SettingSection::Basic,
+        label: Message::DefaultProbeTimeout,
+        messages: &[Message::DefaultProbeTimeout],
+        aliases: "probe latency test timeout 超时",
     },
     CatalogEntry {
         target: SettingTarget::SidebarLayout,
@@ -344,6 +327,13 @@ const CATALOG: &[CatalogEntry] = &[
     },
 ];
 
+pub(super) fn anchors(scroll: &ScrollHandle) -> HashMap<SettingTarget, ScrollAnchor> {
+    CATALOG
+        .iter()
+        .map(|entry| (entry.target, ScrollAnchor::for_handle(scroll.clone())))
+        .collect()
+}
+
 fn entry_matches(locale: Locale, entry: &CatalogEntry, words: &[&str]) -> bool {
     let mut terms = entry.aliases.to_owned();
     for &message in entry.messages {
@@ -433,6 +423,18 @@ mod tests {
         assert!(Visibility::from_query(Locale::En, "虚拟网卡").system);
         assert!(Visibility::from_query(Locale::ZhCn, "locale").basic);
         assert!(Visibility::from_query(Locale::En, "quit").advanced);
+    }
+
+    #[test]
+    fn dns_and_timeout_have_their_own_targets() {
+        for (query, expected) in [
+            ("DNS", SettingTarget::Dns),
+            ("timeout", SettingTarget::DefaultProbeTimeout),
+        ] {
+            let hits = search_items(Locale::En, query);
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].target, expected);
+        }
     }
 
     #[test]
