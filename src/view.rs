@@ -762,6 +762,10 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     rule_set_refresh_queue: std::collections::VecDeque<String>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    rule_set_refresh_epoch: Option<u64>,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    rule_set_refresh_batch: Option<(usize, usize, usize, usize)>,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     last_rule_provider_refresh_finished: Option<(u64, String)>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connections_scroll: UniformListScrollHandle,
@@ -1447,6 +1451,10 @@ pub fn open(
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             rule_set_refresh_queue: std::collections::VecDeque::new(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            rule_set_refresh_epoch: None,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            rule_set_refresh_batch: None,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             last_rule_provider_refresh_finished: None,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connections_scroll: UniformListScrollHandle::new(),
@@ -1746,18 +1754,47 @@ impl Paw {
                         self.read_rules();
                     }
                 }
-                if let meow_paw::app::RuleProviderRefresh::Finished(request, outcome) =
-                    &self.snapshot.rule_provider_refresh
+                if self
+                    .rule_set_refresh_epoch
+                    .is_some_and(|e| e != self.snapshot.probe_epoch)
                 {
-                    let key = (self.snapshot.probe_epoch, request.name.clone());
-                    if self.last_rule_provider_refresh_finished.as_ref() != Some(&key) {
-                        let updated =
-                            *outcome == meow_paw::app::RuleProviderRefreshOutcome::Updated;
-                        self.last_rule_provider_refresh_finished = Some(key);
-                        if updated {
-                            self.read_rules();
+                    self.rule_set_refresh_queue.clear();
+                    self.rule_set_refresh_epoch = None;
+                    self.rule_set_refresh_batch = None;
+                }
+                match &self.snapshot.rule_provider_refresh {
+                    meow_paw::app::RuleProviderRefresh::Queued(_)
+                    | meow_paw::app::RuleProviderRefresh::Running(_) => {
+                        // Allow repeated refreshes of the same rule set in one session to reload Rules.
+                        self.last_rule_provider_refresh_finished = None;
+                    }
+                    meow_paw::app::RuleProviderRefresh::Finished(request, outcome) => {
+                        let key = (self.snapshot.probe_epoch, request.name.clone());
+                        if self.last_rule_provider_refresh_finished.as_ref() != Some(&key) {
+                            let updated =
+                                *outcome == meow_paw::app::RuleProviderRefreshOutcome::Updated;
+                            self.last_rule_provider_refresh_finished = Some(key);
+                            if let Some((total, done, ok_count, fail_count)) =
+                                self.rule_set_refresh_batch.as_mut()
+                            {
+                                *done = (*done + 1).min(*total);
+                                if updated {
+                                    *ok_count += 1;
+                                } else {
+                                    *fail_count += 1;
+                                }
+                                if self.rule_set_refresh_queue.is_empty() {
+                                    if *ok_count > 0 {
+                                        self.read_rules();
+                                    }
+                                    self.rule_set_refresh_epoch = None;
+                                }
+                            } else if updated {
+                                self.read_rules();
+                            }
                         }
                     }
+                    meow_paw::app::RuleProviderRefresh::Idle => {}
                 }
                 if !self.rule_set_refresh_queue.is_empty() {
                     self.advance_rule_set_refresh_queue();

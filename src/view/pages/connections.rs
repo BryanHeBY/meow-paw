@@ -57,12 +57,83 @@ fn connection_dest_ip_label(c: &meow_paw::engine::controller::Connection) -> Str
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn parse_rfc3339_utc(raw: &str) -> Option<time::OffsetDateTime> {
+    let bytes = raw.as_bytes();
+    if bytes.len() < 19
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !matches!(bytes[10], b'T' | b't' | b' ')
+    {
+        return None;
+    }
+    let year: i32 = raw.get(0..4)?.parse().ok()?;
+    let month: u8 = raw.get(5..7)?.parse().ok()?;
+    let day: u8 = raw.get(8..10)?.parse().ok()?;
+    let hour: u8 = raw.get(11..13)?.parse().ok()?;
+    let min: u8 = raw.get(14..16)?.parse().ok()?;
+    let sec: u8 = raw.get(17..19)?.parse().ok()?;
+    let month = time::Month::try_from(month).ok()?;
+    let date = time::Date::from_calendar_date(year, month, day).ok()?;
+    let t = time::Time::from_hms(hour, min, sec).ok()?;
+    let rest = &raw[19..];
+    let tz_start = rest.find(['Z', 'z', '+', '-'])?;
+    let tz = &rest[tz_start..];
+    let offset = if tz.starts_with(['Z', 'z']) {
+        time::UtcOffset::UTC
+    } else if tz.len() >= 6 && tz.as_bytes()[3] == b':' {
+        let sign: i8 = if tz.starts_with('-') { -1 } else { 1 };
+        let oh: i8 = tz.get(1..3)?.parse().ok()?;
+        let om: i8 = tz.get(4..6)?.parse().ok()?;
+        time::UtcOffset::from_hms(sign * oh, sign * om, 0).ok()?
+    } else {
+        time::UtcOffset::UTC
+    };
+    Some(time::OffsetDateTime::new_in_offset(date, t, offset))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(in crate::view) fn format_relative_time(raw: &str, locale: Locale) -> String {
+    let trimmed = raw.trim();
+    let Some(parsed) = parse_rfc3339_utc(trimmed) else {
+        return trimmed.to_owned();
+    };
+    let delta = (time::OffsetDateTime::now_utc() - parsed)
+        .whole_seconds()
+        .max(0);
+    match locale {
+        Locale::ZhCn => {
+            if delta < 60 {
+                format!("{delta}秒前")
+            } else if delta < 3_600 {
+                format!("{}分钟前", delta / 60)
+            } else if delta < 86_400 {
+                format!("{}小时前", delta / 3_600)
+            } else {
+                format!("{}天前", delta / 86_400)
+            }
+        }
+        Locale::En => {
+            if delta < 60 {
+                format!("{delta}s ago")
+            } else if delta < 3_600 {
+                format!("{}m ago", delta / 60)
+            } else if delta < 86_400 {
+                format!("{}h ago", delta / 3_600)
+            } else {
+                format!("{}d ago", delta / 86_400)
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn column_cell_text(
     col: ConnectionColumn,
     c: &meow_paw::engine::controller::Connection,
     destination: &str,
     route: &str,
     rate: Option<meow_paw::app::ConnectionRate>,
+    locale: Locale,
 ) -> (String, Option<u32>, bool) {
     // Returns (text, custom_color_kind: None=text/muted, Some(0)=down, Some(1)=up, right_aligned)
     let fallback = |s: &str| {
@@ -105,7 +176,8 @@ fn column_cell_text(
         ConnectionColumn::Start => (
             c.start
                 .as_deref()
-                .map(fallback)
+                .map(|s| format_relative_time(s, locale))
+                .map(|s| fallback(&s))
                 .unwrap_or_else(|| "—".into()),
             None,
             false,
@@ -126,6 +198,7 @@ impl Render for ColumnsDialog {
         let locale = state.locale;
         let prefs = state.preferences.connection_table().clone();
         let ordered = prefs.ordered_columns();
+        let visible_count = prefs.visible_columns().len();
         let owner = self.owner.clone();
 
         div()
@@ -144,6 +217,7 @@ impl Render for ColumnsDialog {
                 let owner_wide = owner.clone();
                 let label = locale.message(column_message(col));
                 let visible = prefs.is_visible(col);
+                let lock_last_visible = visible && visible_count <= 1;
                 let width = prefs.width(col);
                 let is_first = idx == 0;
                 let is_last = idx + 1 == ConnectionColumn::ALL.len();
@@ -166,7 +240,11 @@ impl Render for ColumnsDialog {
                                 Switch::new(("conn-col-vis", idx))
                                     .accessibility_label(label)
                                     .checked(visible)
+                                    .disabled(lock_last_visible)
                                     .on_click(move |checked, _, cx| {
+                                        if lock_last_visible && !*checked {
+                                            return;
+                                        }
                                         owner_vis.update(cx, |paw, cx| {
                                             let _ = paw.preferences.update_connection_table(|t| {
                                                 t.set_visible(col, *checked);
@@ -451,7 +529,7 @@ impl Paw {
                         semantic_secondary_button(
                             palette,
                             "connections-columns-reset",
-                            locale.message(Message::HomeCardsReset),
+                            locale.message(Message::ConnectionsColumnsReset),
                         )
                         .on_click(move |_, _, cx| {
                             owner.update(cx, |paw, cx| {
@@ -470,7 +548,7 @@ impl Paw {
                         semantic_secondary_button(
                             palette,
                             "connections-columns-close",
-                            locale.message(Message::CloseConnection),
+                            locale.message(Message::CloseDetails),
                         )
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
@@ -486,111 +564,163 @@ impl Paw {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let TableRowData {
-            connection,
-            destination,
-            route,
-            rate,
-            ..
-        } = row;
         let palette = self.content_palette();
         let locale = self.locale;
         let epoch = self.snapshot.probe_epoch;
-        let can_close = !closed
-            && self.desktop.is_some()
-            && self.snapshot.can_close_active_connection(epoch)
-            && !connection.id.is_empty();
-        let conn_id = connection.id.clone();
         let owner = cx.entity();
-        window.open_dialog(cx, move |dialog, window, _| {
-            let body = rich_connection_detail_fields(
-                palette,
-                &connection,
-                &destination,
-                &route,
-                rate,
+        struct LiveConnectionDetail {
+            owner: Entity<Paw>,
+            fallback: TableRowData,
+            closed: bool,
+            epoch: u64,
+        }
+        impl Render for LiveConnectionDetail {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let paw = self.owner.read(cx);
+                let palette = paw.content_palette();
+                let locale = paw.locale;
+                let same_epoch = paw.snapshot.probe_epoch == self.epoch;
+                let live_hit =
+                    (!self.closed && same_epoch && !self.fallback.connection.id.is_empty())
+                        .then(|| {
+                            paw.snapshot
+                                .connections
+                                .as_deref()?
+                                .iter()
+                                .enumerate()
+                                .find_map(|(idx, c)| {
+                                    (c.id == self.fallback.connection.id).then(|| {
+                                        let rate = paw
+                                            .snapshot
+                                            .connection_direction_rates
+                                            .get(idx)
+                                            .copied()
+                                            .flatten();
+                                        (c.clone(), rate)
+                                    })
+                                })
+                        })
+                        .flatten();
+                let (connection, rate, is_closed) = match live_hit {
+                    Some((live_conn, live_rate)) => (live_conn, live_rate, false),
+                    None => (
+                        self.fallback.connection.clone(),
+                        self.fallback.rate,
+                        self.closed || !same_epoch,
+                    ),
+                };
+                let can_close = !is_closed
+                    && same_epoch
+                    && paw.desktop.is_some()
+                    && paw.snapshot.can_close_active_connection(self.epoch)
+                    && !connection.id.is_empty();
+                let body = rich_connection_detail_fields(
+                    palette,
+                    &connection,
+                    &self.fallback.destination,
+                    &self.fallback.route,
+                    rate,
+                    is_closed,
+                    locale,
+                );
+                let conn_for_rule = connection.clone();
+                let conn_id = connection.id.clone();
+                let epoch = self.epoch;
+                let owner_rule = self.owner.clone();
+                let owner_close = self.owner.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .id("connection-detail-modal-body")
+                            .max_h(window.viewport_size().height * 0.55)
+                            .overflow_y_scroll()
+                            .child(body),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                semantic_secondary_button(
+                                    palette,
+                                    "connection-detail-modal-add-rule",
+                                    locale.message(Message::EnhanceAddRuleFromConn),
+                                )
+                                .on_click(move |_, window, cx| {
+                                    let c = conn_for_rule.clone();
+                                    window.close_dialog(cx);
+                                    owner_rule.update(cx, |paw, cx| {
+                                        paw.open_rule_from_connection(&c, window, cx);
+                                    });
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .when(can_close, |footer| {
+                                        footer.child(
+                                            semantic_secondary_button(
+                                                palette,
+                                                "connection-detail-modal-kill",
+                                                locale.message(Message::CloseConnection),
+                                            )
+                                            .on_click(
+                                                move |_, window, cx| {
+                                                    owner_close.update(cx, |paw, cx| {
+                                                        if let Some(desktop) = paw.desktop.as_ref()
+                                                        {
+                                                            paw.error = desktop
+                                                                .close_connection(
+                                                                    epoch,
+                                                                    conn_id.clone(),
+                                                                )
+                                                                .err()
+                                                                .map(|e| e.to_string());
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                    window.close_dialog(cx);
+                                                },
+                                            ),
+                                        )
+                                    })
+                                    .child(
+                                        semantic_secondary_button(
+                                            palette,
+                                            "connection-detail-modal-close",
+                                            locale.message(Message::CloseDetails),
+                                        )
+                                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                                    ),
+                            ),
+                    )
+            }
+        }
+        let panel = cx.new(|cx| {
+            cx.observe(&owner, |_: &mut LiveConnectionDetail, _, cx| cx.notify())
+                .detach();
+            LiveConnectionDetail {
+                owner,
+                fallback: row,
                 closed,
-                locale,
-            );
-            let owner = owner.clone();
-            let owner_rule = owner.clone();
-            let conn_id = conn_id.clone();
-            let rule_host = connection.metadata.host.clone();
-            let rule_ip = connection.metadata.destination_ip.clone();
-            let rule_proc = connection.metadata.process.clone();
+                epoch,
+            }
+        });
+        window.open_dialog(cx, move |dialog, _, _| {
             dialog::themed(
                 dialog,
                 locale.message(Message::ConnectionDetails),
                 px(540.),
                 palette,
             )
-            .child(
-                div()
-                    .id("connection-detail-modal-body")
-                    .max_h(window.viewport_size().height * 0.55)
-                    .overflow_y_scroll()
-                    .child(body),
-            )
-            .footer(
-                div()
-                    .w_full()
-                    .flex()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        semantic_secondary_button(
-                            palette,
-                            "connection-detail-modal-add-rule",
-                            locale.message(Message::EnhanceAddRuleFromConn),
-                        )
-                        .on_click(move |_, window, cx| {
-                            let host = rule_host.clone();
-                            let ip = rule_ip.clone();
-                            let proc_name = rule_proc.clone();
-                            window.close_dialog(cx);
-                            owner_rule.update(cx, |paw, cx| {
-                                paw.open_rule_from_connection(&host, &ip, &proc_name, window, cx);
-                            });
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .when(can_close, |footer| {
-                                footer.child(
-                                    semantic_secondary_button(
-                                        palette,
-                                        "connection-detail-modal-kill",
-                                        locale.message(Message::CloseConnection),
-                                    )
-                                    .on_click(
-                                        move |_, window, cx| {
-                                            owner.update(cx, |paw, cx| {
-                                                if let Some(desktop) = paw.desktop.as_ref() {
-                                                    paw.error = desktop
-                                                        .close_connection(epoch, conn_id.clone())
-                                                        .err()
-                                                        .map(|e| e.to_string());
-                                                }
-                                                cx.notify();
-                                            });
-                                            window.close_dialog(cx);
-                                        },
-                                    ),
-                                )
-                            })
-                            .child(
-                                semantic_secondary_button(
-                                    palette,
-                                    "connection-detail-modal-close",
-                                    locale.message(Message::CloseDetails),
-                                )
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                            ),
-                    ),
-            )
+            .child(panel.clone())
         });
     }
 
@@ -607,9 +737,7 @@ impl Paw {
             let table_prefs = self.preferences.connection_table();
             let table_mode = table_prefs.table_mode;
 
-            let (down_total, up_total) = if let Some(traffic) = self.snapshot.traffic.as_ref() {
-                (traffic.down_total, traffic.up_total)
-            } else {
+            let (conn_down, conn_up) = {
                 let mut down = 0u64;
                 let mut up = 0u64;
                 if let Some(live) = self.snapshot.connections.as_deref() {
@@ -619,6 +747,14 @@ impl Paw {
                     }
                 }
                 (down, up)
+            };
+            let (down_total, up_total) = if let Some(traffic) = self.snapshot.traffic.as_ref() {
+                (
+                    traffic.down_total.max(conn_down),
+                    traffic.up_total.max(conn_up),
+                )
+            } else {
+                (conn_down, conn_up)
             };
 
             let totals_pill = div()
@@ -792,6 +928,8 @@ impl Paw {
                     this.connection_close_review = None;
                     this.connection_detail = None;
                     this.connection_detail_return = None;
+                    this.connections_scroll
+                        .scroll_to_item(0, ScrollStrategy::Top);
                 }
                 this.closed_connections_open = false;
                 cx.notify();
@@ -810,6 +948,8 @@ impl Paw {
                     this.connection_close_review = None;
                     this.connection_detail = None;
                     this.connection_detail_return = None;
+                    this.connections_scroll
+                        .scroll_to_item(0, ScrollStrategy::Top);
                 }
                 this.closed_connections_open = true;
                 if this.connection_order == ConnectionOrder::LiveRate {
@@ -1117,6 +1257,8 @@ impl Paw {
                                         Some((c, _)) if c == col => None,
                                         _ => Some((col, default_desc)),
                                     };
+                                    paw.connections_scroll
+                                        .scroll_to_item(0, ScrollStrategy::Top);
                                     cx.notify();
                                 }),
                             )
@@ -1169,6 +1311,7 @@ impl Paw {
                                                 &row.destination,
                                                 &row.route,
                                                 row.rate,
+                                                locale,
                                             );
                                             let color = match color_kind {
                                                 Some(0) => palette.down,
@@ -1348,12 +1491,18 @@ impl Paw {
                             }),
                         ));
                     }
-                    let dir_rate = self
-                        .snapshot
-                        .connection_direction_rates
-                        .get(index)
-                        .copied()
+                    let dir_rate = (!self.closed_connections_open)
+                        .then(|| {
+                            self.snapshot
+                                .connection_direction_rates
+                                .get(index)
+                                .copied()
+                                .flatten()
+                        })
                         .flatten();
+                    let show_live_rate = !self.closed_connections_open
+                        && (self.connection_order == ConnectionOrder::LiveRate
+                            || dir_rate.is_some_and(|r| r.download >= 100 || r.upload >= 100));
                     let dest_cell = if c.metadata.process.is_empty() {
                         connection_table::value(&destination).font_weight(FontWeight::MEDIUM)
                     } else {
@@ -1379,12 +1528,7 @@ impl Paw {
                             dest_cell,
                             connection_table::value(&route),
                             connection_table::value(&rule_text),
-                            layout.transfers(
-                                index,
-                                c,
-                                (self.connection_order == ConnectionOrder::LiveRate)
-                                    .then_some(dir_rate),
-                            ),
+                            layout.transfers(index, c, show_live_rate.then_some(dir_rate)),
                         ],
                         actions.into_any_element(),
                         self.closed_connections_open,
@@ -1392,9 +1536,7 @@ impl Paw {
                     );
                     let mut item = div().child(row_el);
                     if selected {
-                        let rule_host = c.metadata.host.clone();
-                        let rule_ip = c.metadata.destination_ip.clone();
-                        let rule_proc = c.metadata.process.clone();
+                        let conn_for_rule = c.clone();
                         let add_rule = small_connection_button(
                             "connection-details-add-rule",
                             self.locale.message(Message::EnhanceAddRuleFromConn),
@@ -1402,9 +1544,7 @@ impl Paw {
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
-                                this.open_rule_from_connection(
-                                    &rule_host, &rule_ip, &rule_proc, window, cx,
-                                );
+                                this.open_rule_from_connection(&conn_for_rule, window, cx);
                             },
                         ));
                         let close = small_connection_button(

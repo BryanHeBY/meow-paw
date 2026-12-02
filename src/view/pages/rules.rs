@@ -15,9 +15,9 @@ fn policy_badge_colors(palette: Palette, proxy: &str) -> (u32, u32) {
     });
     match hash % 4 {
         0 => (palette.accent, palette.accent_fill),
-        1 => (palette.down, palette.canvas),
-        2 => (palette.up, palette.canvas),
-        _ => (palette.warn, palette.canvas),
+        1 => (palette.down, palette.accent_fill),
+        2 => (palette.up, palette.warn_fill),
+        _ => (palette.warn, palette.warn_fill),
     }
 }
 
@@ -95,12 +95,16 @@ impl Paw {
                     let value = self.rule_filter.read(cx).value();
                     let pattern = self.search_pattern(Page::Rules, &value);
                     let results: Vec<(usize, usize)> = match &pattern {
-                        page_search::Pattern::Plain(_) => {
-                            meow_paw::rule_inspection::matching_rules(rules, &value)
-                                .into_iter()
-                                .map(|(line, _)| (line, line - 1))
-                                .collect()
-                        }
+                        page_search::Pattern::Plain(_) => rules
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, rule)| {
+                                pattern.matches(&rule.payload)
+                                    || pattern.matches(&rule.proxy)
+                                    || pattern.matches(&rule.kind)
+                            })
+                            .map(|(index, _)| (index + 1, index))
+                            .collect(),
                         page_search::Pattern::Advanced(regex) => rules
                             .iter()
                             .enumerate()
@@ -185,6 +189,7 @@ impl Paw {
                     );
                     let rules = std::sync::Arc::clone(rules);
                     let total = results.len();
+                    let locale = self.locale;
                     let list = uniform_list("rules-virtual-list", total, move |range, _, _| {
                         range
                             .map(|slot| {
@@ -192,34 +197,86 @@ impl Paw {
                                 let rule = &rules[index];
                                 let (policy_fg, policy_bg) =
                                     policy_badge_colors(palette, &rule.proxy);
+                                let copy_text = if rule.payload.is_empty() {
+                                    format!("{},{}", rule.kind, rule.proxy)
+                                } else {
+                                    format!("{},{},{}", rule.kind, rule.payload, rule.proxy)
+                                };
                                 rule_row(
                                     div()
                                         .text_xs()
                                         .text_color(rgb(palette.muted))
                                         .child(line.to_string()),
-                                    div().min_w_0().flex().items_center().child(compact_chip(
-                                        rule.kind.clone(),
-                                        palette.muted,
-                                        palette.canvas,
-                                    )),
                                     div()
-                                        .truncate()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(if rule.payload.is_empty() {
-                                            palette.muted
-                                        } else {
-                                            palette.text
-                                        }))
-                                        .child(if rule.payload.is_empty() {
-                                            "—".into()
-                                        } else {
-                                            rule.payload.clone()
-                                        }),
-                                    div().min_w_0().flex().items_center().child(compact_chip(
-                                        rule.proxy.clone(),
-                                        policy_fg,
-                                        policy_bg,
-                                    )),
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .flex()
+                                        .items_center()
+                                        .child(
+                                            compact_chip(
+                                                rule.kind.clone(),
+                                                palette.muted,
+                                                palette.canvas,
+                                            )
+                                            .max_w_full()
+                                            .overflow_hidden()
+                                            .truncate(),
+                                        ),
+                                    div()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(if rule.payload.is_empty() {
+                                                    palette.muted
+                                                } else {
+                                                    palette.text
+                                                }))
+                                                .child(if rule.payload.is_empty() {
+                                                    "—".into()
+                                                } else {
+                                                    rule.payload.clone()
+                                                }),
+                                        )
+                                        .child(
+                                            semantic_secondary_button(
+                                                palette,
+                                                ("rule-copy", slot),
+                                                locale.message(Message::Copy),
+                                            )
+                                            .px_1()
+                                            .py_0()
+                                            .text_xs()
+                                            .flex_shrink_0()
+                                            .on_click(
+                                                move |_, window, cx| {
+                                                    notice::copy(
+                                                        copy_text.clone(),
+                                                        locale,
+                                                        Message::LogCopied,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                },
+                                            ),
+                                        ),
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .flex()
+                                        .items_center()
+                                        .child(
+                                            compact_chip(rule.proxy.clone(), policy_fg, policy_bg)
+                                                .max_w_full()
+                                                .overflow_hidden()
+                                                .truncate(),
+                                        ),
                                 )
                                 .h(px(34.))
                                 .border_b_1()
@@ -345,23 +402,55 @@ impl Paw {
                     .collect()
             })
             .unwrap_or_default();
+        let batch_active = !self.rule_set_refresh_queue.is_empty()
+            || (self.rule_set_refresh_epoch.is_some() && refreshing);
         let refresh_all = (!eligible_names.is_empty() && self.desktop.is_some()).then(|| {
-            semantic_secondary_button(
-                palette,
-                "rule-sets-refresh-all",
-                self.locale.message(Message::RuleRefreshAll),
-            )
-            .disabled(pending || refreshing)
-            .on_click(cx.listener(move |this, event, _, cx| {
-                if matches!(event, ClickEvent::Keyboard(_)) {
-                    cx.stop_propagation();
-                }
-                if this.page == Page::Rules && this.rule_sets_open {
-                    this.rule_set_refresh_queue = eligible_names.iter().cloned().collect();
-                    this.advance_rule_set_refresh_queue();
+            if batch_active {
+                semantic_secondary_button(
+                    palette,
+                    "rule-sets-refresh-cancel",
+                    self.locale.message(Message::CloseMatchingCancel),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.rule_set_refresh_queue.clear();
+                    this.rule_set_refresh_epoch = None;
                     cx.notify();
-                }
-            }))
+                }))
+            } else {
+                semantic_secondary_button(
+                    palette,
+                    "rule-sets-refresh-all",
+                    self.locale.message(Message::RuleRefreshAll),
+                )
+                .disabled(pending || refreshing)
+                .on_click(cx.listener(move |this, event, _, cx| {
+                    if matches!(event, ClickEvent::Keyboard(_)) {
+                        cx.stop_propagation();
+                    }
+                    if this.page == Page::Rules && this.rule_sets_open {
+                        let total = eligible_names.len();
+                        this.rule_set_refresh_queue = eligible_names.iter().cloned().collect();
+                        this.rule_set_refresh_epoch = Some(epoch);
+                        this.rule_set_refresh_batch = Some((total, 0, 0, 0));
+                        this.advance_rule_set_refresh_queue();
+                        cx.notify();
+                    }
+                }))
+            }
+        });
+        let batch_summary = self.rule_set_refresh_batch.map(|(total, done, ok, fail)| {
+            let text = match self.locale {
+                Locale::ZhCn => format!("批量更新：{done}/{total}（成功 {ok}，失败 {fail}）"),
+                Locale::En => format!("Batch update: {done}/{total} ({ok} ok, {fail} failed)"),
+            };
+            let (fg, bg) = if fail > 0 {
+                (palette.error, palette.error_fill)
+            } else if done >= total {
+                (palette.good, palette.good_fill)
+            } else {
+                (palette.accent, palette.accent_fill)
+            };
+            compact_chip(text, fg, bg)
         });
         let mut panel = themed_card(palette)
             .flex()
@@ -383,6 +472,7 @@ impl Paw {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .children(batch_summary)
                             .children(refresh_all)
                             .child(read),
                     ),
@@ -439,10 +529,12 @@ impl Paw {
                         ));
                     }
                     if let Some(updated) = &provider.updated_at {
+                        let formatted =
+                            super::connections::format_relative_time(updated, self.locale);
                         details.push_str(&format!(
                             " · {}: {}",
                             self.locale.message(Message::RuleSetUpdated),
-                            safe(updated)
+                            safe(&formatted)
                         ));
                     }
                     let label = safe(name);
@@ -490,11 +582,18 @@ impl Paw {
             return;
         };
         let epoch = self.snapshot.probe_epoch;
+        if self.rule_set_refresh_epoch.is_some_and(|e| e != epoch) {
+            self.rule_set_refresh_queue.clear();
+            self.rule_set_refresh_epoch = None;
+            self.rule_set_refresh_batch = None;
+            return;
+        }
         while let Some(next) = self.rule_set_refresh_queue.pop_front() {
             if self.snapshot.can_refresh_rule_provider(epoch, &next) {
                 if let Err(err) = desktop.refresh_rule_provider(epoch, &next) {
                     self.error = Some(err.to_string());
                     self.rule_set_refresh_queue.clear();
+                    self.rule_set_refresh_epoch = None;
                 }
                 break;
             }

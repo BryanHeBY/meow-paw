@@ -834,25 +834,55 @@ impl Paw {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(super) fn open_rule_from_connection(
         &mut self,
-        host: &str,
-        ip: &str,
-        process: &str,
+        conn: &meow_paw::engine::controller::Connection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut candidates = Vec::new();
-        let clean_host = host.trim();
-        if !clean_host.is_empty() && clean_host != "—" {
-            candidates.push((RuleKind::Domain, clean_host.to_owned()));
-            let parts: Vec<&str> = clean_host.split('.').collect();
-            if parts.len() >= 2 {
-                let suffix = format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1]);
-                if suffix != clean_host {
-                    candidates.push((RuleKind::DomainSuffix, suffix));
+        const MULTI_PART_TLDS: &[&str] = &[
+            "co.uk", "org.uk", "ac.uk", "gov.uk", "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+            "co.jp", "ne.jp", "or.jp", "ac.jp", "com.au", "net.au", "org.au", "com.hk", "com.tw",
+            "org.tw", "com.sg", "co.kr", "com.br", "co.nz",
+        ];
+        let mut candidates: Vec<(RuleKind, String)> = Vec::new();
+        let mut push_unique = |kind: RuleKind, val: String| {
+            if !val.is_empty() && !candidates.iter().any(|(k, v)| *k == kind && v == &val) {
+                candidates.push((kind, val));
+            }
+        };
+        for raw_host in [conn.metadata.host.trim(), conn.metadata.sniff_host.trim()] {
+            if !raw_host.is_empty() && raw_host != "—" {
+                push_unique(RuleKind::Domain, raw_host.to_owned());
+                let parts: Vec<&str> = raw_host.split('.').collect();
+                if parts.len() >= 2 {
+                    let last2 = format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1])
+                        .to_ascii_lowercase();
+                    let suffix = if MULTI_PART_TLDS.contains(&last2.as_str()) {
+                        if parts.len() >= 3 {
+                            Some(format!(
+                                "{}.{}.{}",
+                                parts[parts.len() - 3],
+                                parts[parts.len() - 2],
+                                parts[parts.len() - 1]
+                            ))
+                        } else {
+                            None
+                        }
+                    } else {
+                        Some(format!(
+                            "{}.{}",
+                            parts[parts.len() - 2],
+                            parts[parts.len() - 1]
+                        ))
+                    };
+                    if let Some(suffix) = suffix
+                        && suffix != raw_host
+                    {
+                        push_unique(RuleKind::DomainSuffix, suffix);
+                    }
                 }
             }
         }
-        let clean_ip = ip.trim();
+        let clean_ip = conn.metadata.destination_ip.trim();
         if !clean_ip.is_empty() && clean_ip != "—" {
             let cidr = if clean_ip.contains(':') {
                 format!("{clean_ip}/128")
@@ -864,11 +894,23 @@ impl Paw {
             } else {
                 RuleKind::IpCidr
             };
-            candidates.push((kind, cidr));
+            push_unique(kind, cidr);
         }
-        let clean_proc = process.trim();
+        let clean_src = conn.metadata.source_ip.trim();
+        if !clean_src.is_empty() && clean_src != "—" && !clean_src.contains(':') {
+            push_unique(RuleKind::SrcIpCidr, format!("{clean_src}/32"));
+        }
+        let clean_port = match &conn.metadata.destination_port {
+            serde_json::Value::String(s) => s.trim().to_owned(),
+            serde_json::Value::Number(n) => n.to_string(),
+            _ => String::new(),
+        };
+        if !clean_port.is_empty() && clean_port.chars().all(|c| c.is_ascii_digit()) {
+            push_unique(RuleKind::DstPort, clean_port);
+        }
+        let clean_proc = conn.metadata.process.trim();
         if !clean_proc.is_empty() && clean_proc != "—" {
-            candidates.push((RuleKind::ProcessName, clean_proc.to_owned()));
+            push_unique(RuleKind::ProcessName, clean_proc.to_owned());
         }
         self.open_rules_editor_dialog(candidates, Message::EnhanceConnRuleTitle, window, cx);
     }

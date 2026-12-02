@@ -172,6 +172,7 @@ impl Reader {
 
 struct Sample {
     at: Instant,
+    connections_at: Instant,
     inventory: Option<Arc<Inventory>>,
     connections: Option<Arc<Vec<Connection>>>,
     traffic: Option<Traffic>,
@@ -205,6 +206,7 @@ impl Sample {
             return None;
         }
         let connections = connections();
+        let connections_at = Instant::now();
         if !valid() {
             return None;
         }
@@ -215,6 +217,7 @@ impl Sample {
         let memory = memory();
         valid().then(|| Self {
             at: Instant::now(),
+            connections_at,
             inventory,
             connections,
             traffic,
@@ -225,6 +228,7 @@ impl Sample {
     fn publish(self, snapshot: &mut Snapshot) {
         let Self {
             at,
+            connections_at,
             inventory,
             connections,
             traffic,
@@ -251,7 +255,7 @@ impl Sample {
             (Some(previous_at), Some(previous), Some(current)) => connection_direction_rates(
                 previous,
                 current,
-                at.saturating_duration_since(previous_at),
+                connections_at.saturating_duration_since(previous_at),
             ),
             _ => Vec::new(),
         };
@@ -262,7 +266,7 @@ impl Sample {
                 .collect(),
         );
         snapshot.connection_direction_rates = Arc::new(directional_rates);
-        snapshot.connection_sample_at = connections.as_ref().map(|_| at);
+        snapshot.connection_sample_at = connections.as_ref().map(|_| connections_at);
         snapshot.connections = connections;
         snapshot.traffic = traffic;
         snapshot.memory = memory;

@@ -94,7 +94,12 @@ fn labels(c: &Connection) -> (String, String) {
     };
     (
         destination_label(target, &c.metadata.destination_port),
-        c.chains.join(" / "),
+        c.chains
+            .iter()
+            .rev()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" / "),
     )
 }
 
