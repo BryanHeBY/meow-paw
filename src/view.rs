@@ -5936,7 +5936,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn duplicate_candidates_keep_first_index_and_exact_identity() {
         use super::unique_route_members;
 
@@ -6243,7 +6243,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn route_details_require_a_unique_known_controller_entry() {
         use meow_paw::engine::controller::{Inventory, Node, Origin, Proxy};
         let proxy = |kind: &str| Proxy {
@@ -6347,7 +6347,7 @@ mod tests {
         assert!(Page::from_name("not-a-page").is_none());
     }
     #[test]
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn log_filters_are_local_combined_and_preserve_order() {
         use super::{LogLevelFilter as Level, filter_logs};
         use meow_paw::engine::controller::LogEntry;
