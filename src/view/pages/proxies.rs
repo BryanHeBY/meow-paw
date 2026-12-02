@@ -46,7 +46,7 @@ impl Paw {
                                     .px_4()
                                     .py_2()
                                     .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(if selected {
                                         palette.on_accent
                                     } else {
@@ -1084,7 +1084,7 @@ impl Paw {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(rgb(palette.text))
                                         .truncate()
                                         .child(group_name),

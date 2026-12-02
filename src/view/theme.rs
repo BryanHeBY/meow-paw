@@ -2,6 +2,100 @@ use super::*;
 use gpui_kit::base::{ReduceMotionPreference, set_reduce_motion_preference};
 use gpui_kit::component::{Theme, ThemeMode};
 
+pub(super) fn ui_font_fallbacks() -> FontFallbacks {
+    #[cfg(target_os = "macos")]
+    let list = ["PingFang SC", "Hiragino Sans GB", "Apple Color Emoji"];
+    #[cfg(windows)]
+    let list = ["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI Emoji"];
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let list = [
+        "Noto Sans CJK SC",
+        "Source Han Sans CN",
+        "WenQuanYi Micro Hei",
+        "WenQuanYi Zen Hei",
+        "Noto Sans",
+        "DejaVu Sans",
+        "Noto Color Emoji",
+    ];
+    FontFallbacks::from_fonts(list.into_iter().map(str::to_owned).collect())
+}
+
+fn pick_installed_font(
+    cx: &App,
+    candidates: &[&'static str],
+    fallback: &'static str,
+) -> SharedString {
+    let available = cx.text_system().all_font_names();
+    for candidate in candidates {
+        if available.iter().any(|name| name == candidate) {
+            return SharedString::from(*candidate);
+        }
+    }
+    SharedString::from(fallback)
+}
+
+fn select_ui_font(cx: &App) -> SharedString {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = cx;
+        SharedString::from(".SystemUIFont")
+    }
+    #[cfg(windows)]
+    {
+        pick_installed_font(
+            cx,
+            &["Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei"],
+            "Segoe UI",
+        )
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        pick_installed_font(
+            cx,
+            &[
+                "Noto Sans CJK SC",
+                "Source Han Sans CN",
+                "Inter",
+                "Adwaita Sans",
+                "Noto Sans",
+                "Ubuntu",
+                "Cantarell",
+                "DejaVu Sans",
+            ],
+            ".SystemUIFont",
+        )
+    }
+}
+
+fn select_mono_font(cx: &App) -> SharedString {
+    #[cfg(target_os = "macos")]
+    {
+        pick_installed_font(cx, &["SF Mono", "Menlo", "Monaco"], "Menlo")
+    }
+    #[cfg(windows)]
+    {
+        pick_installed_font(
+            cx,
+            &["Cascadia Mono", "Consolas", "Courier New"],
+            "Consolas",
+        )
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        pick_installed_font(
+            cx,
+            &[
+                "JetBrains Mono",
+                "Noto Sans Mono",
+                "IBM Plex Mono",
+                "Adwaita Mono",
+                "DejaVu Sans Mono",
+            ],
+            "DejaVu Sans Mono",
+        )
+    }
+}
+
 pub(super) fn sync_motion(reduce: bool, cx: &mut App) {
     let preference = if reduce {
         ReduceMotionPreference::Reduce
@@ -68,7 +162,11 @@ impl Paw {
             None,
             cx,
         );
+        let ui_font = select_ui_font(cx);
+        let mono_font = select_mono_font(cx);
         Theme::update(cx, |theme| {
+            theme.font_family = ui_font;
+            theme.mono_font_family = mono_font;
             theme.background = rgb(p.surface).into();
             theme.foreground = rgb(p.text).into();
             theme.muted = rgb(p.chrome).into();
@@ -100,8 +198,8 @@ impl Paw {
             theme.button_primary_hover = theme.primary_hover;
             theme.button_primary_active = theme.primary_active;
             theme.button_primary_foreground = theme.primary_foreground;
-            theme.switch = rgb(p.muted).into();
-            theme.switch_thumb = theme.primary_foreground;
+            theme.switch = rgb(p.switch_off).into();
+            theme.switch_thumb = rgb(p.switch_thumb).into();
             theme.danger = rgb(p.error).into();
             theme.success = rgb(p.good).into();
             theme.warning = rgb(p.warn).into();
@@ -109,7 +207,13 @@ impl Paw {
             theme.scrollbar = rgb(p.canvas).into();
             theme.scrollbar_thumb = rgb(p.line).into();
             theme.scrollbar_thumb_hover = rgb(p.muted).into();
-            theme.radius = px(8.);
+            theme.overlay = if p == DARK {
+                rgba(0x0000_0099).into()
+            } else {
+                rgba(0x0f17_2a52).into()
+            };
+            theme.radius = px(6.);
+            theme.radius_lg = px(12.);
         });
         cx.notify();
     }
@@ -237,11 +341,11 @@ mod tests {
                 );
                 assert_eq!(
                     theme.tokens.switch.background,
-                    theme.muted_foreground.into()
+                    Hsla::from(rgb(palette.switch_off)).into()
                 );
                 assert_eq!(
                     theme.tokens.switch_thumb.background,
-                    theme.primary_foreground.into()
+                    Hsla::from(rgb(palette.switch_thumb)).into()
                 );
             }
             paw.update(cx, |paw, cx| paw.set_dark_preview(true, cx));

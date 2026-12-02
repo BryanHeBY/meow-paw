@@ -1237,7 +1237,7 @@ impl Paw {
                             .flex_shrink_0()
                             .pr_2()
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(if active_dir.is_some() {
                                 palette.accent
                             } else {
@@ -1577,7 +1577,7 @@ impl Paw {
                                             .items_center()
                                             .justify_between()
                                             .gap_2()
-                                            .child(div().font_weight(FontWeight::SEMIBOLD).child(
+                                            .child(div().font_weight(FontWeight::MEDIUM).child(
                                                 self.locale.message(Message::ConnectionDetails),
                                             ))
                                             .child(

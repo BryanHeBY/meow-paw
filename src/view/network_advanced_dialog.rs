@@ -377,7 +377,7 @@ impl Render for NetworkAdvancedPanel {
                     .child(
                         div()
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.muted))
                             .child(locale.message(Message::NetAdvBypassTitle)),
                     )
@@ -390,7 +390,7 @@ impl Render for NetworkAdvancedPanel {
                             .child(
                                 div()
                                     .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(palette.muted))
                                     .child(locale.message(Message::NetAdvPacPreview)),
                             )
@@ -422,7 +422,7 @@ impl Render for NetworkAdvancedPanel {
                             .bg(rgb(palette.canvas))
                             .p_2()
                             .text_xs()
-                            .font_family("monospace")
+                            .font_family(typography::mono_font(cx))
                             .child(pac),
                     )
                     .child(
@@ -495,7 +495,7 @@ impl Render for NetworkAdvancedPanel {
                                     .child(
                                         div()
                                             .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font_weight(FontWeight::MEDIUM)
                                             .child(locale.message(Message::NetAdvServiceStatus)),
                                     )
                                     .child(compact_chip(locale.message(badge_msg), fg, bg)),
@@ -547,7 +547,7 @@ impl Render for NetworkAdvancedPanel {
                             .bg(rgb(palette.canvas))
                             .p_2()
                             .text_xs()
-                            .font_family("monospace")
+                            .font_family(typography::mono_font(cx))
                             .child(unit),
                     )
                     .into_any_element()

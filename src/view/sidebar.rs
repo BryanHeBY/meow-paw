@@ -354,7 +354,7 @@ impl Paw {
                                 .text_ellipsis()
                                 .text_size(px(13.))
                                 .line_height(px(22.))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .child(label),
                         )
                     })

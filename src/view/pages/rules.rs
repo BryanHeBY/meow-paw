@@ -464,7 +464,7 @@ impl Paw {
                     .gap_3()
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(self.locale.message(Message::RuleSets)),
                     )
                     .child(

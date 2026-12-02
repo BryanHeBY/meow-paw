@@ -1137,7 +1137,7 @@ impl Paw {
                                 .flex_1()
                                 .text_size(px(18.))
                                 .line_height(px(26.))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .truncate()
                                 .child(SharedString::from(name.clone()).test_text(name.clone())),
                         )
@@ -1628,18 +1628,14 @@ impl Paw {
                 themed_card(palette)
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(self.locale.message(Message::LastStartDiagnostics)),
                     )
                     .children(self.snapshot.diagnostics.iter().take(40).map(|d| {
                         div()
                             .mt_2()
                             .text_sm()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(d.path.clone()),
-                            )
+                            .child(div().font_weight(FontWeight::MEDIUM).child(d.path.clone()))
                             .child(div().text_color(rgb(palette.muted)).child(d.message))
                     })),
             );

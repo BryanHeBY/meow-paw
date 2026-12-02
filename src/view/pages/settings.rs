@@ -628,7 +628,7 @@ impl Paw {
             .child(
                 div()
                     .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .child(self.locale.message(Message::MixedProxyPort)),
             )
             .child(
@@ -741,7 +741,7 @@ impl Paw {
                 .child(
                     div()
                         .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(format!(
                             "{}: {}",
                             self.locale.message(Message::Language),
@@ -869,7 +869,7 @@ impl Paw {
                 .child(
                     div()
                         .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(self.locale.message(Message::DefaultStartPage)),
                 )
                 .child(
@@ -932,7 +932,7 @@ impl Paw {
                 .child(
                     div()
                         .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(self.locale.message(Message::DefaultProbeUrl)),
                 )
                 .child(

@@ -128,7 +128,7 @@ impl Render for MergeEditorPanel {
                     .child(
                         div()
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(palette.muted))
                             .child(locale.message(Message::EnhancePreviewTitle)),
                     )
@@ -143,7 +143,7 @@ impl Render for MergeEditorPanel {
                             .bg(rgb(palette.canvas))
                             .p_2()
                             .text_xs()
-                            .font_family("monospace")
+                            .font_family(typography::mono_font(cx))
                             .child(report.redacted_preview.clone()),
                     ),
             ),
@@ -245,7 +245,7 @@ fn render_enhance_log(
         .child(
             div()
                 .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(palette.muted))
                 .child(locale.message(Message::EnhanceLogTitle)),
         )
@@ -451,7 +451,7 @@ impl Render for RulesEditorPanel {
                                         .min_w_0()
                                         .truncate()
                                         .text_xs()
-                                        .font_family("monospace")
+                                        .font_family(typography::mono_font(cx))
                                         .text_color(rgb(if enabled {
                                             palette.text
                                         } else {

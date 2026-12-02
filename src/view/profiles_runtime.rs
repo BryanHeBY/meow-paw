@@ -95,7 +95,7 @@ impl Paw {
                 .gap_2()
                 .text_sm()
                 .child(self.locale.message(label))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(value))
+                .child(div().font_weight(FontWeight::MEDIUM).child(value))
         };
         let locale = self.locale;
         let preview_lines = {
@@ -153,7 +153,7 @@ impl Paw {
                 cx.stop_propagation();
             }
             let body = preview_lines.clone();
-            window.open_dialog(cx, move |dialog, window, _| {
+            window.open_dialog(cx, move |dialog, window, cx| {
                 dialog::themed(
                     dialog,
                     locale.message(Message::RuntimeSettings),
@@ -182,7 +182,7 @@ impl Paw {
                                 .border_color(rgb(palette.line))
                                 .p_3()
                                 .text_xs()
-                                .font_family("monospace")
+                                .font_family(typography::mono_font(cx))
                                 .child(body.clone()),
                         ),
                 )

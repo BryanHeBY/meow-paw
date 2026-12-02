@@ -214,7 +214,7 @@ impl Paw {
                 .child(
                     div()
                         .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(self.locale.close_matching_count(review.destinations.len())),
                 )
                 .child(

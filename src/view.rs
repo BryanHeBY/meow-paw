@@ -1986,7 +1986,7 @@ impl Paw {
             .child(
                 div()
                     .min_w_0()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(message))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(message))
                     .child(div().text_sm().child(guidance)),
             )
             .when(self.page != Page::Settings, |banner| {
@@ -3000,7 +3000,7 @@ impl Paw {
             .child(
                 div()
                     .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .child(self.locale.message(Message::SystemProxy)),
             )
             .child(
@@ -3575,11 +3575,14 @@ impl Render for Paw {
                 )
             })
             .child(content_node);
-        div()
+        let ui_font = gpui_kit::component::Theme::global(cx).font_family.clone();
+        let mut root = div()
             .id(("paw-dark-chrome", usize::from(chrome == DARK)))
             .test_support()
             .size_full()
             .flex()
+            .font_family(ui_font)
+            .text_size(px(14.))
             .bg(rgb(chrome.canvas))
             .text_color(rgb(chrome.text))
             .child(self.sidebar(sidebar, cx))
@@ -3619,7 +3622,9 @@ impl Render for Paw {
                             )
                             .children(proxy_navigator),
                     ),
-            )
+            );
+        root.style().text.font_fallbacks = Some(theme::ui_font_fallbacks());
+        root
     }
 }
 
@@ -3705,22 +3710,36 @@ fn profile_card_border(
     }
 }
 
-fn themed_card(palette: Palette) -> Div {
-    div()
-        .rounded_lg()
+fn card_surface(palette: Palette) -> Div {
+    let base = div()
+        .rounded(px(10.))
         .border_1()
         .border_color(rgb(palette.line))
         .text_color(rgb(palette.text))
-        .bg(rgb(palette.surface))
-        .p_4()
+        .bg(rgb(palette.surface));
+    if palette == LIGHT {
+        base.shadow(vec![BoxShadow {
+            color: rgba(0x0f17_2a0d).into(),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(3.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+    } else {
+        base
+    }
+}
+
+fn themed_card(palette: Palette) -> Div {
+    card_surface(palette).p_4()
 }
 
 fn chip(label: impl Into<SharedString>, foreground: u32, background: u32) -> Div {
     div()
         .flex_shrink_0()
-        .rounded_md()
-        .px_2()
-        .py_1()
+        .rounded_full()
+        .px(px(9.))
+        .py(px(2.))
         .text_xs()
         .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(foreground))
@@ -3729,25 +3748,29 @@ fn chip(label: impl Into<SharedString>, foreground: u32, background: u32) -> Div
 }
 
 fn compact_chip(label: impl Into<SharedString>, foreground: u32, background: u32) -> Div {
-    chip(label, foreground, background).px_2().py(px(1.))
+    div()
+        .flex_shrink_0()
+        .rounded_full()
+        .px_2()
+        .py(px(1.))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(foreground))
+        .bg(rgb(background))
+        .child(label.into())
 }
 
 fn settings_card(palette: Palette, title: &'static str, icon: &'static str) -> Div {
-    div()
-        .rounded_lg()
-        .border_1()
-        .border_color(rgb(palette.line))
-        .bg(rgb(palette.surface))
-        .child(
-            div()
-                .px_4()
-                .py_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(line_icon(icon, palette.muted, 17.))
-                .child(typography::card_title(palette, title)),
-        )
+    card_surface(palette).child(
+        div()
+            .px_4()
+            .py_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(line_icon(icon, palette.accent, 16.))
+            .child(typography::card_title(palette, title)),
+    )
 }
 
 fn settings_value_row(palette: Palette, label: &'static str, value: impl IntoElement) -> Div {
@@ -3756,7 +3779,7 @@ fn settings_value_row(palette: Palette, label: &'static str, value: impl IntoEle
         .min_h(px(42.))
         .py_2()
         .border_t_1()
-        .border_color(rgb(palette.line))
+        .border_color(rgb(palette.divider))
         .flex()
         .items_center()
         .justify_between()
@@ -3791,7 +3814,7 @@ fn form_row_with_detail(
         .min_h(px(60.))
         .py_3()
         .border_t_1()
-        .border_color(rgb(palette.line))
+        .border_color(rgb(palette.divider))
         .flex()
         .items_center()
         .justify_between()
@@ -3831,7 +3854,8 @@ fn sidebar_rate(
             div()
                 .flex_1()
                 .text_right()
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
+                .font_features(typography::tabular_nums())
                 .text_color(rgb(palette.text))
                 .child(rate),
         )
@@ -3886,7 +3910,7 @@ fn subscription_button(
         .border_1()
         .border_color(rgb(palette.line))
         .rounded_md()
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .px_4()
         .py_2()
 }
@@ -3956,7 +3980,7 @@ fn provider_refresh_button(
         .rounded_md()
         .px_4()
         .py_2()
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .border_1()
         .border_color(rgb(palette.line))
         .bg(rgb(if disabled {
@@ -3984,7 +4008,7 @@ fn secondary_button(
     label: &'static str,
 ) -> SemanticButton {
     semantic_secondary_button(palette, id, label)
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .line_height(phi())
         .px_4()
         .py_2()
@@ -3993,7 +4017,7 @@ fn secondary_button(
 fn section_label(palette: Palette, label: impl Into<SharedString>) -> Div {
     div()
         .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(palette.muted))
         .child(label.into())
 }
@@ -4051,7 +4075,7 @@ fn telemetry_empty_state(palette: Palette, title: &'static str, detail: &'static
         .gap_1()
         .px_3()
         .py_3()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(div().font_weight(FontWeight::MEDIUM).child(title))
         .child(div().text_sm().text_color(rgb(palette.muted)).child(detail))
 }
 

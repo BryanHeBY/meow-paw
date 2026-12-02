@@ -235,7 +235,7 @@ impl Paw {
                 .child(
                     div()
                         .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(color))
                         .child(label),
                 )
@@ -350,7 +350,7 @@ impl Paw {
                             .child(
                                 div()
                                     .text_base()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(palette.text))
                                     .child(shown_ip),
                             )

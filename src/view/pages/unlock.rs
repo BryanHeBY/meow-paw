@@ -521,7 +521,7 @@ impl Paw {
                                             .min_w_0()
                                             .truncate()
                                             .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(rgb(palette.text))
                                             .child(service.name),
                                     )
@@ -842,7 +842,7 @@ impl Paw {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(heading))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(heading))
                     .child(div().flex().flex_wrap().gap_3().children(
                         ["Google", "Cloudflare"].into_iter().zip(row.checks).map(
                             |(label, status)| {

@@ -68,7 +68,7 @@ pub(super) fn rail(
                         .border_color(rgb(palette.line).opacity(0.))
                         .text_xs()
                         .text_color(rgb(palette.muted))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .cursor_pointer()
                         .hover(move |s| {
                             s.bg(rgb(palette.accent_fill))

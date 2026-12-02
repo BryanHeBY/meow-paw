@@ -199,7 +199,7 @@ impl Paw {
                     } else {
                         palette.text
                     }))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .child(line_icon(icon, icon_color, 14.))
                     .child(label)
                     .focus_visible(move |style| {

@@ -207,7 +207,7 @@ impl Render for ProxiesGroupsPanel {
                                                 .min_w_0()
                                                 .truncate()
                                                 .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .font_weight(FontWeight::MEDIUM)
                                                 .child(item.name.clone()),
                                         ),
                                 )
@@ -471,7 +471,7 @@ impl Render for ProxyChainPanel {
                         .child(
                             div()
                                 .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(palette.accent))
                                 .child(format!("{}. {hop}", idx + 1)),
                         )
@@ -577,7 +577,7 @@ impl Render for ProxyChainPanel {
             .child(
                 div()
                     .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(palette.muted))
                     .child(locale.message(Message::EnhanceProxyChainAvailable)),
             )

@@ -23,7 +23,7 @@ impl Paw {
                     .min_w_0()
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(locale.message(Message::OverviewEngineError)),
                     )
                     .child(
@@ -274,7 +274,7 @@ impl Paw {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .child(current_label.clone().test_text(current_label)),
                         )
                         .children(source_chip),

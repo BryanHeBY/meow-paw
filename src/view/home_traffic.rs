@@ -172,7 +172,7 @@ impl Paw {
                             .px_2()
                             .py(px(2.))
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
                             .bg(rgb(if active {
                                 palette.accent

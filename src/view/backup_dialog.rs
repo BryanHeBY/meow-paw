@@ -88,7 +88,7 @@ impl Render for BackupDialogPanel {
                                         .min_w_0()
                                         .truncate()
                                         .text_xs()
-                                        .font_family("monospace")
+                                        .font_family(typography::mono_font(cx))
                                         .child(item.filename.clone()),
                                 )
                                 .child(compact_chip(
@@ -217,7 +217,7 @@ impl Render for BackupDialogPanel {
                     .child(
                         div()
                             .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(locale.message(Message::BackupHistoryTitle)),
                     )
                     .child(
@@ -260,7 +260,7 @@ impl Render for BackupDialogPanel {
                     .child(
                         div()
                             .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(locale.message(Message::BackupWebDavTitle)),
                     )
                     .child(Input::new(&self.webdav_url))
@@ -458,7 +458,7 @@ impl Render for BackupDialogPanel {
                                                     .flex_1()
                                                     .truncate()
                                                     .text_xs()
-                                                    .font_family("monospace")
+                                                    .font_family(typography::mono_font(cx))
                                                     .child(fname.clone()),
                                             )
                                             .child(
