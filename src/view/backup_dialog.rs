@@ -2,8 +2,9 @@
 use super::*;
 use meow_paw::backup::{
     BackupBundle, LocalBackupInfo, WebDavConfig, build_bundle, create_local_backup,
-    delete_local_backup, list_local_backups, read_local_backup, restore_bundle_files,
-    webdav_delete, webdav_download, webdav_list_backups, webdav_test, webdav_upload,
+    delete_local_backup, encode_bundle, list_local_backups, read_local_backup,
+    restore_bundle_files, webdav_delete, webdav_download, webdav_list_backups, webdav_test,
+    webdav_upload,
 };
 
 struct BackupDialogPanel {
@@ -417,7 +418,7 @@ impl Render for BackupDialogPanel {
                                                     let bundle = build_bundle(&dir)
                                                         .map_err(|e| e.to_string())?;
                                                     let payload =
-                                                        serde_json::to_vec_pretty(&bundle)
+                                                        encode_bundle(&bundle)
                                                             .map_err(|e| e.to_string())?;
                                                     let stamp = bundle
                                                         .created_at

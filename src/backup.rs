@@ -8,7 +8,7 @@ use std::{
 };
 use url::Url;
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 pub const MAX_BACKUP_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_BACKUP_HISTORY: usize = 20;
 const WEBDAV_TIMEOUT: Duration = Duration::from_secs(15);
@@ -17,6 +17,8 @@ const WEBDAV_TIMEOUT: Duration = Duration::from_secs(15);
 pub struct BackupFileEntry {
     pub filename: String,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,11 +131,81 @@ fn read_dir_entries(dir: &Path, extension: &str) -> Vec<BackupFileEntry> {
             out.push(BackupFileEntry {
                 filename: name.to_owned(),
                 content,
+                directory: None,
             });
         }
     }
     out.sort_by(|a, b| a.filename.cmp(&b.filename));
     out
+}
+
+fn is_managed_profile_dir(name: &str) -> bool {
+    name.strip_prefix("profile-").is_some_and(|suffix| {
+        !suffix.is_empty()
+            && suffix.len() <= 128
+            && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+fn is_yaml(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+}
+
+fn safe_profile_filename(name: &str) -> bool {
+    let path = Path::new(name);
+    !name.contains(['/', '\\', ':'])
+        && !name.chars().any(char::is_control)
+        && path.file_name().is_some_and(|file| file == name)
+        && is_yaml(path)
+}
+
+fn read_local_profile_entries(
+    dir: &Path,
+    managed_dir: Option<&str>,
+    output: &mut Vec<BackupFileEntry>,
+) -> io::Result<()> {
+    match fs::symlink_metadata(dir) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound && managed_dir.is_none() => return Ok(()),
+        Err(err) => return Err(err),
+        Ok(meta) if !meta.is_dir() => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Expected a local profiles directory",
+            ));
+        }
+        Ok(_) => {}
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        let name = entry.file_name();
+        if managed_dir.is_none()
+            && kind.is_dir()
+            && let Some(name) = name.to_str().filter(|name| is_managed_profile_dir(name))
+        {
+            read_local_profile_entries(&path, Some(name), output)?;
+        } else if kind.is_file() && is_yaml(&path) {
+            let filename = name
+                .into_string()
+                .ok()
+                .filter(|name| safe_profile_filename(name))
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Invalid local profile filename for backup",
+                    )
+                })?;
+            output.push(BackupFileEntry {
+                filename,
+                content: fs::read_to_string(&path)?,
+                directory: managed_dir.map(str::to_owned),
+            });
+        }
+    }
+    Ok(())
 }
 
 pub fn build_bundle(config_dir: &Path) -> io::Result<BackupBundle> {
@@ -154,7 +226,13 @@ pub fn build_bundle(config_dir: &Path) -> io::Result<BackupBundle> {
         serde_json::json!({})
     };
     let subscriptions = read_dir_entries(&config_dir.join("subscriptions"), ".json");
-    let local_profiles = read_dir_entries(&config_dir.join("local-profiles"), ".yaml");
+    let mut local_profiles = Vec::new();
+    read_local_profile_entries(
+        &config_dir.join("local-profiles"),
+        None,
+        &mut local_profiles,
+    )?;
+    local_profiles.sort_by(|a, b| (&a.directory, &a.filename).cmp(&(&b.directory, &b.filename)));
     Ok(BackupBundle {
         schema_version: CURRENT_SCHEMA_VERSION,
         created_at: utc_stamp_iso(),
@@ -191,6 +269,11 @@ pub fn parse_and_upgrade_bundle(raw: &[u8]) -> io::Result<BackupBundle> {
             "Unsupported backup schema version",
         ));
     }
+    if bundle.schema_version == 1 {
+        for entry in &mut bundle.local_profiles {
+            entry.directory = None;
+        }
+    }
     bundle.schema_version = CURRENT_SCHEMA_VERSION;
     Ok(bundle)
 }
@@ -207,15 +290,18 @@ fn write_file_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// Atomically restore subscription JSONs and local YAML profiles from a bundle,
-/// returning the paths of restored local YAML profiles.
+/// Restore subscription JSONs and local YAML profiles using atomic writes per file.
+/// Return the restored local YAML paths for registration in preferences.
 pub fn restore_bundle_files(config_dir: &Path, bundle: &BackupBundle) -> io::Result<Vec<PathBuf>> {
     fs::create_dir_all(config_dir)?;
     if !bundle.subscriptions.is_empty() {
         let sub_dir = config_dir.join("subscriptions");
         fs::create_dir_all(&sub_dir)?;
         for entry in &bundle.subscriptions {
-            if safe_entry_filename(&entry.filename) && entry.filename.ends_with(".json") {
+            if entry.directory.is_none()
+                && safe_entry_filename(&entry.filename)
+                && entry.filename.ends_with(".json")
+            {
                 write_file_atomic(&sub_dir.join(&entry.filename), entry.content.as_bytes())?;
             }
         }
@@ -223,16 +309,39 @@ pub fn restore_bundle_files(config_dir: &Path, bundle: &BackupBundle) -> io::Res
     let mut restored_local_profiles = Vec::new();
     if !bundle.local_profiles.is_empty() {
         let local_dir = config_dir.join("local-profiles");
-        fs::create_dir_all(&local_dir)?;
+        ensure_profile_directory(&local_dir)?;
         for entry in &bundle.local_profiles {
-            if safe_entry_filename(&entry.filename) && entry.filename.ends_with(".yaml") {
-                let target = local_dir.join(&entry.filename);
-                write_file_atomic(&target, entry.content.as_bytes())?;
-                restored_local_profiles.push(target);
+            if !safe_profile_filename(&entry.filename) {
+                continue;
             }
+            let target = match &entry.directory {
+                None => local_dir.join(&entry.filename),
+                Some(directory) if is_managed_profile_dir(directory) => {
+                    let directory = local_dir.join(directory);
+                    ensure_profile_directory(&directory)?;
+                    directory.join(&entry.filename)
+                }
+                Some(_) => continue,
+            };
+            write_file_atomic(&target, entry.content.as_bytes())?;
+            restored_local_profiles.push(target);
         }
     }
     Ok(restored_local_profiles)
+}
+
+fn ensure_profile_directory(path: &Path) -> io::Result<()> {
+    // The parent already exists. Reject linked directories before writing YAML.
+    match fs::create_dir(path) {
+        Ok(()) => Ok(()),
+        Err(err)
+            if err.kind() == io::ErrorKind::AlreadyExists
+                && fs::symlink_metadata(path)?.is_dir() =>
+        {
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
 }
 
 pub fn read_local_backup(config_dir: &Path, filename: &str) -> io::Result<BackupBundle> {
@@ -301,14 +410,25 @@ pub fn backups_dir(config_dir: &Path) -> PathBuf {
     config_dir.join("backups")
 }
 
+pub fn encode_bundle(bundle: &BackupBundle) -> io::Result<Vec<u8>> {
+    let payload = serde_json::to_vec_pretty(bundle).map_err(io::Error::other)?;
+    if payload.len() as u64 > MAX_BACKUP_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Backup exceeds 16 MiB size limit",
+        ));
+    }
+    Ok(payload)
+}
+
 pub fn create_local_backup(config_dir: &Path) -> io::Result<LocalBackupInfo> {
     let dir = backups_dir(config_dir);
     fs::create_dir_all(&dir)?;
     let bundle = build_bundle(config_dir)?;
-    let payload = serde_json::to_vec_pretty(&bundle).map_err(io::Error::other)?;
+    let payload = encode_bundle(&bundle)?;
     let filename = format!("paw-backup-{}.json", utc_stamp_compact());
     let path = dir.join(&filename);
-    fs::write(&path, &payload)?;
+    write_file_atomic(&path, &payload)?;
     prune_backup_history(&dir);
     Ok(LocalBackupInfo {
         filename,
@@ -707,6 +827,67 @@ mod tests {
         let upgraded = parse_and_upgrade_bundle(legacy).unwrap();
         assert_eq!(upgraded.schema_version, CURRENT_SCHEMA_VERSION);
         assert_eq!(upgraded.preferences["theme_mode"], "dark");
+    }
+
+    #[test]
+    fn backup_round_trip_preserves_same_name_managed_imports() {
+        use crate::profile::local_import::stage_yaml;
+
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let imports = src.path().join("local-profiles");
+        let mut expected = Vec::new();
+        for (folder, mode) in [("first", "rule"), ("second", "direct")] {
+            let source = src.path().join(folder);
+            fs::create_dir(&source).unwrap();
+            let file = source.join("same name.YmL");
+            let yaml = format!("mode: {mode}\n");
+            fs::write(&file, &yaml).unwrap();
+            let staged = stage_yaml(&file, &imports).unwrap();
+            let relative = staged.path().strip_prefix(src.path()).unwrap().to_owned();
+            staged.keep();
+            expected.push((relative, yaml));
+        }
+
+        let backup = create_local_backup(src.path()).unwrap();
+        let bundle = read_local_backup(src.path(), &backup.filename).unwrap();
+        assert_eq!(bundle.local_profiles.len(), 2);
+        restore_bundle(dst.path(), &bundle).unwrap();
+
+        let preferences: serde_json::Value =
+            serde_json::from_slice(&fs::read(dst.path().join("preferences.json")).unwrap())
+                .unwrap();
+        let paths = preferences["profiles"].as_array().unwrap();
+        assert_eq!(paths.len(), 2);
+        for (relative, yaml) in expected {
+            let path = dst.path().join(relative);
+            assert_eq!(fs::read_to_string(&path).unwrap(), yaml);
+            assert!(paths.iter().any(|value| value.as_str() == path.to_str()));
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(backup.path).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn reads_flat_profile_entries_from_version_one_backups() {
+        let bundle = parse_and_upgrade_bundle(
+            br#"{"schema_version":1,"created_at":"fixture","preferences":{},
+                "local_profiles":[{"filename":"old.yaml","content":"mode: rule"}]}"#,
+        )
+        .unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        restore_bundle(dst.path(), &bundle).unwrap();
+        assert_eq!(
+            fs::read_to_string(dst.path().join("local-profiles/old.yaml")).unwrap(),
+            "mode: rule",
+        );
     }
 
     #[test]
