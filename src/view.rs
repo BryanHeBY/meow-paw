@@ -3675,23 +3675,12 @@ fn profile_card_border(
 }
 
 fn card_surface(palette: Palette) -> Div {
-    let base = div()
-        .rounded(px(10.))
+    div()
+        .rounded(px(8.))
         .border_1()
-        .border_color(rgb(palette.line))
+        .border_color(rgb(palette.divider))
         .text_color(rgb(palette.text))
-        .bg(rgb(palette.surface));
-    if palette == LIGHT {
-        base.shadow(vec![BoxShadow {
-            color: rgba(0x0f17_2a0d).into(),
-            offset: point(px(0.), px(1.)),
-            blur_radius: px(3.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-    } else {
-        base
-    }
+        .bg(rgb(palette.surface))
 }
 
 fn themed_card(palette: Palette) -> Div {
@@ -6347,6 +6336,8 @@ mod tests {
         let paths = Page::ALL.into_iter().map(Page::icon).chain([
             "icons/arrow-up-right.svg",
             "icons/arrow-down-left.svg",
+            "icons/copy.svg",
+            "icons/clipboard-paste.svg",
             "icons/chevron-down.svg",
             "icons/chevron-right.svg",
             "icons/circle-check.svg",

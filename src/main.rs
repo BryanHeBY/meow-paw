@@ -270,7 +270,7 @@ fn window_options_with_show(cx: &mut App, show: bool) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(1120.), px(738.)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(640.), px(480.))),
+        window_min_size: Some(size(px(520.), px(480.))),
         focus: show,
         show,
         ..Default::default()

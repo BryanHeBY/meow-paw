@@ -1,63 +1,50 @@
 //! Shared navigation width policy. Page grids budget for the real rail width.
 use gpui_kit::{Pixels, px};
 
-// A labelled rail must fit the longest navigation text without taking
-// the remaining page below its usable content width.
-// At 748 px the 176 px rail still leaves 540 px for the Home summary
-// after page insets. Widening the window must not stack those cards again.
-const LABELLED_BREAKPOINT: f32 = 748.;
-const FULL_BREAKPOINT: f32 = 820.;
+// Keep workspace width monotonic as the rail grows from icons to labels.
+const RESERVED_WORKSPACE: f32 = 684.;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SidebarLayout {
     Icons,
-    Labels,
+    Adaptive(u16),
     Full,
 }
 
 impl SidebarLayout {
     pub(super) fn for_viewport(viewport: Pixels) -> Self {
-        if viewport < px(LABELLED_BREAKPOINT) {
+        let rail = viewport.as_f32() - RESERVED_WORKSPACE;
+        if rail <= 62. {
             Self::Icons
-        } else if viewport < px(FULL_BREAKPOINT) {
-            Self::Labels
-        } else {
+        } else if rail >= 204. {
             Self::Full
+        } else {
+            Self::Adaptive(rail.floor() as u16)
         }
     }
 
     pub(super) fn width(self) -> Pixels {
         px(match self {
             Self::Icons => 62.,
-            Self::Labels => 176.,
+            Self::Adaptive(width) => f32::from(width),
             Self::Full => 204.,
         })
     }
 
     pub(super) fn shows_labels(self) -> bool {
-        self != Self::Icons
+        self.width() >= px(180.)
     }
 
-    // Keep the rail itself at the same width. The all-label medium layout
-    // buys room for wider platform fonts from the row's own gutters.
     pub(super) fn row_padding(self) -> Pixels {
-        px(match self {
-            Self::Icons => 0.,
-            Self::Labels => 2.,
-            Self::Full => 6.,
-        })
+        px(if self == Self::Full { 6. } else { 2. })
     }
 
     pub(super) fn row_icon_gap(self) -> Pixels {
-        px(if self == Self::Labels { 6. } else { 10. })
+        px(if self == Self::Full { 10. } else { 6. })
     }
 
     pub(super) fn padding(self) -> Pixels {
-        px(match self {
-            Self::Icons => 8.,
-            Self::Labels => 5.,
-            Self::Full => 12.,
-        })
+        px(if self == Self::Full { 12. } else { 5. })
     }
 }
 
@@ -66,36 +53,14 @@ mod tests {
     use super::{SidebarLayout, px};
 
     #[test]
-    fn names_stay_visible_at_practical_window_widths() {
-        use SidebarLayout::{Full, Icons, Labels};
-        for (viewport, expected, width, labels) in [
-            (640., Icons, 62., false),
-            (709., Icons, 62., false),
-            (710., Icons, 62., false),
-            (747., Icons, 62., false),
-            (748., Labels, 176., true),
-            (760., Labels, 176., true),
-            (819., Labels, 176., true),
-            (820., Full, 204., true),
-            (1120., Full, 204., true),
-        ] {
-            let actual = SidebarLayout::for_viewport(px(viewport));
-            assert_eq!(actual, expected);
-            assert_eq!(actual.width(), px(width));
-            assert_eq!(actual.shows_labels(), labels);
-            if actual == Labels {
-                let icon = px(18.);
-                let border = px(1.);
-                let label_budget = actual.width()
-                    - actual.padding() * 2.
-                    - actual.row_padding() * 2.
-                    - actual.row_icon_gap()
-                    - icon
-                    - border;
-                assert_eq!(label_budget, px(137.));
-            }
-            // Even just above each width jump the content remains usable.
-            assert!(px(viewport) - actual.width() - px(32.) >= px(500.));
+    fn growing_the_window_never_takes_width_from_the_page() {
+        let mut previous = px(0.);
+        for width in 520..=1200 {
+            let viewport = px(width as f32);
+            let sidebar = SidebarLayout::for_viewport(viewport);
+            let available = viewport - sidebar.width();
+            assert!(available >= previous, "content shrank at {width}px");
+            previous = available;
         }
     }
 }
@@ -178,9 +143,10 @@ mod native_tests {
             for (viewport, expected_width, labelled) in [
                 (1120., 204., true),
                 (640., 62., false),
-                (800., 176., true),
-                (760., 176., true),
-                (820., 204., true),
+                (800., 116., false),
+                (760., 76., false),
+                (840., 156., false),
+                (864., 180., true),
             ] {
                 ui.simulate_resize(size(px(viewport), px(738.)));
                 ui.update(|window, cx| {

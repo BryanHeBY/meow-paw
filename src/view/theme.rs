@@ -53,11 +53,11 @@ fn select_ui_font(cx: &App) -> SharedString {
         pick_installed_font(
             cx,
             &[
-                "Noto Sans CJK SC",
-                "Source Han Sans CN",
                 "Inter",
                 "Adwaita Sans",
                 "Noto Sans",
+                "Noto Sans CJK SC",
+                "Source Han Sans CN",
                 "Ubuntu",
                 "Cantarell",
                 "DejaVu Sans",
@@ -305,6 +305,54 @@ mod tests {
     use gpui_kit::{Hsla, TestAppContext, px, rgb, size, test::TestWindowExt};
     use std::{cell::RefCell, rc::Rc};
     extern crate gpui_kit as gpui;
+
+    #[gpui_kit::test]
+    fn enabled_primary_action_paints_an_opaque_background_in_both_themes(cx: &mut TestAppContext) {
+        use gpui_kit::{AppContext, Context, IntoElement, Render, Window};
+
+        struct PrimaryAction;
+        impl Render for PrimaryAction {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                super::subscription_button("primary-paint", "Apply", true, cx)
+                    .on_click(|_, _, _| {})
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        for dark in [false, true] {
+            let (_, ui) = cx.add_window_view(move |window, cx| {
+                let paw = open(
+                    None,
+                    None,
+                    (Page::Overview, Locale::En),
+                    false,
+                    (Preferences::default(), None),
+                    window,
+                    cx,
+                );
+                paw.update(cx, |paw, cx| paw.set_dark_preview(dark, cx));
+                let action = cx.new(|_| PrimaryAction);
+                gpui_kit::base::Root::new(action, window, cx)
+            });
+            ui.simulate_mouse_move(gpui_kit::point(px(10.), px(80.)), None, Default::default());
+            ui.update(|window, cx| {
+                window.render_frame(cx);
+                let rect = window
+                    .find("primary-paint")
+                    .bounds()
+                    .scale(window.scale_factor());
+                let p = if dark { DARK } else { LIGHT };
+                let expected = Hsla::from(rgb(p.accent)).into();
+                assert!(
+                    window
+                        .painted_quads()
+                        .iter()
+                        .any(|quad| quad.bounds == rect && quad.background == expected),
+                    "enabled primary action did not paint the opaque accent in theme dark={dark}"
+                );
+            });
+        }
+    }
 
     #[gpui_kit::test]
     fn settings_choices_update_paw_widgets_and_preview_without_changing_saved_choice(

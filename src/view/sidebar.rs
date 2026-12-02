@@ -291,21 +291,21 @@ impl Paw {
                     .items_center()
                     .justify_start()
                     .gap(layout.row_icon_gap())
-                    .h(px(40.))
+                    .h(px(if labelled { 46. } else { 40. }))
                     .px(layout.row_padding())
-                    .mb(px(2.))
+                    .mb(px(if labelled { 6. } else { 2. }))
                     .when(!labelled, |row| row.justify_center())
                     .rounded(px(8.))
                     .cursor_pointer()
                     .bg(rgb(if on {
-                        palette.accent_fill
+                        palette.selection
                     } else {
                         palette.chrome
                     }))
-                    .text_color(rgb(if on { palette.accent } else { palette.text }))
+                    .text_color(rgb(palette.text))
                     .hover(move |s| {
                         s.bg(rgb(if on {
-                            palette.accent_fill
+                            palette.selection
                         } else {
                             palette.hover
                         }))
@@ -363,8 +363,8 @@ impl Paw {
                                 // Ellipsize width without clipping the macOS font's descenders.
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(13.))
-                                .line_height(px(20.))
+                                .text_size(px(15.))
+                                .line_height(px(22.))
                                 .font_weight(if on {
                                     FontWeight::BOLD
                                 } else {
