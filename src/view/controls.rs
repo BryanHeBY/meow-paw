@@ -31,6 +31,8 @@ impl Density {
 }
 
 pub(super) const HEIGHT: Pixels = px(32.);
+pub(super) const HEADER_HEIGHT: Pixels = px(36.);
+pub(super) const ROW_ICON_SIDE: Pixels = px(30.);
 const ICON_SIZE: f32 = 15.;
 
 pub(super) fn row() -> Div {
@@ -79,6 +81,62 @@ pub(super) fn secondary(
     caption: impl Into<SharedString>,
 ) -> SemanticButton {
     text(palette, id, caption, Density::Standard)
+}
+
+/// Page-level commands have more visual weight than actions repeated in each row.
+pub(super) fn header_action(
+    palette: Palette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    primary: bool,
+) -> SemanticButton {
+    secondary(palette, id, label)
+        .h(HEADER_HEIGHT)
+        .px_3()
+        .when(primary, |button| {
+            button
+                .px_4()
+                .bg(rgb(palette.accent))
+                .border_color(rgb(palette.accent))
+                .text_color(rgb(palette.on_accent))
+                .hover(move |style| {
+                    style
+                        .bg(rgb(palette.accent))
+                        .text_color(rgb(palette.on_accent))
+                        .border_color(rgb(palette.on_accent))
+                })
+                .focus_visible(move |style| style.border_2().border_color(rgb(palette.on_accent)))
+        })
+}
+
+pub(super) fn row_icon_action(
+    palette: Palette,
+    id: impl Into<ElementId>,
+    glyph: UiIcon,
+    label: impl Into<SharedString>,
+    disabled: bool,
+) -> SemanticButton {
+    let label = label.into();
+    let clear = gpui_kit::transparent_black();
+    icon_surface(palette, id, label.clone(), Density::Compact)
+        .size(ROW_ICON_SIDE)
+        .rounded_full()
+        .bg(clear)
+        .border_color(clear)
+        .disabled(disabled)
+        .child(line_icon(glyph, palette.muted, 16.))
+        .hover(move |style| style.bg(rgb(palette.hover)))
+        .focus_visible(move |style| {
+            style
+                .bg(rgb(palette.accent_fill))
+                .border_color(rgb(palette.focus))
+        })
+        .styles(move |states| {
+            states.disabled(move |style| style.bg(clear).border_color(clear).opacity(0.55))
+        })
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        })
 }
 
 pub(super) fn secondary_state(
@@ -282,7 +340,7 @@ pub(super) fn segmented_item(
 #[cfg(all(test, feature = "visual-test", target_os = "linux"))]
 mod tests {
     use super::super::{Locale, Page, Preferences, open};
-    use super::{Density, HEIGHT};
+    use super::{HEADER_HEIGHT, HEIGHT, ROW_ICON_SIDE};
     use gpui_kit::{Pixels, TestAppContext, Window, px, test::TestWindowExt};
     use meow_paw::{
         app::EngineStatus,
@@ -391,10 +449,17 @@ mod tests {
                                     window.find(("connection-destination", 0usize)).bounds();
                                 let context = window.find(("connection-context", 0usize)).bounds();
                                 let close = window.find("connection-close:example").bounds();
-                                assert_eq!(address.size.height, px(20.));
-                                assert_eq!(context.size.height, px(17.));
+                                assert_eq!(
+                                    window.find("connections-view-mode").bounds().size.height,
+                                    HEADER_HEIGHT
+                                );
+                                assert_eq!(address.size.height, px(19.));
+                                assert_eq!(context.size.height, px(16.));
                                 assert_eq!(address.bottom() + px(2.), context.origin.y);
-                                assert_eq!(close.size.height, Density::Compact.height());
+                                assert_eq!(
+                                    close.size,
+                                    gpui_kit::size(ROW_ICON_SIDE, ROW_ICON_SIDE)
+                                );
                                 assert_eq!(row.center().y, close.center().y);
                                 assert!(row.right() <= close.origin.x && close.right() <= width);
                             }

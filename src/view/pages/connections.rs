@@ -814,7 +814,7 @@ impl Paw {
             } else {
                 (Some(totals_pill), None)
             };
-            let view_toggle = themed_secondary_button(
+            let view_toggle = controls::header_action(
                 chrome,
                 "connections-view-mode",
                 self.locale.message(if table_mode {
@@ -822,6 +822,7 @@ impl Paw {
                 } else {
                     Message::ConnectionsViewTable
                 }),
+                false,
             )
             .on_click(cx.listener(move |paw, _, _, cx| {
                 let _ = paw
@@ -831,10 +832,11 @@ impl Paw {
             }));
 
             let columns_btn = table_mode.then(|| {
-                themed_secondary_button(
+                controls::header_action(
                     chrome,
                     "connections-columns-btn",
                     self.locale.message(Message::ConnectionsColumns),
+                    false,
                 )
                 .on_click(cx.listener(|paw, _, window, cx| {
                     paw.open_connection_columns_dialog(window, cx);
@@ -855,10 +857,11 @@ impl Paw {
 
             let bulk_action = if self.closed_connections_open {
                 has_closed.then(|| {
-                    themed_secondary_button(
+                    controls::header_action(
                         chrome,
                         "connections-clear-closed",
                         self.locale.message(Message::ConnectionsClearClosed),
+                        true,
                     )
                     .on_click(cx.listener(|paw, _, _, cx| {
                         if let Some(desktop) = paw.desktop.as_ref() {
@@ -871,10 +874,11 @@ impl Paw {
                 can_close_all.then(|| {
                     let locale = self.locale;
                     let owner = cx.entity();
-                    themed_secondary_button(
+                    controls::header_action(
                         chrome,
                         "connections-close-all",
                         locale.message(Message::ConnectionsCloseAll),
+                        true,
                     )
                     .on_click(cx.listener(move |_, _, window, cx| {
                         let owner = owner.clone();
@@ -1534,6 +1538,9 @@ impl Paw {
                                         total.map(bytes)
                                     };
                                     transfer_amount(palette, arrow, value, color)
+                                        .text_size(px(11.5))
+                                        .line_height(px(16.))
+                                        .text_color(rgb(palette.muted))
                                 };
                             let detail_label = format!(
                                 "{} · {destination}",
@@ -1570,7 +1577,7 @@ impl Paw {
                                                 .flex_col()
                                                 .gap(px(2.))
                                                 .child(
-                                                    typography::primary_value(
+                                                    typography::list_value(
                                                         palette,
                                                         destination.clone(),
                                                     )
@@ -1579,7 +1586,7 @@ impl Paw {
                                                     .truncate(),
                                                 )
                                                 .child(
-                                                    typography::caption(palette, context)
+                                                    typography::list_caption(palette, context)
                                                         .id(("connection-context", *index))
                                                         .test_support()
                                                         .truncate(),

@@ -6,6 +6,7 @@ pub(super) struct Palette {
     pub(super) chrome: u32,
     pub(super) surface: u32,
     pub(super) text: u32,
+    pub(super) body: u32,
     pub(super) muted: u32,
     pub(super) line: u32,
     pub(super) divider: u32,
@@ -32,6 +33,7 @@ pub(super) const LIGHT: Palette = Palette {
     chrome: 0xffffff,
     surface: 0xffffff,
     text: 0x102a43,
+    body: 0x354f64,
     muted: 0x526b7a,
     line: 0xdce5ee,
     divider: 0xe9eff5,
@@ -58,6 +60,7 @@ pub(super) const DARK: Palette = Palette {
     chrome: 0x142531,
     surface: 0x192b39,
     text: 0xe8f2fa,
+    body: 0xc8d9e5,
     muted: 0x9db6c6,
     line: 0x263646,
     divider: 0x1e2c3a,
@@ -122,11 +125,13 @@ mod tests {
     fn both_palettes_keep_text_and_focus_distinct() {
         for p in [LIGHT, DARK] {
             for bg in [p.canvas, p.chrome, p.surface] {
-                for fg in [p.text, p.muted, p.accent, p.error, p.down, p.up] {
+                for fg in [p.text, p.body, p.muted, p.accent, p.error, p.down, p.up] {
                     assert!(contrast(fg, bg) >= 4.5, "{fg:#x} on {bg:#x}");
                 }
                 assert!(contrast(p.focus, bg) >= 3.);
             }
+            assert!(contrast(p.body, p.surface) < contrast(p.text, p.surface));
+            assert!(contrast(p.body, p.surface) > contrast(p.muted, p.surface));
             assert!(contrast(p.focus, p.accent_fill) >= 3.);
             assert!(contrast(p.accent, p.accent_fill) >= 4.5);
             assert!(contrast(p.on_accent, p.accent) >= 4.5);

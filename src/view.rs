@@ -4709,17 +4709,16 @@ fn connection_close_button(
     disabled: bool,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> SemanticButton {
-    controls::text(
+    controls::row_icon_action(
         palette,
         SharedString::from(format!("connection-close:{id}")),
-        locale.message(Message::CloseConnection),
-        controls::Density::Compact,
+        UiIcon::Close,
+        format!(
+            "{}: {destination}",
+            locale.message(Message::CloseConnectionAction)
+        ),
+        disabled,
     )
-    .accessibility_label(format!(
-        "{}: {destination}",
-        locale.message(Message::CloseConnectionAction)
-    ))
-    .disabled(disabled)
     .on_click(move |event, window, cx| {
         if disabled {
             return;

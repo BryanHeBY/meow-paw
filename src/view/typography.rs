@@ -30,6 +30,23 @@ pub(super) fn primary_value(palette: Palette, text: impl Into<SharedString>) -> 
         .child(text.into())
 }
 
+pub(super) fn list_value(palette: Palette, text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(13.))
+        .line_height(px(19.))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(rgb(palette.body))
+        .child(text.into())
+}
+
+pub(super) fn list_caption(palette: Palette, text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(11.5))
+        .line_height(px(16.))
+        .text_color(rgb(palette.muted))
+        .child(text.into())
+}
+
 pub(super) fn caption(palette: Palette, text: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(12.))
