@@ -257,6 +257,8 @@ mod tests {
             ),
             suggested_interval_minutes: None,
             user_info: None,
+            suggested_name: None,
+            web_page_url: None,
         }
     }
 

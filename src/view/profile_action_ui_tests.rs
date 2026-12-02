@@ -286,6 +286,8 @@ fn subscription_import_completion_does_not_stage_or_apply_the_new_record(cx: &mu
                     }),
                     expires_unix: None,
                 }),
+                suggested_name: None,
+                web_page_url: None,
             },
             RefreshPolicy::default(),
         )

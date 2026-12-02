@@ -172,6 +172,8 @@ fn manual_subscription_refresh_applies_current_disk_commit_to_the_owned_controll
             "mode: {mode}\nproxies: [{{name: Local, type: direct}}]\nrules: ['MATCH,DIRECT']\n"
         ),
         suggested_interval_minutes: None,
+        suggested_name: None,
+        web_page_url: None,
     };
     let active = store
         .import(

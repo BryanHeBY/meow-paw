@@ -90,6 +90,15 @@ pub(super) struct HomeIpState {
 }
 
 impl HomeIpState {
+    pub(super) fn was_ready(&self) -> bool {
+        matches!(self.status, HomeIpStatus::Ready(_))
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.status = HomeIpStatus::Idle;
+        self.shared = None;
+    }
+
     pub(super) fn start(&mut self, port: u16) {
         self.status = HomeIpStatus::Checking;
         let shared = Arc::new(Mutex::new(None));
@@ -187,8 +196,9 @@ impl Paw {
                     palette.error,
                 ),
             };
-            div()
-                .id(("home-site-tile", index))
+            SemanticButton::new(("home-site-tile", index))
+                .accessibility_label(format!("{}: {}", site.name, label))
+                .disabled(!can_test)
                 .min_w(px(110.))
                 .flex_1()
                 .rounded_md()
@@ -199,11 +209,16 @@ impl Paw {
                 .py_2()
                 .flex()
                 .flex_col()
+                .items_start()
                 .gap_1()
+                .focus_visible(move |s| s.border_2().border_color(rgb(palette.focus)))
                 .when(can_test, |el| {
                     el.cursor_pointer()
                         .hover(move |s| s.bg(rgb(palette.hover)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, event, _, cx| {
+                            if matches!(event, ClickEvent::Keyboard(_)) {
+                                cx.stop_propagation();
+                            }
                             if let Some(port) = this.state().1 {
                                 this.home_site_test.start(port, vec![index]);
                                 cx.notify();
@@ -300,8 +315,15 @@ impl Paw {
                 } else {
                     mask_ip(&info.ip)
                 };
+                let ip_to_copy = info.ip.clone();
+                let locale = self.locale;
+                let region_code = if info.country_code.is_empty() {
+                    String::new()
+                } else {
+                    meow_paw::unlock::format_region_with_flag(&info.country_code)
+                };
                 let location = [
-                    info.country_code.as_str(),
+                    region_code.as_str(),
                     info.country.as_str(),
                     info.city.as_str(),
                 ]
@@ -321,6 +343,7 @@ impl Paw {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .justify_between()
                             .gap_2()
@@ -332,21 +355,45 @@ impl Paw {
                                     .child(shown_ip),
                             )
                             .child(
-                                themed_secondary_button(
-                                    palette,
-                                    "home-ip-reveal",
-                                    if self.home_ip.reveal_ip {
-                                        self.locale.message(Message::HomeIpHide)
-                                    } else {
-                                        self.locale.message(Message::HomeIpReveal)
-                                    },
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.home_ip.reveal_ip = !this.home_ip.reveal_ip;
-                                        cx.notify();
-                                    },
-                                )),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        themed_secondary_button(
+                                            palette,
+                                            "home-ip-copy",
+                                            self.locale.message(Message::Copy),
+                                        )
+                                        .on_click(
+                                            move |_, window, cx| {
+                                                notice::copy(
+                                                    ip_to_copy.clone(),
+                                                    locale,
+                                                    Message::HomeIpCopied,
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        ),
+                                    )
+                                    .child(
+                                        themed_secondary_button(
+                                            palette,
+                                            "home-ip-reveal",
+                                            if self.home_ip.reveal_ip {
+                                                self.locale.message(Message::HomeIpHide)
+                                            } else {
+                                                self.locale.message(Message::HomeIpReveal)
+                                            },
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.home_ip.reveal_ip = !this.home_ip.reveal_ip;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    ),
                             ),
                     )
                     .child(

@@ -86,6 +86,8 @@ struct Selections {
     #[serde(skip_serializing_if = "HomeRouteSort::is_default")]
     home_route_sort: HomeRouteSort,
     #[serde(skip_serializing_if = "Option::is_none")]
+    home_selected_group: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     proxy_columns: Option<u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     profile_order: Vec<PathBuf>,
@@ -1344,6 +1346,8 @@ mod tests {
                     yaml: "proxies: [{name: old, type: direct}]\n".into(),
                     suggested_interval_minutes: None,
                     user_info: None,
+                    suggested_name: None,
+                    web_page_url: None,
                 },
                 Default::default(),
             )
@@ -1406,6 +1410,8 @@ mod tests {
                     yaml: "proxies: [{name: old, type: direct}]\n".into(),
                     suggested_interval_minutes: None,
                     user_info: None,
+                    suggested_name: None,
+                    web_page_url: None,
                 },
                 Default::default(),
             )

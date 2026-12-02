@@ -68,11 +68,12 @@ pub struct SubscriptionMetadata {
     pub interval: Option<DisplayInterval>,
     pub user_info: Option<SubscriptionUserInfo>,
     pub automatic_refresh_due_at: Option<u64>,
+    pub web_page_url: Option<String>,
 }
 
 // Older readers reject unknown record keys but ignore unknown keys inside
 // policy. Keep metadata optional here so rollback can still load the profile.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 struct StoredPolicy {
     #[serde(flatten)]
     local: RefreshPolicy,
@@ -80,6 +81,8 @@ struct StoredPolicy {
     provider_user_info: Option<SubscriptionUserInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     automatic_refresh_anchor: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    web_page_url: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -119,6 +122,12 @@ impl SavedSubscription {
             name: self.name.as_deref().and_then(sanitize_name),
             user_info: self.policy.provider_user_info,
             automatic_refresh_due_at: self.automatic_refresh_due_at(),
+            web_page_url: self
+                .policy
+                .web_page_url
+                .as_deref()
+                .filter(|u| u.starts_with("https://") && u.len() <= 512)
+                .map(str::to_owned),
             interval: self
                 .policy
                 .local
@@ -239,12 +248,13 @@ impl SubscriptionStore {
             url: url.into(),
             identity: None,
             incarnation: None,
-            name: None,
+            name: download.suggested_name.as_deref().and_then(sanitize_name),
             yaml: download.yaml,
             policy: StoredPolicy {
                 local: policy,
                 provider_user_info: download.user_info,
                 automatic_refresh_anchor: None,
+                web_page_url: download.web_page_url,
             },
             provider_interval_minutes: download.suggested_interval_minutes,
         };
@@ -445,7 +455,13 @@ impl SubscriptionStore {
             );
         }
         record.yaml = download.yaml;
+        if record.name.is_none() {
+            record.name = download.suggested_name.as_deref().and_then(sanitize_name);
+        }
         record.policy.provider_user_info = download.user_info;
+        if download.web_page_url.is_some() {
+            record.policy.web_page_url = download.web_page_url;
+        }
         record.provider_interval_minutes = download.suggested_interval_minutes;
         self.write(id, &record, commit)?;
         Ok(record)
@@ -759,6 +775,8 @@ mod tests {
             yaml: yaml.to_owned(),
             suggested_interval_minutes: Some(minutes),
             user_info: None,
+            suggested_name: None,
+            web_page_url: None,
         }
     }
 
@@ -1560,6 +1578,8 @@ mod tests {
             yaml: OLD.into(),
             suggested_interval_minutes: None,
             user_info: None,
+            suggested_name: None,
+            web_page_url: None,
         };
         let id = store
             .import(
@@ -1589,6 +1609,8 @@ mod tests {
                     yaml: NEW.into(),
                     suggested_interval_minutes: None,
                     user_info: None,
+                    suggested_name: None,
+                    web_page_url: None,
                 },
             )
             .unwrap();

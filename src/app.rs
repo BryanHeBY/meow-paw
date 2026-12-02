@@ -445,11 +445,16 @@ impl GroupProbeResults {
 
     /// Only one target may be in flight; completed entries cannot be restarted.
     pub fn begin(&mut self, index: usize) -> bool {
-        if self
+        self.begin_bounded(index, 1)
+    }
+
+    pub(crate) fn begin_bounded(&mut self, index: usize, limit: usize) -> bool {
+        let running = self
             .rows
             .iter()
-            .any(|(_, status)| *status == Some(ProxyProbeStatus::Running))
-        {
+            .filter(|(_, status)| *status == Some(ProxyProbeStatus::Running))
+            .count();
+        if running >= limit {
             return false;
         }
         let Some((_, status @ None)) = self.rows.get_mut(index) else {
@@ -1612,7 +1617,7 @@ fn run(
     let (probe_tx, probe_rx) = mpsc::channel();
     let (unlock_tx, unlock_rx) = mpsc::channel();
     let (unlock_progress_tx, unlock_progress_rx) = mpsc::channel();
-    let mut probe_inflight = false;
+    let mut probe_inflight: usize = 0;
     let cancelled = || stop.load(Ordering::Acquire) || quit.load(Ordering::Acquire);
     loop {
         if quit.load(Ordering::Acquire) {
@@ -2217,7 +2222,7 @@ fn run(
             Ok(Command::ProbeProxy { epoch, target, url }) => {
                 if let Some(active) = &session
                     && epoch == generation
-                    && !probe_inflight
+                    && probe_inflight == 0
                 {
                     let mut s = snapshot.lock().expect("snapshot poisoned");
                     let resolved = s
@@ -2237,7 +2242,7 @@ fn run(
                     let timeout_ms = control.probe_timeout_ms.load(Ordering::Acquire);
                     s.probes.begin(url.clone(), target.clone());
                     s.probe_busy = true;
-                    probe_inflight = true;
+                    probe_inflight = 1;
                     if thread::Builder::new()
                         .name("paw-proxy-probe".into())
                         .spawn(move || {
@@ -2255,7 +2260,7 @@ fn run(
                         })
                         .is_err()
                     {
-                        probe_inflight = false;
+                        probe_inflight = 0;
                         s.probe_busy = false;
                         let group_run = s.group_run_id;
                         s.probes
@@ -2431,9 +2436,9 @@ fn run(
         }
 
         while let Ok(completion) = probe_rx.try_recv() {
-            probe_inflight = false;
+            probe_inflight = probe_inflight.saturating_sub(1);
             change(snapshot, |s| {
-                s.probe_busy = false;
+                s.probe_busy = probe_inflight > 0;
                 match completion {
                     ProbeCompletion::Single(epoch, target, status) => {
                         finish_proxy_probe(s, epoch, target, status)
@@ -2455,19 +2460,23 @@ fn run(
 
         // The lock is held through the dispatch decision and thread creation. URL,
         // mode and session invalidation use the same lock and prevent later dispatches.
+        const GROUP_PROBE_CONCURRENCY: usize = 4;
         if let Some(active) = &session
-            && !probe_inflight
+            && probe_inflight < GROUP_PROBE_CONCURRENCY
             && !cancelled()
         {
             let mut s = snapshot.lock().expect("snapshot poisoned");
-            let next = s.group_probe.as_ref().filter(|g| g.active).and_then(|g| {
-                g.results
-                    .rows
-                    .iter()
-                    .position(|(_, status)| status.is_none())
-                    .map(|index| (index, g.results.rows[index].0.clone()))
-            });
-            if let Some((index, target)) = next {
+            while probe_inflight < GROUP_PROBE_CONCURRENCY && !cancelled() {
+                let next = s.group_probe.as_ref().filter(|g| g.active).and_then(|g| {
+                    g.results
+                        .rows
+                        .iter()
+                        .position(|(_, status)| status.is_none())
+                        .map(|index| (index, g.results.rows[index].0.clone()))
+                });
+                let Some((index, target)) = next else {
+                    break;
+                };
                 let valid = !cancelled()
                     && s.group_probe
                         .as_ref()
@@ -2477,60 +2486,56 @@ fn run(
                         g.active = false;
                         g.interrupted = true;
                     }
+                    s.revision = s.revision.wrapping_add(1);
+                    break;
+                }
+                let g = s.group_probe.as_mut().unwrap();
+                let (epoch, run_id, url) =
+                    (g.results.epoch, g.results.run_id, g.results.url.clone());
+                if !g.results.begin_bounded(index, GROUP_PROBE_CONCURRENCY) {
+                    break;
+                }
+                let controller = active.controller.clone();
+                let tx = probe_tx.clone();
+                let requested = target.clone();
+                let request_url = url.clone();
+                let timeout_ms = control.probe_timeout_ms.load(Ordering::Acquire);
+                if thread::Builder::new()
+                    .name("paw-group-probe".into())
+                    .spawn(move || {
+                        let status = controller
+                            .delay_with_timeout(
+                                &requested.origin,
+                                &requested.name,
+                                &request_url,
+                                timeout_ms,
+                            )
+                            .ok()
+                            .filter(|ms| *ms > 0)
+                            .map_or(ProxyProbeStatus::Unavailable, ProxyProbeStatus::Measured);
+                        let _ = tx.send(ProbeCompletion::Group {
+                            epoch,
+                            run_id,
+                            url: request_url,
+                            index,
+                            target: requested,
+                            status,
+                        });
+                    })
+                    .is_ok()
+                {
+                    probe_inflight += 1;
+                    s.probe_busy = true;
+                    s.revision = s.revision.wrapping_add(1);
                 } else {
                     let g = s.group_probe.as_mut().unwrap();
-                    let (epoch, run_id, url) =
-                        (g.results.epoch, g.results.run_id, g.results.url.clone());
-                    if g.results.begin(index) {
-                        let controller = active.controller.clone();
-                        let tx = probe_tx.clone();
-                        let requested = target.clone();
-                        let request_url = url.clone();
-                        let timeout_ms = control.probe_timeout_ms.load(Ordering::Acquire);
-                        if thread::Builder::new()
-                            .name("paw-group-probe".into())
-                            .spawn(move || {
-                                let status = controller
-                                    .delay_with_timeout(
-                                        &requested.origin,
-                                        &requested.name,
-                                        &request_url,
-                                        timeout_ms,
-                                    )
-                                    .ok()
-                                    .filter(|ms| *ms > 0)
-                                    .map_or(
-                                        ProxyProbeStatus::Unavailable,
-                                        ProxyProbeStatus::Measured,
-                                    );
-                                let _ = tx.send(ProbeCompletion::Group {
-                                    epoch,
-                                    run_id,
-                                    url: request_url,
-                                    index,
-                                    target: requested,
-                                    status,
-                                });
-                            })
-                            .is_ok()
-                        {
-                            probe_inflight = true;
-                            s.probe_busy = true;
-                        } else {
-                            let g = s.group_probe.as_mut().unwrap();
-                            g.results.finish(
-                                epoch,
-                                run_id,
-                                index,
-                                &target,
-                                ProxyProbeStatus::Unavailable,
-                            );
-                            g.active = false;
-                            g.interrupted = true;
-                        }
-                    }
+                    g.results
+                        .finish(epoch, run_id, index, &target, ProxyProbeStatus::Unavailable);
+                    g.active = false;
+                    g.interrupted = true;
+                    s.revision = s.revision.wrapping_add(1);
+                    break;
                 }
-                s.revision = s.revision.wrapping_add(1);
             }
         }
 
@@ -2906,7 +2911,12 @@ fn finish_group_probe(
     if valid {
         let g = s.group_probe.as_mut().unwrap();
         if g.results.finish(epoch, run_id, index, target, status)
-            && g.results.rows.iter().all(|(_, status)| status.is_some())
+            && g.results.rows.iter().all(|(_, status)| {
+                matches!(
+                    status,
+                    Some(ProxyProbeStatus::Measured(_) | ProxyProbeStatus::Unavailable)
+                )
+            })
         {
             g.active = false;
         }

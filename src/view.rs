@@ -1345,7 +1345,7 @@ pub fn open(
             home_cards_focus: cx.focus_handle(),
             home_restart_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-            home_selected_group: None,
+            home_selected_group: preferences.home_selected_group().map(str::to_owned),
             unlock_tab: pages::unlock::UnlockTab::default(),
             media_unlock: pages::unlock::MediaUnlockState::from_saved(
                 preferences.unlock_media_results(),
@@ -1759,6 +1759,13 @@ impl Paw {
                         }
                         if self.snapshot.profile != snap.profile {
                             self.last_unlock_group = None;
+                        }
+                        if let meow_paw::app::EngineStatus::Running { mixed_port } = snap.engine {
+                            if self.home_ip.was_ready() {
+                                self.home_ip.start(mixed_port);
+                            }
+                        } else {
+                            self.home_ip.reset();
                         }
                     }
                     if log_review_context_changed(&self.snapshot, &snap) {
@@ -5148,6 +5155,7 @@ mod tests {
             interval: None,
             user_info: None,
             automatic_refresh_due_at: None,
+            web_page_url: None,
         };
         let names = [
             local_profile_display_name(Path::new("/private/secret/Home.yaml")),
@@ -5258,12 +5266,14 @@ mod tests {
             interval: Some(DisplayInterval::Provider(60)),
             user_info: None,
             automatic_refresh_due_at: None,
+            web_page_url: None,
         });
         let new = Some(SubscriptionMetadata {
             name: Some("New name".into()),
             interval: Some(DisplayInterval::Provider(120)),
             user_info: None,
             automatic_refresh_due_at: None,
+            web_page_url: None,
         });
         let mut current = HashMap::from([(refreshed.clone(), new.clone()), (failed.clone(), None)]);
         merge_subscription_metadata(
@@ -5290,6 +5300,7 @@ mod tests {
             interval: None,
             user_info: None,
             automatic_refresh_due_at: None,
+            web_page_url: None,
         };
         assert_eq!(
             super::subscription_display_name(super::Locale::En, id, Some(&metadata)),

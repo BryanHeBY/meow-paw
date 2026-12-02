@@ -27,6 +27,7 @@ struct ProfileMenuTarget {
     profile: PathBuf,
     all_order: Vec<PathBuf>,
     subscription: Option<SubscriptionId>,
+    web_page_url: Option<String>,
     can_remove: bool,
     next: bool,
     unreadable: bool,
@@ -44,6 +45,7 @@ impl Paw {
             profile,
             all_order,
             subscription,
+            web_page_url,
             can_remove,
             next,
             unreadable,
@@ -85,6 +87,19 @@ impl Paw {
                         }
                     });
                 }));
+            }
+            if let Some(url) = web_page_url
+                .as_ref()
+                .filter(|url| url.starts_with("https://"))
+                .cloned()
+            {
+                menu = menu.item(
+                    PopupMenuItem::new(locale.message(Message::ProfileOpenWebsite)).on_click(
+                        move |_, _, cx| {
+                            cx.open_url(&url);
+                        },
+                    ),
+                );
             }
             if !unreadable {
                 let paw = paw.clone();
@@ -518,57 +533,78 @@ impl Paw {
                 }
                 cx.notify();
             }));
-        let global_merge_btn = themed_secondary_button(
-            chrome,
-            "profiles-global-merge",
-            self.locale.message(Message::EnhanceGlobalMerge),
-        )
-        .on_click(cx.listener(|paw, _, window, cx| {
-            paw.open_merge_editor_dialog(None, window, cx);
-        }));
-        let rules_editor_btn = themed_secondary_button(
-            chrome,
-            "profiles-rules-editor",
-            self.locale.message(Message::EnhanceRulesEditor),
-        )
-        .on_click(cx.listener(|paw, _, window, cx| {
-            paw.open_rules_editor_dialog(Vec::new(), Message::EnhanceRulesEditor, window, cx);
-        }));
-        let nodes_groups_btn = themed_secondary_button(
-            chrome,
-            "profiles-nodes-groups-editor",
-            self.locale.message(Message::EnhanceProxiesGroupsEditor),
-        )
-        .on_click(cx.listener(|paw, _, window, cx| {
-            paw.open_proxies_groups_editor_dialog(window, cx);
-        }));
-        let proxy_chain_btn = themed_secondary_button(
-            chrome,
-            "profiles-proxy-chain",
-            self.locale.message(Message::EnhanceProxyChain),
-        )
-        .on_click(cx.listener(|paw, _, window, cx| {
-            paw.open_proxy_chain_dialog(window, cx);
-        }));
-        let script_btn = themed_secondary_button(
-            chrome,
-            "profiles-script-editor",
-            self.locale.message(Message::EnhanceScriptEditor),
-        )
-        .on_click(cx.listener(|paw, _, window, cx| {
-            paw.open_script_editor_dialog(window, cx);
-        }));
+        let enhance_menu_btn =
+            {
+                use gpui_kit::component::Sizable;
+                let paw_entity = cx.weak_entity();
+                let locale = self.locale;
+                Button::new("profiles-enhance-menu")
+                    .small()
+                    .accessibility_label(locale.message(Message::ProfileEnhanceTools))
+                    .label(format!(
+                        "{} ▾",
+                        locale.message(Message::ProfileEnhanceTools)
+                    ))
+                    .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                        let p1 = paw_entity.clone();
+                        let p2 = paw_entity.clone();
+                        let p3 = paw_entity.clone();
+                        let p4 = paw_entity.clone();
+                        let p5 = paw_entity.clone();
+                        menu.item(
+                            PopupMenuItem::new(locale.message(Message::EnhanceGlobalMerge))
+                                .on_click(move |_, window, cx| {
+                                    let _ = p1.update(cx, |paw, cx| {
+                                        paw.open_merge_editor_dialog(None, window, cx);
+                                    });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(locale.message(Message::EnhanceRulesEditor))
+                                .on_click(move |_, window, cx| {
+                                    let _ = p2.update(cx, |paw, cx| {
+                                        paw.open_rules_editor_dialog(
+                                            Vec::new(),
+                                            Message::EnhanceRulesEditor,
+                                            window,
+                                            cx,
+                                        );
+                                    });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(locale.message(Message::EnhanceProxiesGroupsEditor))
+                                .on_click(move |_, window, cx| {
+                                    let _ = p3.update(cx, |paw, cx| {
+                                        paw.open_proxies_groups_editor_dialog(window, cx);
+                                    });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(locale.message(Message::EnhanceProxyChain))
+                                .on_click(move |_, window, cx| {
+                                    let _ = p4.update(cx, |paw, cx| {
+                                        paw.open_proxy_chain_dialog(window, cx);
+                                    });
+                                }),
+                        )
+                        .item(
+                            PopupMenuItem::new(locale.message(Message::EnhanceScriptEditor))
+                                .on_click(move |_, window, cx| {
+                                    let _ = p5.update(cx, |paw, cx| {
+                                        paw.open_script_editor_dialog(window, cx);
+                                    });
+                                }),
+                        )
+                    })
+            };
         tools.actions = Some(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(global_merge_btn)
-                .child(rules_editor_btn)
-                .child(nodes_groups_btn)
-                .child(proxy_chain_btn)
-                .child(script_btn)
+                .child(enhance_menu_btn)
                 .child(proxy_toggle)
                 .child(select_toggle)
                 .into_any_element(),
@@ -1001,12 +1037,14 @@ impl Paw {
                 let drop_order = ordered_paths.clone();
                 let drag_label = name.clone();
                 let toggle_select_path = profile.clone();
+                let web_page_url = metadata.and_then(|metadata| metadata.web_page_url.clone());
                 let can_remove = !confirmed_active && !active && applying.is_none();
                 let menu_builder = self.profile_context_menu(
                     ProfileMenuTarget {
                         profile: profile.clone(),
                         all_order: ordered_paths.clone(),
                         subscription,
+                        web_page_url: web_page_url.clone(),
                         can_remove,
                         next,
                         unreadable,
@@ -1026,6 +1064,7 @@ impl Paw {
                         profile: profile.clone(),
                         all_order: ordered_paths.clone(),
                         subscription,
+                        web_page_url,
                         can_remove,
                         next,
                         unreadable,

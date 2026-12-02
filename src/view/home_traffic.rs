@@ -274,12 +274,31 @@ impl Paw {
                         let denom = window_secs.saturating_sub(1).max(1) as f32;
                         let step = bounds.size.width / denom;
                         let pad = window_secs.saturating_sub(samples.len());
+                        let baseline_y = bounds.origin.y + bounds.size.height - px(2.);
                         for (upload, color) in [(false, down_color), (true, up_color)] {
-                            let mut path = PathBuilder::stroke(px(1.75));
-                            let mut connected = false;
+                            let mut stroke = PathBuilder::stroke(px(1.75));
+                            let mut segment: Vec<gpui_kit::Point<Pixels>> = Vec::new();
+                            let paint_fill =
+                                |pts: &[gpui_kit::Point<Pixels>], window: &mut Window| {
+                                    if pts.len() < 2 {
+                                        return;
+                                    }
+                                    let mut area = PathBuilder::fill();
+                                    area.move_to(point(pts[0].x, baseline_y));
+                                    for pt in pts {
+                                        area.line_to(*pt);
+                                    }
+                                    area.line_to(point(pts[pts.len() - 1].x, baseline_y));
+                                    area.close();
+                                    if let Ok(path) = area.build() {
+                                        window
+                                            .paint_path(path, gpui_kit::rgba((color << 8) | 0x22));
+                                    }
+                                };
                             for (index, sample) in samples.iter().enumerate() {
                                 let Some(rate) = sample else {
-                                    connected = false;
+                                    paint_fill(&segment, window);
+                                    segment.clear();
                                     continue;
                                 };
                                 let value = if upload { rate.up } else { rate.down };
@@ -288,14 +307,16 @@ impl Paw {
                                 let y = bounds.origin.y
                                     + px(2.)
                                     + (bounds.size.height - px(4.)) * (1. - ratio);
-                                if connected {
-                                    path.line_to(point(x, y));
+                                let pt = point(x, y);
+                                if segment.is_empty() {
+                                    stroke.move_to(pt);
                                 } else {
-                                    path.move_to(point(x, y));
+                                    stroke.line_to(pt);
                                 }
-                                connected = true;
+                                segment.push(pt);
                             }
-                            if let Ok(path) = path.build() {
+                            paint_fill(&segment, window);
+                            if let Ok(path) = stroke.build() {
                                 window.paint_path(path, rgb(color));
                             }
                         }

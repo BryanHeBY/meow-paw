@@ -34,6 +34,8 @@ pub struct Download {
     pub yaml: String,
     pub suggested_interval_minutes: Option<u32>,
     pub user_info: Option<SubscriptionUserInfo>,
+    pub suggested_name: Option<String>,
+    pub web_page_url: Option<String>,
 }
 
 /// Numeric provider metadata only. Never keep the original header text.
@@ -92,6 +94,87 @@ fn parse_user_info(header: &str) -> Option<SubscriptionUserInfo> {
         traffic,
         expires_unix,
     })
+}
+
+fn percent_decode_utf8(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?;
+            let byte = u8::from_str_radix(hex, 16).ok()?;
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn sanitize_suggested_name(raw: &str) -> Option<String> {
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    let trimmed = base
+        .strip_suffix(".yaml")
+        .or_else(|| base.strip_suffix(".YAML"))
+        .or_else(|| base.strip_suffix(".yml"))
+        .or_else(|| base.strip_suffix(".YML"))
+        .unwrap_or(base)
+        .trim();
+    let cleaned: String = trimmed
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(80)
+        .collect();
+    let cleaned = cleaned.trim().to_owned();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+fn parse_content_disposition_name(header: &str) -> Option<String> {
+    if header.len() > 512 {
+        return None;
+    }
+    let mut plain = None;
+    for part in header.split(';') {
+        let Some((key, value)) = part.trim().split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        if key.eq_ignore_ascii_case("filename*") {
+            let raw = value.trim_matches('"');
+            let encoded = raw.split_once("''").map(|(_, rest)| rest).unwrap_or(raw);
+            if let Some(decoded) = percent_decode_utf8(encoded)
+                && let Some(name) = sanitize_suggested_name(&decoded)
+            {
+                return Some(name);
+            }
+        } else if key.eq_ignore_ascii_case("filename") && plain.is_none() {
+            let unquoted = value.trim_matches('"');
+            plain = percent_decode_utf8(unquoted)
+                .and_then(|s| sanitize_suggested_name(&s))
+                .or_else(|| sanitize_suggested_name(unquoted));
+        }
+    }
+    plain
+}
+
+fn parse_web_page_url(header: &str) -> Option<String> {
+    let trimmed = header.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let url = Url::parse(trimmed).ok()?;
+    if url.scheme() != "https"
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    Some(url.into())
 }
 
 pub fn fetch(input: &str) -> Result<Download, DownloadError> {
@@ -159,6 +242,16 @@ fn fetch_with(agent: &ureq::Agent, url: &Url) -> Result<Download, DownloadError>
         .filter(|_| user_info_headers.next().is_none())
         .and_then(|value| value.to_str().ok())
         .and_then(parse_user_info);
+    let suggested_name = response
+        .headers()
+        .get("content-disposition")
+        .and_then(|value| value.to_str().ok())
+        .and_then(parse_content_disposition_name);
+    let web_page_url = response
+        .headers()
+        .get("profile-web-page-url")
+        .and_then(|value| value.to_str().ok())
+        .and_then(parse_web_page_url);
     let mut bytes = Vec::new();
     response
         .into_body()
@@ -178,6 +271,8 @@ fn fetch_with(agent: &ureq::Agent, url: &Url) -> Result<Download, DownloadError>
         yaml,
         suggested_interval_minutes,
         user_info,
+        suggested_name,
+        web_page_url,
     })
 }
 
@@ -223,9 +318,26 @@ mod tests {
     #[test]
     fn downloads_a_clash_profile_with_an_interval_hint() {
         let yaml = "proxies: [{name: Test, type: direct}]\n";
-        let result = fixture("200 OK", "Profile-Update-Interval: 2\r\n", yaml).unwrap();
+        let headers = concat!(
+            "Profile-Update-Interval: 2\r\n",
+            "Content-Disposition: attachment; filename*=UTF-8''My%20Airport.yaml\r\n",
+            "profile-web-page-url: https://portal.example.test/home\r\n",
+        );
+        let result = fixture("200 OK", headers, yaml).unwrap();
         assert_eq!(result.yaml, yaml);
         assert_eq!(result.suggested_interval_minutes, Some(120));
+        assert_eq!(result.suggested_name.as_deref(), Some("My Airport"));
+        assert_eq!(
+            result.web_page_url.as_deref(),
+            Some("https://portal.example.test/home")
+        );
+        let unsafe_url = fixture(
+            "200 OK",
+            "profile-web-page-url: javascript:alert(1)\r\n",
+            yaml,
+        )
+        .unwrap();
+        assert_eq!(unsafe_url.web_page_url, None);
         let overflow = fixture("200 OK", "profile-update-interval: 4294967295\r\n", yaml).unwrap();
         assert_eq!(overflow.suggested_interval_minutes, None);
     }

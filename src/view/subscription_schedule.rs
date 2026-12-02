@@ -173,6 +173,7 @@ mod tests {
                 interval: None,
                 user_info: None,
                 automatic_refresh_due_at,
+                web_page_url: None,
             })
         };
         let paths = [later.clone(), manual.clone(), due.clone()];

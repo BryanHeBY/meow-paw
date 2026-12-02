@@ -294,6 +294,8 @@ fn subscription_refresh_only_changes_disk_until_the_user_applies() {
              rules: ['MATCH,{group}']\n"
         ),
         suggested_interval_minutes: Some(120),
+        suggested_name: None,
+        web_page_url: None,
     };
     let id = store
         .import(

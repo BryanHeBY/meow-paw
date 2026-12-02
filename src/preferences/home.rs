@@ -131,6 +131,21 @@ impl Preferences {
             Ok(())
         })
     }
+
+    pub(crate) fn home_selected_group(&self) -> Option<&str> {
+        self.selected.home_selected_group.as_deref()
+    }
+
+    pub(crate) fn set_home_selected_group(&mut self, group: Option<&str>) -> io::Result<()> {
+        let cleaned = group
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 256)
+            .map(str::to_owned);
+        self.persist(|next| {
+            next.home_selected_group = cleaned;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

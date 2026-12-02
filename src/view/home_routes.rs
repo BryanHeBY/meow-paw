@@ -226,6 +226,11 @@ fn resolve_leaf_node<'a>(
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn active_probe_url(paw: &Paw, cx: &App) -> Option<url::Url> {
     meow_paw::app::parse_probe_url(&paw.probe_url.read(cx).value())
+        .or_else(|| {
+            paw.preferences
+                .default_probe_url()
+                .and_then(meow_paw::app::parse_probe_url)
+        })
         .or_else(|| meow_paw::app::parse_probe_url(route_controls::DEFAULT_PROBE_URL))
 }
 
@@ -324,6 +329,27 @@ impl Paw {
         {
             return Some(*found);
         }
+        if mode == Mode::Rule
+            && let Some(rules) = self.snapshot.rules.as_deref()
+            && let Some(match_target) = rules
+                .iter()
+                .rev()
+                .find(|r| {
+                    r.kind.eq_ignore_ascii_case("match") || r.kind.eq_ignore_ascii_case("final")
+                })
+                .map(|r| r.proxy.as_str())
+            && let Some(found) = groups
+                .iter()
+                .find(|(name, _)| name.as_str() == match_target)
+        {
+            return Some(*found);
+        }
+        if let Some(selector) = groups
+            .iter()
+            .find(|(_, group)| group.kind.eq_ignore_ascii_case("selector"))
+        {
+            return Some(*selector);
+        }
         groups.into_iter().next()
     }
 
@@ -350,8 +376,7 @@ impl Paw {
             );
             return;
         };
-        let url = meow_paw::app::parse_probe_url(&self.probe_url.read(cx).value())
-            .or_else(|| meow_paw::app::parse_probe_url(route_controls::DEFAULT_PROBE_URL));
+        let url = active_probe_url(self, cx);
         let Some(url) = url else {
             notice::report(
                 "home-route-probe",
@@ -492,6 +517,9 @@ impl Paw {
                                         .on_click(move |_, _, cx| {
                                             let _ = view.update(cx, |paw, cx| {
                                                 paw.home_selected_group = Some(group_name.clone());
+                                                let _ = paw
+                                                    .preferences
+                                                    .set_home_selected_group(Some(&group_name));
                                                 cx.notify();
                                             });
                                         }),
@@ -581,6 +609,46 @@ impl Paw {
                             })
                         });
 
+                    let unpin_btn = active_group
+                        .fixed
+                        .as_deref()
+                        .filter(|fixed| !fixed.is_empty())
+                        .map(|_| {
+                            let group = active_group_name.clone();
+                            themed_secondary_button(
+                                palette,
+                                "home-route-unpin",
+                                self.locale.message(Message::ProxyUnfix),
+                            )
+                            .on_click(cx.listener(
+                                move |paw, _, window, cx| {
+                                    let failed = paw.quit_pending()
+                                        || paw.desktop.as_ref().is_none_or(|desktop| {
+                                            mode_receipt(&desktop.snapshot())
+                                                != Some((epoch, selector_revision, mode))
+                                                || desktop
+                                                    .unfix_proxy(
+                                                        epoch,
+                                                        selector_revision,
+                                                        mode,
+                                                        group.clone(),
+                                                    )
+                                                    .is_err()
+                                        });
+                                    if failed {
+                                        notice::report(
+                                            "home-route-unpin",
+                                            paw.locale,
+                                            Err(Message::ProxyUnfixFailed),
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                    cx.notify();
+                                },
+                            ))
+                        });
+
                     controls = Some(
                         div()
                             .mt_2()
@@ -594,7 +662,8 @@ impl Paw {
                                     .items_center()
                                     .gap_2()
                                     .child(group_btn)
-                                    .child(node_btn),
+                                    .child(node_btn)
+                                    .children(unpin_btn),
                             )
                             .child(badges),
                     );
