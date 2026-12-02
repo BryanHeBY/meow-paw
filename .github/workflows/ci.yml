@@ -64,7 +64,7 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run -a cargo +stable test --locked --features visual-test --bin meow-paw -- --test-threads=1
 
-      - name: Verify painted proxy cards at desktop and minimum widths
+      - name: Verify painted proxy cards in one-, two- and three-column layouts
         if: runner.os == 'Linux'
         run: |
           cargo +stable build --locked --features visual-test --bin meow-paw

@@ -195,12 +195,19 @@ Page modules provide their actions and filters to `PageTools`. The shell owns
 the fixed header and scrollable workspace. Use `controls::row()` with the
 shared text, icon and menu controls so neighbouring actions share a hit height
 and keyboard focus treatment. Standard controls are 32 logical pixels high.
-Compact actions inside data rows are 26 logical pixels high.
+Use `controls::header_action` for a 36-pixel page command and its primary emphasis.
+Compact text actions are 26 pixels high. For a repeated row icon, use
+`controls::row_icon_action` with a destination-specific accessible label. Its
+30-pixel target stays available to the pointer and keyboard in both themes.
+Use `controls::data_row_trigger` for interactive rows and cards. It keeps the
+content still while drawing a two-pixel inner ring on keyboard focus.
 
 Use `SettingRow::new(palette, title)` for settings with a status, actions or
 help text. Add status and actions with `.status(...)` and `.action(...)`,
 and put the explanation in `.describe(...)` so it can wrap across the full row.
-Use the typography helpers for body values and captions, and the active
+For dense lists, use `typography::list_value` and `typography::list_caption`
+to keep addresses and metadata below the page actions in the visual hierarchy.
+Use the typography helpers for other body values and captions, and the active
 palette for text, surfaces and focus. Select application icons through
 `UiIcon`. Its declaration registers the same glyph with Paw's asset source.
 
