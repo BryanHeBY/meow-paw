@@ -2,7 +2,11 @@
 use super::super::*;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use gpui_kit::{
-    base::text::TextView,
+    base::{
+        TextSelection,
+        input::Copy,
+        text::{TextView, TextViewState, TextViewStyle},
+    },
     component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
 };
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -108,31 +112,20 @@ fn update_log_rows(state: &ListState, old: &[u64], new: &[u64], order: LogOrder)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn log_message_html(text: &str, ranges: &[std::ops::Range<usize>], fill: u32) -> String {
-    fn push_escaped(output: &mut String, text: &str) {
-        for character in text.chars() {
-            match character {
-                '&' => output.push_str("&amp;"),
-                '<' => output.push_str("&lt;"),
-                '>' => output.push_str("&gt;"),
-                '\n' => output.push_str("<br>"),
-                _ => output.push(character),
-            }
+fn log_message_html(text: &str) -> String {
+    // The code block leaves spaces and tabs intact. Its parser strips a final
+    // LF, so add one here to preserve any trailing line breaks in the message.
+    let mut html = String::from("<pre><code>");
+    for character in text.chars() {
+        match character {
+            '&' => html.push_str("&amp;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '\r' => html.push_str("&#13;"),
+            _ => html.push(character),
         }
     }
-
-    let mut html = String::from("<p>");
-    let mut start = 0;
-    for range in ranges {
-        push_escaped(&mut html, &text[start..range.start]);
-        use std::fmt::Write;
-        let _ = write!(html, "<mark color=\"#{fill:06x}\">");
-        push_escaped(&mut html, &text[range.clone()]);
-        html.push_str("</mark>");
-        start = range.end;
-    }
-    push_escaped(&mut html, &text[start..]);
-    html.push_str("</p>");
+    html.push_str("\n</code></pre>");
     html
 }
 
@@ -463,7 +456,24 @@ impl Paw {
             let pattern = Arc::new(pattern);
             let locale = self.locale;
             let mono_font = typography::mono_font(cx);
-            let list_view = gpui_kit::list(self.logs_list_state.clone(), move |index, _, _| {
+            let code_style = div()
+                .p_0()
+                .border_0()
+                .bg(gpui_kit::transparent_black())
+                .font_family(mono_font.clone())
+                .text_size(px(12.5))
+                .line_height(relative(1.6))
+                .style()
+                .clone();
+            let message_style = TextViewStyle::default()
+                .with_foreground(rgb(palette.text).into())
+                .with_selection(rgb(palette.selection).into())
+                .with_code_block(code_style);
+            let stream_id = SharedString::from(format!(
+                "log-message-selection:{}",
+                self.snapshot.probe_epoch
+            ));
+            let render_row = move |index: usize, window: &mut Window, cx: &mut App| {
                 let Some((sequence, entry)) = visible.get(index) else {
                     return div().into_any_element();
                 };
@@ -515,21 +525,53 @@ impl Paw {
                                 level_matches,
                             )),
                     );
+                let state =
+                    window.use_keyed_state((stream_id.clone(), *sequence as usize), cx, |_, cx| {
+                        TextViewState::html(&log_message_html(&entry.message), cx)
+                    });
+                let body = TextView::new(&state).style(message_style.clone());
+                let body = if message_matches.is_empty() {
+                    body
+                } else {
+                    body.code_block_highlighter(move |_| {
+                        message_matches
+                            .iter()
+                            .cloned()
+                            .map(|range| {
+                                (
+                                    range,
+                                    HighlightStyle {
+                                        color: Some(rgb(palette.accent).into()),
+                                        background_color: Some(rgb(palette.accent_fill).into()),
+                                        ..Default::default()
+                                    },
+                                )
+                            })
+                            .collect()
+                    })
+                };
                 let message = div()
                     .id(("log-entry-message", index))
                     .test_support()
+                    // Rich-text Copy trims the selected text. Preserve its original
+                    // whitespace while removing the separator added by its code block.
+                    .capture_action(move |_: &Copy, window, cx| {
+                        let mut value = TextSelection::selected_text(window, cx);
+                        if value.is_empty() {
+                            value = state.read(cx).selected_text();
+                        }
+                        if value.ends_with('\n') {
+                            value.pop();
+                        }
+                        if !value.is_empty() {
+                            cx.write_to_clipboard(ClipboardItem::new_string(value));
+                            cx.stop_propagation();
+                        }
+                    })
                     .min_w_0()
                     .when(stacked, |message| message.w_full())
                     .when(!stacked, |message| message.flex_1())
-                    .font_family(mono_font.clone())
-                    .text_size(px(12.5))
-                    .child(
-                        TextView::html(
-                            ("log-message-selection", *sequence as usize),
-                            log_message_html(&entry.message, &message_matches, palette.accent_fill),
-                        )
-                        .selectable(true),
-                    );
+                    .child(body);
                 div()
                     .id(("log-row", index))
                     .w_full()
@@ -558,10 +600,11 @@ impl Paw {
                         )
                     })
                     .into_any_element()
-            })
-            .flex_1()
-            .min_h_0()
-            .w_full();
+            };
+            let list_view = gpui_kit::list(self.logs_list_state.clone(), render_row)
+                .flex_1()
+                .min_h_0()
+                .w_full();
 
             return panel.flex_1().min_h_0().child(
                 card_surface(palette)
@@ -594,11 +637,10 @@ mod tests {
     use gpui_kit::{FollowMode, ListAlignment, ListOffset, ListState, px};
 
     #[test]
-    fn selectable_log_text_escapes_markup_and_preserves_highlights() {
-        let ranges = std::iter::once(3..6).collect::<Vec<_>>();
+    fn selectable_log_text_escapes_markup_and_preserves_source_spacing() {
         assert_eq!(
-            super::log_message_html("<&>猫\nnext", &ranges, 0x12abef),
-            "<p>&lt;&amp;&gt;<mark color=\"#12abef\">猫</mark><br>next</p>",
+            super::log_message_html("  <&>猫\t\nnext\r\n"),
+            "<pre><code>  &lt;&amp;&gt;猫\t\nnext&#13;\n\n</code></pre>",
         );
     }
 

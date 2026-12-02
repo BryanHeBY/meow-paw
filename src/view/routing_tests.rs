@@ -1959,6 +1959,57 @@ fn settings_lists_the_proxy_under_system_even_when_unavailable(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn selected_log_body_copies_original_whitespace_and_literal_markup(cx: &mut TestAppContext) {
+    use meow_paw::{app::LogSnapshot, engine::controller::LogEntry};
+
+    let message = "  <tag> 猫  word\tword\n    second line  ";
+    cx.update(gpui_kit::init);
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Logs, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, cx| {
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
+            paw.snapshot.logs = Some(Default::default());
+            paw.log_review.toggle_pause(|| LogSnapshot {
+                entries: vec![LogEntry {
+                    time: "12:30:45".into(),
+                    level: "warn".into(),
+                    message: message.into(),
+                }],
+                total_pushed: 1,
+                clear_generation: 0,
+            });
+            paw.log_filter.update(cx, |input, cx| input.set_value("word", window, cx));
+        });
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        let body = window.find(("log-entry-message", 0usize)).bounds();
+        let start = body.origin + gpui_kit::point(gpui_kit::px(1.), gpui_kit::px(8.));
+        let end = body.origin
+            + gpui_kit::point(
+                body.size.width - gpui_kit::px(1.),
+                body.size.height - gpui_kit::px(2.),
+            );
+        window.drag(start, end, cx);
+        window.press("ctrl-c", cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some(message),
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn session_entry_reads_rules_even_when_provider_dialog_is_open(cx: &mut TestAppContext) {
     match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) {
         Ok(listener) => drop(listener),
