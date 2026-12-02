@@ -651,7 +651,7 @@ impl Paw {
                     controls::icon_button(
                         palette,
                         "paste-subscription-url",
-                        "icons/clipboard-paste.svg",
+                        UiIcon::ClipboardPaste,
                         locale.message(Message::ProfilePasteUrl),
                         busy || !available,
                     )
@@ -1112,7 +1112,7 @@ impl Paw {
                 let more = controls::compact_icon_menu_button(
                     palette,
                     action_id("profile-more"),
-                    "icons/ellipsis.svg",
+                    UiIcon::Ellipsis,
                     self.locale
                         .profile_action_label(Message::ProfileMoreActions, &name),
                 )
@@ -1138,9 +1138,9 @@ impl Paw {
                             .when(self.profile_select_mode, |row| {
                                 row.child(line_icon(
                                     if is_selected_batch {
-                                        "icons/circle-check.svg"
+                                        UiIcon::CircleCheck
                                     } else {
-                                        "icons/square.svg"
+                                        UiIcon::Square
                                     },
                                     if is_selected_batch {
                                         palette.accent
@@ -1152,9 +1152,9 @@ impl Paw {
                             })
                             .child(line_icon(
                                 if subscription.is_some() {
-                                    "icons/cloud-download.svg"
+                                    UiIcon::CloudDownload
                                 } else {
-                                    "icons/file-text.svg"
+                                    UiIcon::FileText
                                 },
                                 if confirmed_active {
                                     palette.accent
@@ -1216,7 +1216,7 @@ impl Paw {
                     .when(unreadable, |card| {
                         card.child(profiles_layout::metadata_row(
                             palette,
-                            "icons/search-x.svg",
+                            UiIcon::SearchX,
                             locale.message(Message::SubscriptionReadFailed),
                         ))
                     })
@@ -1241,7 +1241,7 @@ impl Paw {
                         };
                         card.child(profiles_layout::metadata_row(
                             palette,
-                            "icons/clock.svg",
+                            UiIcon::Clock,
                             update,
                         ))
                         .when_some(
@@ -1266,7 +1266,7 @@ impl Paw {
                                 };
                                 card.child(profiles_layout::metadata_row(
                                     palette,
-                                    "icons/cloud-download.svg",
+                                    UiIcon::CloudDownload,
                                     label.clone(),
                                 ))
                                 .child(
@@ -1288,7 +1288,7 @@ impl Paw {
                             |card, date| {
                                 card.child(profiles_layout::metadata_row(
                                     palette,
-                                    "icons/clock.svg",
+                                    UiIcon::Clock,
                                     locale.subscription_expiry(&date),
                                 ))
                             },

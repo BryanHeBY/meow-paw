@@ -152,7 +152,7 @@ impl Paw {
         .child(
             div()
                 .flex_shrink_0()
-                .child(line_icon("icons/target.svg", palette.accent, 12.)),
+                .child(line_icon(UiIcon::Target, palette.accent, 12.)),
         )
         .on_click(cx.listener(move |paw, event, _, cx| {
             if matches!(event, ClickEvent::Keyboard(_)) {
@@ -503,7 +503,7 @@ impl Paw {
                                 .text_left()
                                 .child(active_group_owned.clone()),
                         )
-                        .child(line_icon("icons/chevron-down.svg", palette.muted, 14.))
+                        .child(line_icon(UiIcon::ChevronDown, palette.muted, 14.))
                         .disabled(visible_groups.len() <= 1)
                         .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
                             let menu = menu.max_h(px(280.)).max_w(px(320.)).scrollable(true);
@@ -574,7 +574,7 @@ impl Paw {
                                 .text_left()
                                 .child(current_member_owned.clone()),
                         )
-                        .child(line_icon("icons/chevron-down.svg", palette.muted, 14.))
+                        .child(line_icon(UiIcon::ChevronDown, palette.muted, 14.))
                         .disabled(!selectable || members.is_empty())
                         .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
                             let menu = menu.max_h(px(280.)).max_w(px(320.)).scrollable(true);
@@ -746,7 +746,7 @@ impl Paw {
                         .tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(sort_label).build(window, cx)
                         })
-                        .child(line_icon("icons/arrow-down-a-z.svg", palette.muted, 14.))
+                        .child(line_icon(UiIcon::ArrowDownAZ, palette.muted, 14.))
                         .on_click(cx.listener(|paw, _, _, cx| {
                             let next = paw.preferences.home_route_sort().next();
                             let _ = paw.preferences.set_home_route_sort(next);
@@ -775,7 +775,7 @@ impl Paw {
                                 gpui_kit::component::tooltip::Tooltip::new(probe_label)
                                     .build(window, cx)
                             })
-                            .child(line_icon("icons/gauge.svg", palette.accent, 14.))
+                            .child(line_icon(UiIcon::Gauge, palette.accent, 14.))
                             .on_click(cx.listener(move |paw, _, window, cx| {
                                 paw.probe_home_active_route(leaf.clone(), window, cx);
                             })),

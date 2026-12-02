@@ -1,5 +1,5 @@
 //! Compact jumps to the route groups that are currently visible in the page.
-use super::{Palette, SemanticButton, controls};
+use super::{Palette, SemanticButton, UiIcon, controls};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -108,7 +108,7 @@ pub(super) fn menu(
 ) -> impl IntoElement {
     let label = locale.message(Message::JumpToGroup);
     let trigger = if icon_only {
-        controls::icon_menu_button(palette, "proxy-jump-menu", "icons/list-filter.svg", label)
+        controls::icon_menu_button(palette, "proxy-jump-menu", UiIcon::ListFilter, label)
     } else {
         controls::menu_button("proxy-jump-menu", label)
     };

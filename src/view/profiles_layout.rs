@@ -25,7 +25,7 @@ pub(super) fn profile_card(palette: Palette, marker: u32) -> Div {
 
 pub(super) fn metadata_row(
     palette: Palette,
-    icon: &'static str,
+    icon: UiIcon,
     label: impl Into<SharedString>,
 ) -> Div {
     div()

@@ -357,7 +357,7 @@ impl Paw {
                     };
                     let compare_button = proxy_tool_button(palette,
                         format!("group-compare:{name}"), compare_label,
-                        if running { "icons/square.svg" } else {"icons/gauge.svg"}, false,
+                        if running { UiIcon::Square } else {UiIcon::Gauge}, false,
                     )
                     .disabled(!(running || (ownership_available && route_count != 0 && !group_busy)))
                     .on_click(cx.listener(move |paw, _, window, cx| {
@@ -383,9 +383,9 @@ impl Paw {
                     let sort_button = proxy_tool_button(palette,
                         format!("proxy-order:{name}"), sort_label,
                         match order {
-                            ProxyOrder::Configured => "icons/list-ordered.svg",
-                            ProxyOrder::Delay => "icons/clock.svg",
-                            ProxyOrder::Name => "icons/arrow-down-a-z.svg",
+                            ProxyOrder::Configured => UiIcon::ListOrdered,
+                            ProxyOrder::Delay => UiIcon::Clock,
+                            ProxyOrder::Name => UiIcon::ArrowDownAZ,
                         }, order != ProxyOrder::Configured,
                     )
                     .disabled(route_count == 0)
@@ -405,7 +405,7 @@ impl Paw {
                     let locate_group = name.clone();
                     let locate_member = visible_selection.map(str::to_owned);
                     let locate_button = proxy_tool_button(palette,
-                        format!("locate:{name}"), locate_label, "icons/target.svg", false,
+                        format!("locate:{name}"), locate_label, UiIcon::Target, false,
                     )
                     .accessibility_label(match visible_selection {
                         Some(selected) => format!("{locate_label}: {name}, {selected}"),
@@ -425,7 +425,7 @@ impl Paw {
                     let url_group = name.clone();
                     let url_button = proxy_tool_button(palette,
                         format!("group-probe-url:{name}"), url_label,
-                        "icons/link.svg", url_enabled,
+                        UiIcon::Link, url_enabled,
                     )
                     .on_click(cx.listener(move |paw, _, window, cx| {
                         cx.stop_propagation();
@@ -439,7 +439,7 @@ impl Paw {
                     let detail_group = name.clone();
                     let detail_button = proxy_tool_button(palette,
                         format!("group-details:{name}"), detail_label,
-                        if hide_details { "icons/eye-off.svg" } else { "icons/eye.svg" }, false,
+                        if hide_details { UiIcon::EyeOff } else { UiIcon::Eye }, false,
                     )
                     .aria_toggled(if hide_details {gpui_kit::accesskit::Toggled::False} else {gpui_kit::accesskit::Toggled::True})
                     .disabled(route_count == 0)
@@ -459,7 +459,7 @@ impl Paw {
                     let filter_group = name.clone();
                     let filter_button = proxy_tool_button(palette,
                         format!("group-filter:{name}"), filter_label,
-                        if filter_enabled { "icons/search-x.svg" } else { "icons/search.svg" },
+                        if filter_enabled { UiIcon::SearchX } else { UiIcon::Search },
                         !group_filter.is_empty() || filter_enabled,
                     )
                     .disabled(route_count == 0)
@@ -473,7 +473,7 @@ impl Paw {
                     let more_label = localized_proxy_tool(self.locale, "Group tools", "分组工具");
                     let more_open = tools.is_some_and(|tools| tools.more);
                     let more_group = name.clone();
-                    let more = proxy_tool_button(palette, format!("group-more:{name}"), more_label, "icons/ellipsis.svg", more_open)
+                    let more = proxy_tool_button(palette, format!("group-more:{name}"), more_label, UiIcon::Ellipsis, more_open)
                         .aria_expanded(more_open)
                         .on_click(cx.listener(move |paw, _, _, cx| {
                             cx.stop_propagation();
@@ -485,7 +485,7 @@ impl Paw {
                     let expand_group = name.clone();
                     let expand_button = proxy_tool_button(palette,
                         format!("group-expand:{name}"), expand_label,
-                        if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }, false,
+                        if open { UiIcon::ChevronDown } else { UiIcon::ChevronRight }, false,
                     )
                     .disabled(!expandable || !query.is_empty())
                     .aria_toggled(if open { gpui_kit::accesskit::Toggled::True } else { gpui_kit::accesskit::Toggled::False })

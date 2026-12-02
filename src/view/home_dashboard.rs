@@ -53,7 +53,7 @@ pub(super) fn surface(palette: Palette) -> Div {
 pub(super) fn card(
     palette: Palette,
     id: &'static str,
-    icon: &'static str,
+    icon: UiIcon,
     title: &'static str,
 ) -> Stateful<Div> {
     card_header(palette, id, icon, title, None)
@@ -62,7 +62,7 @@ pub(super) fn card(
 pub(super) fn card_header(
     palette: Palette,
     id: &'static str,
-    icon: &'static str,
+    icon: UiIcon,
     title: &'static str,
     action: Option<AnyElement>,
 ) -> Stateful<Div> {
@@ -144,12 +144,12 @@ impl Paw {
             };
             let choices = Mode::ALL.into_iter().map(|mode| {
                 let (id, label, icon) = match mode {
-                    Mode::Rule => ("home-mode-rule", Message::ModeRule, "icons/git-branch.svg"),
-                    Mode::Global => ("home-mode-global", Message::ModeGlobal, "icons/globe.svg"),
+                    Mode::Rule => ("home-mode-rule", Message::ModeRule, UiIcon::GitBranch),
+                    Mode::Global => ("home-mode-global", Message::ModeGlobal, UiIcon::Globe),
                     Mode::Direct => (
                         "home-mode-direct",
                         Message::ModeDirect,
-                        "icons/arrow-up-right.svg",
+                        UiIcon::ArrowUpRight,
                     ),
                 };
                 let selected = active == Some(mode);

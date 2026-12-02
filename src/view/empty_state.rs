@@ -17,18 +17,18 @@ pub(super) enum Art {
 
 impl Art {
     /// Reuse the attributed GPUI Kit assets already registered in PawAssets.
-    pub(super) fn asset(self) -> &'static str {
+    pub(super) fn asset(self) -> UiIcon {
         match self {
-            Self::MissingConfig => "icons/file-text.svg",
-            Self::NoMatches => "icons/search-x.svg",
-            Self::Waiting => "icons/clock.svg",
-            Self::Unavailable => "icons/wifi-off.svg",
-            Self::NoRoutes => "icons/git-branch.svg",
-            Self::NoConnections => "icons/globe.svg",
-            Self::NoLogs => "icons/list.svg",
-            Self::NoTelemetry => "icons/gauge.svg",
+            Self::MissingConfig => UiIcon::FileText,
+            Self::NoMatches => UiIcon::SearchX,
+            Self::Waiting => UiIcon::Clock,
+            Self::Unavailable => UiIcon::WifiOff,
+            Self::NoRoutes => UiIcon::GitBranch,
+            Self::NoConnections => UiIcon::Globe,
+            Self::NoLogs => UiIcon::List,
+            Self::NoTelemetry => UiIcon::Gauge,
             #[cfg(any(test, not(any(target_os = "linux", target_os = "macos", windows))))]
-            Self::Unsupported => "icons/radio-tower.svg",
+            Self::Unsupported => UiIcon::RadioTower,
         }
     }
 }
@@ -188,12 +188,12 @@ mod tests {
             Art::NoTelemetry,
             Art::Unsupported,
         ] {
-            let path = art.asset();
-            assert_ne!(path, crate::brand::MARK);
-            assert!(seen.insert(path), "reused artwork: {path}");
+            let path = art.asset().path();
+            assert_ne!(path.as_ref(), crate::brand::MARK);
+            assert!(seen.insert(path.clone()), "reused artwork: {path}");
             assert!(
                 crate::brand::PawAssets
-                    .load(path)
+                    .load(&path)
                     .expect("well-formed asset path")
                     .is_some(),
                 "unregistered artwork: {path}"

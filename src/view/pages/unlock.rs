@@ -576,7 +576,7 @@ impl Paw {
                                 ghost_icon_button(
                                     palette,
                                     ("media-retry", index),
-                                    "icons/refresh-cw.svg",
+                                    UiIcon::RefreshCw,
                                     self.locale.message(Message::UnlockRetry),
                                     !can_retry,
                                 )
@@ -932,7 +932,7 @@ impl Paw {
                                                     matches!(status, Status::Passed { .. }),
                                                     |value| {
                                                         value.child(line_icon(
-                                                            "icons/circle-check.svg",
+                                                            UiIcon::CircleCheck,
                                                             fg,
                                                             12.,
                                                         ))

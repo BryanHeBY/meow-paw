@@ -5,7 +5,7 @@ fn toolbar_toggle(
     palette: Palette,
     id: &'static str,
     label: &str,
-    glyph: &'static str,
+    glyph: UiIcon,
     active: bool,
 ) -> SemanticButton {
     controls::icon_surface(palette, id, label.to_owned(), controls::Density::Standard)
@@ -86,7 +86,7 @@ impl Paw {
             .flex()
             .items_center()
             .gap_2()
-            .child(line_icon("icons/search.svg", palette.muted, 15.))
+            .child(line_icon(UiIcon::Search, palette.muted, 15.))
             .child(div().flex_1().min_w_0().child(
                 Input::new(&self.search).aria_label(self.locale.message(Message::ProxySearch)),
             ))
@@ -121,7 +121,7 @@ impl Paw {
             palette,
             "proxy-search-toggle",
             search_label,
-            "icons/search.svg",
+            UiIcon::Search,
             search_open,
         )
         .track_focus(&self.proxy_search_focus)
@@ -141,7 +141,7 @@ impl Paw {
             palette,
             "proxy-probe-settings-toggle",
             self.proxy_probe_caption(cx),
-            "icons/settings.svg",
+            UiIcon::Settings,
             self.proxy_probe_settings_open,
         )
         .aria_expanded(self.proxy_probe_settings_open)
@@ -164,7 +164,7 @@ impl Paw {
             palette,
             "proxy-providers-toggle",
             &provider_label,
-            "icons/server.svg",
+            UiIcon::Server,
             false,
         )
         .track_focus(&self.proxy_providers_focus)
@@ -176,7 +176,7 @@ impl Paw {
         }));
 
         let chain_label = self.locale.message(Message::EnhanceProxyChain);
-        let chain = toolbar_toggle(palette, "proxy-chain", chain_label, "icons/link.svg", false)
+        let chain = toolbar_toggle(palette, "proxy-chain", chain_label, UiIcon::Link, false)
             .on_click(cx.listener(|paw, _, window, cx| paw.open_proxy_chain_dialog(window, cx)));
 
         let columns_label = self.locale.message(Message::ProxyColumns);

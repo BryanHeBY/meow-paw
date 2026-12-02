@@ -1,3 +1,4 @@
+use crate::brand::UiIcon;
 use crate::preferences::{Preferences, ThemePreference};
 use gpui_kit::base::{Button as SemanticButton, Disableable, Selectable, TestTextExt};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -149,16 +150,16 @@ impl Page {
             Self::Settings => Message::Settings,
         }
     }
-    fn icon(self) -> &'static str {
+    fn icon(self) -> UiIcon {
         match self {
-            Self::Overview => "icons/house.svg",
-            Self::Proxies => "icons/wifi.svg",
-            Self::Profiles => "icons/server.svg",
-            Self::Connections => "icons/globe.svg",
-            Self::Rules => "icons/git-branch.svg",
-            Self::Logs => "icons/list.svg",
-            Self::Unlock => "icons/radio-tower.svg",
-            Self::Settings => "icons/settings.svg",
+            Self::Overview => UiIcon::House,
+            Self::Proxies => UiIcon::Wifi,
+            Self::Profiles => UiIcon::Server,
+            Self::Connections => UiIcon::Globe,
+            Self::Rules => UiIcon::GitBranch,
+            Self::Logs => UiIcon::List,
+            Self::Unlock => UiIcon::RadioTower,
+            Self::Settings => UiIcon::Settings,
         }
     }
 }
@@ -3742,7 +3743,7 @@ fn compact_chip(label: impl Into<SharedString>, foreground: u32, background: u32
         .child(label.into())
 }
 
-fn settings_card(palette: Palette, title: &'static str, icon: &'static str) -> Div {
+fn settings_card(palette: Palette, title: &'static str, icon: UiIcon) -> Div {
     card_surface(palette).child(
         div()
             .px_3()
@@ -3782,7 +3783,7 @@ fn form_row_with_detail(
 
 fn sidebar_rate(
     palette: Palette,
-    icon: &'static str,
+    icon: UiIcon,
     label: &'static str,
     rate: String,
     color: u32,
@@ -3806,9 +3807,9 @@ fn sidebar_rate(
         )
 }
 
-fn line_icon(path: &'static str, color: u32, side: f32) -> impl IntoElement {
+fn line_icon(icon: UiIcon, color: u32, side: f32) -> impl IntoElement {
     svg()
-        .path(path)
+        .path(icon.path())
         .size(px(side))
         .text_color(rgb(color))
         .flex_shrink_0()
@@ -3826,7 +3827,7 @@ fn subscription_button(
 fn ghost_icon_button(
     palette: Palette,
     id: impl Into<ElementId>,
-    icon: &'static str,
+    icon: UiIcon,
     label: impl Into<SharedString>,
     disabled: bool,
 ) -> SemanticButton {
@@ -4249,7 +4250,7 @@ fn proxy_tool_button(
     palette: Palette,
     id: String,
     label: &str,
-    icon: &'static str,
+    icon: UiIcon,
     active: bool,
 ) -> SemanticButton {
     SemanticButton::new(SharedString::from(id))
@@ -6303,39 +6304,6 @@ mod tests {
         };
         assert_eq!(names(RoutingMode::Rule), ["Default", "Roaming"]);
         assert_eq!(names(RoutingMode::Global), ["GLOBAL", "Roaming"]);
-    }
-
-    #[test]
-    fn every_nav_and_workspace_icon_is_embedded() {
-        use gpui_kit::AssetSource;
-
-        let assets = crate::brand::PawAssets;
-        let paths = Page::ALL.into_iter().map(Page::icon).chain([
-            "icons/arrow-up-right.svg",
-            "icons/arrow-down-left.svg",
-            "icons/copy.svg",
-            "icons/clipboard-paste.svg",
-            "icons/chevron-down.svg",
-            "icons/chevron-right.svg",
-            "icons/circle-check.svg",
-            "icons/circle-x.svg",
-            "icons/close.svg",
-            "icons/target.svg",
-            "icons/gauge.svg",
-            "icons/square.svg",
-            "icons/list-filter.svg",
-            "icons/clock.svg",
-            "icons/arrow-down-a-z.svg",
-            "icons/radio-tower.svg",
-            "icons/wifi-off.svg",
-            "icons/eye.svg",
-            "icons/eye-off.svg",
-            "icons/search.svg",
-            "icons/search-x.svg",
-        ]);
-        for path in paths {
-            assert!(assets.load(path).unwrap().is_some(), "missing SVG: {path}");
-        }
     }
 
     #[test]

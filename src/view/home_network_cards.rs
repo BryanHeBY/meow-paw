@@ -250,7 +250,7 @@ impl Paw {
         home_dashboard::card_header(
             palette,
             "home-site-test-card",
-            "icons/globe.svg",
+            UiIcon::Globe,
             self.locale.message(Message::HomeSiteTest),
             Some(
                 div()
@@ -478,7 +478,7 @@ impl Paw {
         home_dashboard::card_header(
             palette,
             "home-ip-info-card",
-            "icons/radio-tower.svg",
+            UiIcon::RadioTower,
             self.locale.message(Message::HomeIpInfo),
             Some(detect_btn.into_any_element()),
         )

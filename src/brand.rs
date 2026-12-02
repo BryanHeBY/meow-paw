@@ -1,47 +1,64 @@
-//! One original color mark for the window chrome and platform trays.
+//! Desktop icon assets and the original Paw mark for the window chrome and trays.
 use gpui_kit::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
-gpui_kit::assets::icon_assets!(
-    NavAssets,
-    [
-        House,
-        Wifi,
-        Server,
-        Globe,
-        GitBranch,
-        List,
-        LockOpen,
-        Settings,
-        ChevronDown,
-        ChevronRight,
-        Target,
-        Gauge,
-        Loader,
-        Square,
-        ListFilter,
-        ListOrdered,
-        Link,
-        Ellipsis,
-        Clock,
-        Copy,
-        ClipboardPaste,
-        CloudDownload,
-        FileText,
-        ArrowDownAZ,
-        RadioTower,
-        RefreshCw,
-        WifiOff,
-        Eye,
-        EyeOff,
-        Search,
-        SearchX,
-        CircleCheck,
-        CircleX,
-        Close,
-        ArrowUpRight,
-        ArrowDownLeft,
-    ]
+// A Paw icon can only be rendered if it is also embedded by the application.
+macro_rules! ui_icons {
+    ($($icon:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub(crate) enum UiIcon { $($icon),+ }
+
+        impl UiIcon {
+            const ALL: &'static [Self] = &[$(Self::$icon),+];
+
+            pub(crate) fn path(self) -> SharedString {
+                match self {
+                    $(Self::$icon => gpui_kit::assets::IconName::$icon.path()),+
+                }
+            }
+        }
+
+        gpui_kit::assets::icon_assets!(PawIcons, [$($icon),+]);
+    };
+}
+
+ui_icons!(
+    House,
+    Wifi,
+    Server,
+    Globe,
+    GitBranch,
+    List,
+    LockOpen,
+    Settings,
+    ChevronDown,
+    ChevronRight,
+    Target,
+    Gauge,
+    Loader,
+    Square,
+    ListFilter,
+    ListOrdered,
+    Link,
+    Ellipsis,
+    Clock,
+    Copy,
+    ClipboardPaste,
+    CloudDownload,
+    FileText,
+    ArrowDownAZ,
+    RadioTower,
+    RefreshCw,
+    WifiOff,
+    Eye,
+    EyeOff,
+    Search,
+    SearchX,
+    CircleCheck,
+    CircleX,
+    Close,
+    ArrowUpRight,
+    ArrowDownLeft,
 );
 
 pub(crate) const MARK: &str = "brand/paw-mark.svg";
@@ -55,14 +72,27 @@ impl AssetSource for PawAssets {
                 "../assets/paw-mark.svg"
             ))));
         }
-        NavAssets.load(path)
+        if let Some(bytes) = PawIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        // GPUI's menu, input and dialog controls also request their own icons.
+        // The embedded lookup preserves Paw's Ok(None) result for unknown paths.
+        Ok(gpui_kit::assets::Assets::get(path).map(|file| file.data))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        let mut assets = NavAssets.list(path)?;
+        let mut assets = gpui_kit::assets::Assets.list(path)?;
+        assets.extend(
+            UiIcon::ALL
+                .iter()
+                .map(|icon| icon.path())
+                .filter(|name| name.starts_with(path)),
+        );
         if MARK.starts_with(path) {
             assets.push(MARK.into());
         }
+        assets.sort_unstable();
+        assets.dedup();
         Ok(assets)
     }
 }
@@ -84,40 +114,44 @@ pub(crate) fn tray_pixel(x: i32, y: i32, size: i32) -> [u8; 4] {
     ]
 }
 
-#[cfg(all(test, any(target_os = "linux", windows)))]
+#[cfg(test)]
 mod tests {
+    use super::{MARK, PawAssets, UiIcon};
+    use gpui_kit::AssetSource;
+    use std::collections::BTreeSet;
+
     #[test]
-    fn proxy_controls_load_svg_bytes_from_the_desktop_asset_source() {
-        use gpui_kit::AssetSource;
-        for icon in [
-            "list-ordered",
-            "link",
-            "ellipsis",
-            "gauge",
-            "clock",
-            "arrow-down-a-z",
-            "square",
-            "target",
-            "eye",
-            "eye-off",
-            "search",
-            "search-x",
-            "chevron-down",
-            "chevron-right",
-            "circle-check",
-            "settings",
-            "server",
-            "list-filter",
-        ] {
-            let path = format!("icons/{icon}.svg");
-            let bytes = super::PawAssets
-                .load(&path)
+    fn desktop_loader_serves_every_app_and_default_component_icon() {
+        let defaults = gpui_kit::assets::Assets.list("").unwrap();
+        assert!(!defaults.is_empty());
+        let expected: BTreeSet<_> = defaults
+            .into_iter()
+            .chain(UiIcon::ALL.iter().map(|icon| icon.path()))
+            .chain(std::iter::once(MARK.into()))
+            .collect();
+        let listed = PawAssets.list("").unwrap();
+        assert_eq!(listed, Vec::from_iter(expected));
+        for path in &listed {
+            let bytes = PawAssets
+                .load(path)
                 .unwrap()
                 .unwrap_or_else(|| panic!("missing {path}"));
             assert!(String::from_utf8_lossy(&bytes).contains("<svg"), "{path}");
         }
+        for prefix in ["icons/", "icons/chevron", "brand/"] {
+            let matches: Vec<_> = listed
+                .iter()
+                .filter(|p| p.starts_with(prefix))
+                .cloned()
+                .collect();
+            assert_eq!(PawAssets.list(prefix).unwrap(), matches);
+        }
+        for unknown in ["", "missing/asset.svg", "icons/paw-does-not-exist.svg"] {
+            assert!(PawAssets.load(unknown).unwrap().is_none());
+        }
     }
 
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn tray_assets_have_transparent_corners_and_an_opaque_center() {
         for size in [16, 24, 32] {

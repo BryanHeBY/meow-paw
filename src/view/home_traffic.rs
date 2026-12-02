@@ -12,7 +12,7 @@ fn range_label(range: HomeTrafficRange) -> Message {
 
 fn compact_stat(
     palette: Palette,
-    icon: &'static str,
+    icon: UiIcon,
     icon_bg: u32,
     label: &'static str,
     value: String,
@@ -111,7 +111,7 @@ impl Paw {
         home_dashboard::card_header(
             palette,
             "home-traffic-card",
-            "icons/gauge.svg",
+            UiIcon::Gauge,
             self.locale.message(Message::Traffic),
             Some(usage_toggle.into_any_element()),
         )
@@ -132,7 +132,7 @@ impl Paw {
                         .gap_2()
                         .child(compact_stat(
                             palette,
-                            "icons/arrow-down-left.svg",
+                            UiIcon::ArrowDownLeft,
                             palette.accent_fill,
                             self.locale.message(Message::Download),
                             down,
@@ -140,7 +140,7 @@ impl Paw {
                         ))
                         .child(compact_stat(
                             palette,
-                            "icons/arrow-up-right.svg",
+                            UiIcon::ArrowUpRight,
                             palette.warn_fill,
                             self.locale.message(Message::Upload),
                             up,
@@ -148,7 +148,7 @@ impl Paw {
                         ))
                         .child(compact_stat(
                             palette,
-                            "icons/arrow-up-right.svg",
+                            UiIcon::ArrowUpRight,
                             palette.warn_fill,
                             self.locale.message(Message::HomeTotalUpload),
                             uploaded.unwrap_or_else(|| "—".into()),
@@ -156,7 +156,7 @@ impl Paw {
                         ))
                         .child(compact_stat(
                             palette,
-                            "icons/arrow-down-left.svg",
+                            UiIcon::ArrowDownLeft,
                             palette.accent_fill,
                             self.locale.message(Message::HomeTotalDownload),
                             downloaded.unwrap_or_else(|| "—".into()),
@@ -164,7 +164,7 @@ impl Paw {
                         ))
                         .child(compact_stat(
                             palette,
-                            "icons/globe.svg",
+                            UiIcon::Globe,
                             palette.accent_fill,
                             self.locale.message(Message::HomeActiveConnections),
                             connections_text,
@@ -172,7 +172,7 @@ impl Paw {
                         ))
                         .child(compact_stat(
                             palette,
-                            "icons/server.svg",
+                            UiIcon::Server,
                             palette.surface,
                             self.locale.message(Message::Memory),
                             memory_text,

@@ -78,7 +78,7 @@ impl Paw {
                             .text_color(rgb(palette.text))
                             .child(locale.message(Message::AppTitle)),
                     )
-                    .child(line_icon("icons/chevron-down.svg", palette.muted, 14.))
+                    .child(line_icon(UiIcon::ChevronDown, palette.muted, 14.))
             })
             .dropdown_menu(self.menu_items(self.page, cx));
         div()
@@ -244,14 +244,14 @@ impl Paw {
                         .children(self.sidebar_graph(palette))
                         .child(sidebar_rate(
                             palette,
-                            "icons/arrow-up-right.svg",
+                            UiIcon::ArrowUpRight,
                             self.locale.message(Message::Upload),
                             up,
                             palette.up,
                         ))
                         .child(sidebar_rate(
                             palette,
-                            "icons/arrow-down-left.svg",
+                            UiIcon::ArrowDownLeft,
                             self.locale.message(Message::Download),
                             down,
                             palette.down,
@@ -259,7 +259,7 @@ impl Paw {
                         .when_some(self.memory_usage_text(), |panel, memory| {
                             panel.child(sidebar_rate(
                                 palette,
-                                "icons/gauge.svg",
+                                UiIcon::Gauge,
                                 self.locale.message(Message::Memory),
                                 memory,
                                 palette.muted,

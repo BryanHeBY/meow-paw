@@ -142,7 +142,7 @@ pub(super) fn menu_button(id: impl Into<ElementId>, label: impl Into<SharedStrin
 pub(super) fn icon_menu_button(
     palette: Palette,
     id: impl Into<ElementId>,
-    glyph: &'static str,
+    glyph: UiIcon,
     label: impl Into<SharedString>,
 ) -> Button {
     icon_menu(palette, id, glyph, label, Density::Standard)
@@ -151,7 +151,7 @@ pub(super) fn icon_menu_button(
 pub(super) fn compact_icon_menu_button(
     palette: Palette,
     id: impl Into<ElementId>,
-    glyph: &'static str,
+    glyph: UiIcon,
     label: impl Into<SharedString>,
 ) -> Button {
     icon_menu(palette, id, glyph, label, Density::Compact)
@@ -160,7 +160,7 @@ pub(super) fn compact_icon_menu_button(
 fn icon_menu(
     palette: Palette,
     id: impl Into<ElementId>,
-    glyph: &'static str,
+    glyph: UiIcon,
     label: impl Into<SharedString>,
     density: Density,
 ) -> Button {
@@ -176,7 +176,7 @@ fn icon_menu(
 pub(super) fn icon_button(
     palette: Palette,
     id: impl Into<ElementId>,
-    glyph: &'static str,
+    glyph: UiIcon,
     label: impl Into<SharedString>,
     disabled: bool,
 ) -> SemanticButton {
@@ -186,7 +186,7 @@ pub(super) fn icon_button(
 pub(super) fn icon(
     palette: Palette,
     id: impl Into<ElementId>,
-    glyph: &'static str,
+    glyph: UiIcon,
     label: impl Into<SharedString>,
     density: Density,
     disabled: bool,

@@ -522,7 +522,7 @@ impl Paw {
         home_dashboard::card(
             palette,
             "home-network-card",
-            "icons/radio-tower.svg",
+            UiIcon::RadioTower,
             self.locale.message(Message::Network),
         )
         .child(network)

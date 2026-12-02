@@ -518,7 +518,7 @@ impl Render for RulesEditorPanel {
                                     ghost_icon_button(
                                         palette,
                                         ("custom-rule-del", index),
-                                        "icons/close.svg",
+                                        UiIcon::Close,
                                         match locale {
                                             Locale::En => "Delete",
                                             Locale::ZhCn => "删除",

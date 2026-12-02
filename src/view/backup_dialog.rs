@@ -188,7 +188,7 @@ impl Render for BackupDialogPanel {
                                     ghost_icon_button(
                                         palette,
                                         ("backup-delete", index),
-                                        "icons/close.svg",
+                                        UiIcon::Close,
                                         match locale {
                                             Locale::En => "Delete",
                                             Locale::ZhCn => "删除",
@@ -623,7 +623,7 @@ impl Render for BackupDialogPanel {
                                                         ghost_icon_button(
                                                             palette,
                                                             ("webdav-delete", index),
-                                                            "icons/close.svg",
+                                                            UiIcon::Close,
                                                             match locale {
                                                                 Locale::En => "Delete",
                                                                 Locale::ZhCn => "删除",

@@ -97,7 +97,7 @@ pub(super) fn options_menu(paw: &Paw, page: Page, cx: &Context<Paw>) -> AnyEleme
     controls::icon_menu_button(
         paw.content_palette(),
         "page-search-options",
-        "icons/list-filter.svg",
+        UiIcon::ListFilter,
         title,
     )
     .selected(options != Options::default())

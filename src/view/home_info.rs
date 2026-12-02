@@ -348,7 +348,7 @@ impl Paw {
         home_dashboard::card_header(
             palette,
             "home-engine-info-card",
-            "icons/server.svg",
+            UiIcon::Server,
             self.locale.message(Message::HomeEngineInfo),
             restart,
         )
@@ -403,7 +403,7 @@ impl Paw {
         home_dashboard::card_header(
             palette,
             "home-system-info-card",
-            "icons/settings.svg",
+            UiIcon::Settings,
             self.locale.message(Message::HomeSystemInfo),
             Some(settings.into_any_element()),
         )

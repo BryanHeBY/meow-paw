@@ -457,7 +457,7 @@ impl Paw {
         let system = settings_card(
             palette,
             self.locale.message(Message::System),
-            "icons/settings.svg",
+            UiIcon::Settings,
         )
         .id("settings-system-card")
         .test_support()
@@ -511,7 +511,7 @@ impl Paw {
                             controls::icon_button(
                                 palette,
                                 "copy-proxy-env",
-                                "icons/copy.svg",
+                                UiIcon::Copy,
                                 self.locale.message(Message::CopyProxyEnv),
                                 false,
                             )
@@ -591,7 +591,7 @@ impl Paw {
         let engine = settings_card(
             palette,
             self.locale.message(Message::MeowEngine),
-            "icons/server.svg",
+            UiIcon::Server,
         )
         .child(highlight_wrap(
             SettingTarget::EngineSession,
@@ -824,7 +824,7 @@ impl Paw {
         let basic = settings_card(
             palette,
             self.locale.message(Message::SettingsBasic),
-            "icons/globe.svg",
+            UiIcon::Globe,
         )
         .child(highlight_wrap(
             SettingTarget::Language,
@@ -1024,7 +1024,7 @@ impl Paw {
         let advanced = settings_card(
             palette,
             self.locale.message(Message::SettingsAdvanced),
-            "icons/list-filter.svg",
+            UiIcon::ListFilter,
         )
         .child(highlight_wrap(
             SettingTarget::BackupAndRestore,
@@ -1343,7 +1343,7 @@ impl Paw {
                                         settings_card(
                                             palette,
                                             self.locale.message(Message::MixedProxyPort),
-                                            "icons/server.svg",
+                                            UiIcon::Server,
                                         )
                                         .child(field)
                                     }))

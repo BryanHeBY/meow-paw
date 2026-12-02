@@ -241,7 +241,7 @@ impl Render for ProxiesGroupsPanel {
                                     ghost_icon_button(
                                         palette,
                                         ("custom-proxy-del", index),
-                                        "icons/close.svg",
+                                        UiIcon::Close,
                                         match locale {
                                             Locale::En => "Delete",
                                             Locale::ZhCn => "删除",
@@ -372,7 +372,7 @@ impl Render for ProxiesGroupsPanel {
                                     ghost_icon_button(
                                         palette,
                                         ("custom-group-del", index),
-                                        "icons/close.svg",
+                                        UiIcon::Close,
                                         match locale {
                                             Locale::En => "Delete",
                                             Locale::ZhCn => "删除",
