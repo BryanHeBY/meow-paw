@@ -40,7 +40,12 @@ impl Render for Connections {
         let rows = self.0.update(cx, |paw, cx| {
             let mut tools = super::PageTools::default();
             let body = paw.connections(window.viewport_size().width, &mut tools, cx);
-            div().children(tools.toolbar).child(body)
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(tools.toolbar)
+                .child(body)
         });
         div().size_full().tab_group().child(rows)
     }
@@ -2063,7 +2068,10 @@ fn logs_keep_reading_position_and_both_jump_buttons_rejoin_latest(cx: &mut TestA
 #[gpui_kit::test]
 fn logs_severity_and_search_share_a_responsive_filter_row(cx: &mut TestAppContext) {
     use super::LogLevelFilter;
-    use gpui_kit::{px, size};
+    use gpui_kit::{
+        MouseButton, px, size,
+        test::{TestEventExt, TestQueryExt},
+    };
 
     cx.update(gpui_kit::init);
     let holder = Rc::new(RefCell::new(None));
@@ -2086,7 +2094,14 @@ fn logs_severity_and_search_share_a_responsive_filter_row(cx: &mut TestAppContex
         gpui_kit::base::Root::new(paw, window, cx)
     });
     let paw = holder.borrow_mut().take().unwrap();
-    for width in [1120., 760., 640.] {
+    for (width, level) in [
+        (1120., LogLevelFilter::Error),
+        (760., LogLevelFilter::All),
+        (640., LogLevelFilter::Error),
+        (520., LogLevelFilter::All),
+    ] {
+        ui.run_until_parked();
+        ui.executor().advance_clock(Duration::from_millis(250));
         ui.simulate_resize(size(px(width), px(738.)));
         ui.update(|window, cx| {
             window.activate_window();
@@ -2108,18 +2123,14 @@ fn logs_severity_and_search_share_a_responsive_filter_row(cx: &mut TestAppContex
             assert!(input.focus_handle(cx).is_focused(window));
             input.update(cx, |input, cx| input.set_value("owned-marker", window, cx));
             window.click("log-level-menu", cx);
-            for _ in 0..5 {
-                window.press("down", cx);
-            }
-            window.press("enter", cx);
+            let option = window
+                .find_by_label(Locale::En.message(level.label()))
+                .bounds()
+                .center();
+            window.pointer_down(option, MouseButton::Left, cx);
+            window.pointer_up(option, MouseButton::Left, cx);
             window.render_frame(cx);
-            assert_eq!(input.read(cx).value().as_ref(), "owned-marker");
-            assert!(matches!(paw.read(cx).log_level, LogLevelFilter::Error));
-            window.click("log-level-menu", cx);
-            window.press("down", cx);
-            window.press("enter", cx);
-            window.render_frame(cx);
-            assert!(matches!(paw.read(cx).log_level, LogLevelFilter::All));
+            assert!(paw.read(cx).log_level == level);
             assert_eq!(input.read(cx).value().as_ref(), "owned-marker");
             assert!(window.try_find("log-pause").is_some());
             assert!(window.try_find("log-order").is_some());
@@ -2270,7 +2281,7 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
     });
     let paw = holder.borrow_mut().take().unwrap();
 
-    for (width, height) in [(1120., 738.), (760., 738.), (640., 480.)] {
+    for (width, height) in [(1120., 738.), (760., 738.), (640., 480.), (520., 520.)] {
         ui.simulate_resize(size(px(width), px(height)));
         ui.update(|window, cx| {
             paw.update(cx, |paw, cx| {
@@ -2286,6 +2297,9 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
                     ]
                     .into(),
                 );
+                let rules = Arc::make_mut(paw.snapshot.rules.as_mut().unwrap());
+                rules[0].payload = "extremely-long-host-name.".repeat(10);
+                rules[0].proxy = "测试超长中文策略名称在窗口缩小时也保持对齐".repeat(3);
                 paw.rule_sets_open = false;
                 paw.reset_rules_scroll();
                 cx.notify();
@@ -2304,6 +2318,22 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
                 first_rule.size.height,
                 px(if width == 1120. { 34. } else { 48. })
             );
+            let first_payload = window.find(("rule-row-payload", 0usize)).bounds();
+            let first_policy = window.find(("rule-row-policy", 0usize)).bounds();
+            let second_policy = window.find(("rule-row-policy", 1usize)).bounds();
+            assert_eq!(first_policy.origin.x, second_policy.origin.x);
+            assert!(first_rule.contains(&first_policy.center()));
+            assert!(first_policy.right() <= first_rule.right());
+            assert!(first_payload.right() <= first_rule.right());
+            if table_header.is_some() {
+                assert_eq!(
+                    first_policy.origin.x,
+                    window.find("rules-policy-column").bounds().origin.x,
+                );
+                assert_eq!(first_policy.center().y, first_payload.center().y);
+            } else {
+                assert!(first_payload.bottom() <= first_policy.origin.y);
+            }
             assert_eq!(
                 window.find("input-state").label(),
                 Some(Locale::En.message(Message::RulePayloadFilter)),
@@ -2379,7 +2409,7 @@ fn unlock_actions_and_descriptions_fit_within_the_narrow_content_area(cx: &mut T
         gpui_kit::base::Root::new(paw, window, cx)
     });
 
-    for width in [640., 760.] {
+    for width in [520., 640., 760.] {
         ui.simulate_resize(size(px(width), px(520.)));
         ui.update(|window, cx| {
             window.render_frame(cx);

@@ -230,7 +230,7 @@ fn connection_sort_is_keyboard_accessible_and_details_leave_row_positions_intact
 }
 
 #[gpui_kit::test]
-fn actual_connection_table_shows_truthful_transfer_totals_in_both_layouts(cx: &mut TestAppContext) {
+fn compact_connection_rows_keep_transfer_totals_and_actions_visible(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
     use meow_paw::{
         app::EngineStatus,
@@ -277,7 +277,7 @@ fn actual_connection_table_shows_truthful_transfer_totals_in_both_layouts(cx: &m
         gpui_kit::base::Root::new(rows, window, cx)
     });
     let paw = held.take().unwrap();
-    for width in [1120., 960., 760., 640.] {
+    for width in [1120., 960., 760., 640., 520.] {
         ui.simulate_resize(size(px(width), px(738.)));
         ui.update(|window, cx| {
             window.activate_window();
@@ -312,15 +312,16 @@ fn actual_connection_table_shows_truthful_transfer_totals_in_both_layouts(cx: &m
 }
 
 #[gpui_kit::test]
-fn protocol_control_filters_and_retains_focus_across_tabs_and_widths(cx: &mut TestAppContext) {
-    use gpui_kit::{px, size};
+fn protocol_menu_filters_and_retains_selection_across_tabs_and_widths(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        MouseButton, px, size,
+        test::{TestEventExt, TestQueryExt},
+    };
     use meow_paw::{
         app::EngineStatus,
         engine::controller::{Connection, Metadata},
     };
     cx.update(gpui_kit::init);
-    let holder = Rc::new(RefCell::new(None));
-    let saved = holder.clone();
     let (_, ui) = cx.add_window_view(move |window, cx| {
         let paw = open(
             None,
@@ -349,52 +350,35 @@ fn protocol_control_filters_and_retains_focus_across_tabs_and_widths(cx: &mut Te
                     .collect(),
             ));
         });
-        saved.replace(Some(paw.clone()));
         let rows = cx.new(|_| ConnectionRows(paw));
         gpui_kit::base::Root::new(rows, window, cx)
     });
-    let paw = holder.take().unwrap();
-    for width in [760., 1120.] {
+    for (width, protocol, shown, hidden) in [
+        (520., "Protocol: TCP", 0usize, 1usize),
+        (1120., "Protocol: UDP", 1usize, 2usize),
+    ] {
+        ui.run_until_parked();
+        ui.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
         ui.simulate_resize(size(px(width), px(738.)));
         ui.update(|window, cx| {
             window.activate_window();
-            paw.update(cx, |paw, _| {
-                paw.connection_protocol = super::ConnectionProtocol::All
-            });
             window.render_frame(cx);
             window.click("connection-protocol", cx);
-            window.press("down", cx);
-            window.press("down", cx);
-            window.press("enter", cx);
+            let option = window.find_by_label(protocol).bounds().center();
+            window.pointer_down(option, MouseButton::Left, cx);
+            window.pointer_up(option, MouseButton::Left, cx);
             window.render_frame(cx);
-            assert_eq!(
-                window.find("connection-protocol").label(),
-                Some("Protocol: TCP")
-            );
-            assert!(window.try_find(("connection-list-row", 0usize)).is_some());
-            assert!(window.try_find(("connection-list-row", 1usize)).is_none());
+            assert_eq!(window.find("connection-protocol").label(), Some(protocol));
+            assert!(window.try_find(("connection-list-row", shown)).is_some());
+            assert!(window.try_find(("connection-list-row", hidden)).is_none());
             assert!(window.try_find("connections-close-matching").is_none());
-            window.click("connection-protocol", cx);
-            window.press("down", cx);
-            window.press("down", cx);
-            window.press("down", cx);
-            window.press("enter", cx);
-            window.render_frame(cx);
-            assert_eq!(
-                window.find("connection-protocol").label(),
-                Some("Protocol: UDP")
-            );
-            assert!(window.try_find(("connection-list-row", 1usize)).is_some());
-            assert!(window.try_find(("connection-list-row", 2usize)).is_none());
             window.click("connections-closed-tab", cx);
             window.render_frame(cx);
-            assert_eq!(
-                window.find("connection-protocol").label(),
-                Some("Protocol: UDP")
-            );
+            assert_eq!(window.find("connection-protocol").label(), Some(protocol));
             window.click("connections-active-tab", cx);
             window.render_frame(cx);
-            assert!(window.try_find(("connection-list-row", 1usize)).is_some());
+            assert!(window.try_find(("connection-list-row", shown)).is_some());
         });
     }
 }

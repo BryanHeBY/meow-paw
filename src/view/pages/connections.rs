@@ -1,4 +1,4 @@
-//! Connections workspace page with List/Table views, virtual table, column manager, and 13-field details.
+//! Virtual connection list and table, column management, and live details.
 use super::super::*;
 use crate::preferences::{ConnectionColumn, ConnectionTablePrefs};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -404,7 +404,10 @@ pub(in crate::view) fn rich_connection_detail_fields(
                     .text_color(rgb(palette.muted))
                     .child(label),
             )
-            .child(div().flex_1().min_w_0().child(value))
+            .child({
+                let text = SharedString::from(value);
+                div().flex_1().min_w_0().child(text.clone().test_text(text))
+            })
     };
     let value = |text: &str| {
         if text.is_empty() || text == "—" {
@@ -783,6 +786,11 @@ impl Paw {
                         .child(format!("↑ {}", bytes(up_total))),
                 );
 
+            let (header_totals, toolbar_totals) = if viewport < px(500.) {
+                (None, Some(totals_pill))
+            } else {
+                (Some(totals_pill), None)
+            };
             let view_toggle = themed_secondary_button(
                 chrome,
                 "connections-view-mode",
@@ -907,7 +915,7 @@ impl Paw {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(totals_pill)
+                    .children(header_totals)
                     .child(view_toggle)
                     .children(columns_btn)
                     .children(bulk_action)
@@ -1020,7 +1028,8 @@ impl Paw {
             let order = Button::new("connection-order")
                 .small()
                 .label(locale.message(selected_order.message()))
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                .child(line_icon("icons/chevron-down.svg", palette.muted, 12.))
+                .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
                     ConnectionOrder::options(closed)
                         .iter()
                         .copied()
@@ -1044,7 +1053,8 @@ impl Paw {
             let protocol = Button::new("connection-protocol")
                 .small()
                 .label(selected_protocol.label(locale))
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                .child(line_icon("icons/chevron-down.svg", palette.muted, 12.))
+                .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
                     ConnectionProtocol::ALL
                         .into_iter()
                         .fold(menu, |menu, protocol| {
@@ -1086,7 +1096,8 @@ impl Paw {
                     toolbar.child(chip(count, palette.accent, palette.accent_fill))
                 })
                 .child(protocol)
-                .child(order);
+                .child(order)
+                .children(toolbar_totals);
             let toolbar = toolbar
                 .child(search_and_tabs)
                 .child(filter_actions)
@@ -1506,14 +1517,20 @@ impl Paw {
                                     } else {
                                         total.map(bytes)
                                     };
+                                    let ink = if value.is_some() {
+                                        color
+                                    } else {
+                                        palette.muted
+                                    };
+                                    let text = SharedString::from(format!(
+                                        "{arrow} {}",
+                                        value.unwrap_or_else(|| "—".into())
+                                    ));
                                     div()
                                         .text_xs()
                                         .font_features(typography::tabular_nums())
-                                        .text_color(rgb(color))
-                                        .child(format!(
-                                            "{arrow} {}",
-                                            value.unwrap_or_else(|| "—".into())
-                                        ))
+                                        .text_color(rgb(ink))
+                                        .child(text.clone().test_text(text))
                                 };
                             let detail_label = format!(
                                 "{} · {destination}",

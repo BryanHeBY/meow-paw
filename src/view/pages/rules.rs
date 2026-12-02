@@ -7,7 +7,12 @@ use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 const RULE_COLUMNS_MIN_WIDTH: Pixels = px(700.);
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn rule_row(line: Div, kind: Div, payload: Div, policy: Div) -> Div {
+fn rule_row(
+    line: impl IntoElement + Styled,
+    kind: impl IntoElement + Styled,
+    payload: impl IntoElement + Styled,
+    policy: impl IntoElement + Styled,
+) -> Div {
     div()
         .w_full()
         .flex()
@@ -200,6 +205,8 @@ impl Paw {
                                     .text_color(rgb(palette.muted))
                                     .child(rule.kind.clone());
                                 let payload = div()
+                                    .id(("rule-row-payload", index))
+                                    .test_support()
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(FontWeight::MEDIUM)
@@ -214,6 +221,8 @@ impl Paw {
                                         rule.payload.clone()
                                     });
                                 let policy = div()
+                                    .id(("rule-row-policy", index))
+                                    .test_support()
                                     .min_w_0()
                                     .truncate()
                                     .text_xs()
@@ -306,7 +315,9 @@ impl Paw {
                                     section_label(
                                         palette,
                                         self.locale.message(Message::RulePolicyColumn),
-                                    ),
+                                    )
+                                    .id("rules-policy-column")
+                                    .test_support(),
                                 )
                                 .id("rules-table-header")
                                 .test_support()

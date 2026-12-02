@@ -308,12 +308,25 @@ impl Paw {
                     cx.notify();
                 })),
             );
-        tools.actions = Some(tab_bar.into_any_element());
-
-        match self.unlock_tab {
+        let body = match self.unlock_tab {
             UnlockTab::Media => self.unlock_media_panel(viewport, tools, cx),
             UnlockTab::Routes => self.unlock_routes_panel(cx),
+        };
+        if viewport < px(470.) {
+            tools.toolbar = Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2()
+                    .child(tab_bar)
+                    .children(tools.toolbar.take())
+                    .into_any_element(),
+            );
+        } else {
+            tools.actions = Some(tab_bar.into_any_element());
         }
+        body
     }
 
     fn unlock_media_panel(
@@ -391,12 +404,12 @@ impl Paw {
                     )
                 })
                 .child(
-                    semantic_secondary_button(
+                    semantic_secondary_button_state(
                         palette,
                         "media-unlock-clear",
                         self.locale.message(Message::UnlockClearResults),
+                        !any_checked || busy,
                     )
-                    .disabled(!any_checked || busy)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.media_unlock.clear();
                         let _ = this.preferences.set_unlock_media_results(Vec::new());

@@ -180,6 +180,7 @@ impl Paw {
                 }
                 cx.notify();
             }));
+            let compact_actions = viewport < px(460.);
             let pause_context = self.snapshot.clone();
             let pause = if paused {
                 subscription_button(
@@ -188,6 +189,7 @@ impl Paw {
                     true,
                     cx,
                 )
+                .when(compact_actions, |button| button.px_2())
                 .track_focus(&self.log_pause_focus)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.log_pause_focus.focus(window, cx);
@@ -206,6 +208,7 @@ impl Paw {
                     "log-pause",
                     self.locale.message(Message::PauseLogs),
                 )
+                .when(compact_actions, |button| button.px_2())
                 .track_focus(&self.log_pause_focus)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.log_pause_focus.focus(window, cx);
@@ -224,6 +227,7 @@ impl Paw {
                 "log-order",
                 self.locale.message(self.log_review.order.label()),
             )
+            .when(compact_actions, |button| button.px_2())
             .track_focus(&self.log_order_focus)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.log_order_focus.focus(window, cx);
@@ -242,6 +246,7 @@ impl Paw {
                     Message::ClearLogs
                 }),
             )
+            .when(compact_actions, |button| button.px_2())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.refresh();
                 if !log_review_context_changed(&clear_context, &this.snapshot)
@@ -259,6 +264,7 @@ impl Paw {
                     .join("\n");
                 let locale = self.locale;
                 semantic_secondary_button(palette, "copy-all-logs", locale.message(Message::Copy))
+                    .when(compact_actions, |button| button.px_2())
                     .on_click(move |_, window, cx| {
                         notice::copy(text.clone(), locale, Message::LogCopied, window, cx);
                     })
@@ -268,6 +274,7 @@ impl Paw {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .when(compact_actions, |row| row.gap_1())
                     .child(pause)
                     .child(order)
                     .children(copy_all_btn)
@@ -299,7 +306,8 @@ impl Paw {
             let level_menu = Button::new("log-level-menu")
                 .small()
                 .label(locale.message(selected.label()))
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                .child(line_icon("icons/chevron-down.svg", palette.muted, 12.))
+                .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
                     LogLevelFilter::ALL.into_iter().fold(menu, |menu, level| {
                         let owner = owner.clone();
                         menu.item(

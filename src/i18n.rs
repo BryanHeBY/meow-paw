@@ -982,7 +982,7 @@ fn english(key: Message) -> &'static str {
         Message::UnlockTabMedia => "Media & AI unlock",
         Message::UnlockTabRoutes => "Route diagnostics (204)",
         Message::UnlockMediaDescription => {
-            "Checks 13 streaming and AI services through the active local proxy to verify service unlock and exit region."
+            "Checks service availability and exit region through the active local proxy."
         }
         Message::UnlockCheckAll => "Check all",
         Message::UnlockClearResults => "Clear",
@@ -1762,7 +1762,7 @@ fn chinese(key: Message) -> &'static str {
         Message::UnlockTabMedia => "流媒体与 AI 解锁",
         Message::UnlockTabRoutes => "节点 204 诊断",
         Message::UnlockMediaDescription => {
-            "通过当前运行中的本地代理检测 13 项流媒体与 AI 服务，区分节点可达、服务解锁与出口地区。"
+            "通过当前运行中的本地代理检测服务可用性与出口地区。"
         }
         Message::UnlockCheckAll => "全部检测",
         Message::UnlockClearResults => "清空结果",
