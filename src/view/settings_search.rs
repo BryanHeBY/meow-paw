@@ -20,6 +20,7 @@ impl SettingSection {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SettingTarget {
     TunMode,
@@ -45,6 +46,36 @@ pub(super) enum SettingTarget {
     TrayBehavior,
     ApplicationVersion,
     QuitApplication,
+}
+
+impl SettingTarget {
+    pub(super) fn section(self) -> SettingSection {
+        match self {
+            Self::TunMode
+            | Self::SystemProxy
+            | Self::LocalListener
+            | Self::CopyProxyEnv
+            | Self::NetworkAdvanced => SettingSection::System,
+            Self::EngineSession
+            | Self::EngineExecutable
+            | Self::MixedProxyPort
+            | Self::OpenConfigDir => SettingSection::Engine,
+            Self::Language
+            | Self::Theme
+            | Self::ReduceMotion
+            | Self::DefaultStartPage
+            | Self::DefaultProbe
+            | Self::SidebarLayout => SettingSection::Basic,
+            Self::BackupAndRestore
+            | Self::Autostart
+            | Self::SilentStart
+            | Self::LightweightMode
+            | Self::LogFiles
+            | Self::TrayBehavior
+            | Self::ApplicationVersion
+            | Self::QuitApplication => SettingSection::Advanced,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +109,11 @@ const CATALOG: &[CatalogEntry] = &[
         messages: &[Message::System, Message::TunMode, Message::TunDescription],
         aliases: "tun virtual adapter network 虚拟网卡 网络",
     },
+    #[cfg(any(
+        target_os = "linux",
+        windows,
+        all(target_os = "macos", feature = "macos-proxy-preview")
+    ))]
     CatalogEntry {
         target: SettingTarget::SystemProxy,
         section: SettingSection::System,

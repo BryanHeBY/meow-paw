@@ -16,7 +16,7 @@ pub(in crate::view) fn proxy_env_command(port: u16) -> String {
     }
 }
 
-fn open_directory_in_file_manager(path: &Path) -> std::io::Result<()> {
+pub(in crate::view) fn open_directory_in_file_manager(path: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(path)?;
     #[cfg(target_os = "macos")]
     let mut command = {
@@ -211,6 +211,58 @@ impl Paw {
         cx: &mut Context<Self>,
     ) {
         self.settings_highlight = Some(target);
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if target != SettingTarget::MixedProxyPort {
+            self.settings_port_shortcut = false;
+        }
+        let query = self.settings_query.read(cx).value();
+        let visible = settings_search::Visibility::from_query(self.locale, &query);
+        let wide = window.viewport_size().width >= px(960.);
+        let left_has_any = visible.system || visible.engine;
+        let right_has_any = visible.basic || visible.advanced;
+        let two_column = left_has_any && right_has_any && wide;
+        let section_offset: f32 = match target.section() {
+            settings_search::SettingSection::System => 0.,
+            settings_search::SettingSection::Engine => {
+                if visible.system && !self.settings_port_shortcut {
+                    320.
+                } else {
+                    0.
+                }
+            }
+            settings_search::SettingSection::Basic => {
+                if two_column {
+                    0.
+                } else {
+                    let mut y = 0.;
+                    if visible.system {
+                        y += 320.;
+                    }
+                    if visible.engine {
+                        y += 340.;
+                    }
+                    y
+                }
+            }
+            settings_search::SettingSection::Advanced => {
+                if two_column {
+                    if visible.basic { 440. } else { 0. }
+                } else {
+                    let mut y = 0.;
+                    if visible.system {
+                        y += 320.;
+                    }
+                    if visible.engine {
+                        y += 340.;
+                    }
+                    if visible.basic {
+                        y += 440.;
+                    }
+                    y
+                }
+            }
+        };
+        self.body_scroll[Page::Settings as usize].set_offset(point(px(0.), px(-section_offset)));
         match target {
             SettingTarget::MixedProxyPort => {
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -248,8 +300,9 @@ impl Paw {
         let query = self.settings_query.read(cx).value();
         let hits = settings_search::search_items(self.locale, &query);
         if hits.is_empty() {
-            if key == "escape" && !query.is_empty() {
+            if key == "escape" && (!query.is_empty() || self.settings_port_shortcut) {
                 self.settings_highlight = None;
+                self.settings_port_shortcut = false;
                 self.settings_query.update(cx, |input, cx| {
                     input.set_value("", window, cx);
                 });
@@ -281,6 +334,7 @@ impl Paw {
             }
             "escape" => {
                 self.settings_highlight = None;
+                self.settings_port_shortcut = false;
                 self.settings_query.update(cx, |input, cx| {
                     input.set_value("", window, cx);
                 });
@@ -846,9 +900,18 @@ impl Paw {
                                 .selected(selected)
                                 .toggled(selected)
                                 .on_click(cx.listener(
-                                    move |this, _, _, cx| {
+                                    move |this, _, window, cx| {
                                         let target = (key != "home").then_some(key);
-                                        let _ = this.preferences.set_default_start_page(target);
+                                        if this.preferences.set_default_start_page(target).is_err()
+                                        {
+                                            notice::report(
+                                                "settings-start-page",
+                                                this.locale,
+                                                Err(Message::SettingsSaveFailed),
+                                                window,
+                                                cx,
+                                            );
+                                        }
                                         cx.notify();
                                     },
                                 ))
@@ -922,8 +985,16 @@ impl Paw {
                 gpui_kit::component::switch::Switch::new("settings-sidebar-compact")
                     .accessibility_label(self.locale.message(Message::SidebarLayout))
                     .checked(sidebar_collapsed)
-                    .on_change(cx.listener(|this, next: &bool, _, cx| {
-                        let _ = this.preferences.set_sidebar_collapsed(*next);
+                    .on_change(cx.listener(|this, next: &bool, window, cx| {
+                        if this.preferences.set_sidebar_collapsed(*next).is_err() {
+                            notice::report(
+                                "settings-sidebar-compact",
+                                this.locale,
+                                Err(Message::NavigationSaveFailed),
+                                window,
+                                cx,
+                            );
+                        }
                         cx.notify();
                     })),
             ),
@@ -968,10 +1039,29 @@ impl Paw {
                 gpui_kit::component::switch::Switch::new("settings-autostart")
                     .accessibility_label(self.locale.message(Message::LifecycleAutostart))
                     .checked(autostart_enabled)
-                    .on_change(cx.listener(|this, next: &bool, _, cx| {
+                    .on_change(cx.listener(|this, next: &bool, window, cx| {
                         let silent = this.preferences.silent_start();
-                        if meow_paw::lifecycle::set_autostart(*next, silent).is_ok() {
-                            let _ = this.preferences.set_autostart(*next);
+                        match meow_paw::lifecycle::set_autostart(*next, silent) {
+                            Ok(()) => {
+                                if this.preferences.set_autostart(*next).is_err() {
+                                    notice::report(
+                                        "settings-autostart",
+                                        this.locale,
+                                        Err(Message::SettingsSaveFailed),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }
+                            Err(_) => {
+                                notice::report(
+                                    "settings-autostart",
+                                    this.locale,
+                                    Err(Message::LifecycleAutostartFailed),
+                                    window,
+                                    cx,
+                                );
+                            }
                         }
                         cx.notify();
                     })),
@@ -987,10 +1077,25 @@ impl Paw {
                 gpui_kit::component::switch::Switch::new("settings-silent-start")
                     .accessibility_label(self.locale.message(Message::LifecycleSilentStart))
                     .checked(silent_start_enabled)
-                    .on_change(cx.listener(|this, next: &bool, _, cx| {
-                        let _ = this.preferences.set_silent_start(*next);
-                        if this.preferences.autostart() {
-                            let _ = meow_paw::lifecycle::set_autostart(true, *next);
+                    .on_change(cx.listener(|this, next: &bool, window, cx| {
+                        if this.preferences.set_silent_start(*next).is_err() {
+                            notice::report(
+                                "settings-silent-start",
+                                this.locale,
+                                Err(Message::SettingsSaveFailed),
+                                window,
+                                cx,
+                            );
+                        } else if this.preferences.autostart()
+                            && meow_paw::lifecycle::set_autostart(true, *next).is_err()
+                        {
+                            notice::report(
+                                "settings-silent-start",
+                                this.locale,
+                                Err(Message::LifecycleAutostartFailed),
+                                window,
+                                cx,
+                            );
                         }
                         cx.notify();
                     })),
@@ -1006,8 +1111,16 @@ impl Paw {
                 gpui_kit::component::switch::Switch::new("settings-lightweight-mode")
                     .accessibility_label(self.locale.message(Message::LifecycleLightweightMode))
                     .checked(lightweight_enabled)
-                    .on_change(cx.listener(|this, next: &bool, _, cx| {
-                        let _ = this.preferences.set_lightweight_mode(*next);
+                    .on_change(cx.listener(|this, next: &bool, window, cx| {
+                        if this.preferences.set_lightweight_mode(*next).is_err() {
+                            notice::report(
+                                "settings-lightweight-mode",
+                                this.locale,
+                                Err(Message::SettingsSaveFailed),
+                                window,
+                                cx,
+                            );
+                        }
                         cx.notify();
                     })),
             ),

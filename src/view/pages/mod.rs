@@ -4,5 +4,5 @@ mod logs;
 mod profiles;
 mod proxies;
 mod rules;
-mod settings;
+pub(super) mod settings;
 pub(super) mod unlock;

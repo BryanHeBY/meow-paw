@@ -1,12 +1,12 @@
 //! A live DBusMenu tree. Hosts render the menu using the item's Menu path.
-use super::{Destination, Locale, RoutingMode, Signals};
+use super::{Destination, Locale, RoutingMode, Signals, TrayCommand};
 use std::{
     collections::HashMap,
     sync::{Arc, atomic::Ordering},
 };
 use zbus::zvariant::Value;
 
-// Preserve IDs 1..=4 for compatibility with tray-smoke.py and existing hosts.
+// Preserve IDs 1..=8 for compatibility with tray-smoke.py and existing hosts.
 const SHOW: i32 = 1;
 const QUIT: i32 = 2;
 const PROXIES: i32 = 3;
@@ -15,8 +15,11 @@ const PROFILES: i32 = 5;
 const MODE_RULE: i32 = 6;
 const MODE_GLOBAL: i32 = 7;
 const MODE_DIRECT: i32 = 8;
+const COPY_PROXY_ENV: i32 = 9;
+const OPEN_CONFIG_DIR: i32 = 10;
+const RESTART_ENGINE: i32 = 11;
 
-const ALL_ITEMS: [i32; 8] = [
+const ALL_ITEMS: [i32; 11] = [
     SHOW,
     PROXIES,
     PROFILES,
@@ -24,6 +27,9 @@ const ALL_ITEMS: [i32; 8] = [
     MODE_RULE,
     MODE_GLOBAL,
     MODE_DIRECT,
+    COPY_PROXY_ENV,
+    OPEN_CONFIG_DIR,
+    RESTART_ENGINE,
     QUIT,
 ];
 
@@ -60,6 +66,12 @@ impl Menu {
             (MODE_GLOBAL, Locale::ZhCn) => Some("模式：全局"),
             (MODE_DIRECT, Locale::En) => Some("Mode: Direct"),
             (MODE_DIRECT, Locale::ZhCn) => Some("模式：直连"),
+            (COPY_PROXY_ENV, Locale::En) => Some("Copy Proxy Env"),
+            (COPY_PROXY_ENV, Locale::ZhCn) => Some("复制代理环境变量"),
+            (OPEN_CONFIG_DIR, Locale::En) => Some("Open Config Dir"),
+            (OPEN_CONFIG_DIR, Locale::ZhCn) => Some("打开配置目录"),
+            (RESTART_ENGINE, Locale::En) => Some("Restart Engine"),
+            (RESTART_ENGINE, Locale::ZhCn) => Some("重启内核"),
             (QUIT, Locale::En) => Some("Quit"),
             (QUIT, Locale::ZhCn) => Some("退出"),
             _ => None,
@@ -70,6 +82,7 @@ impl Menu {
         {
             props.insert("label", Value::from(label));
         }
+        let running = self.signals.active_mode().is_some();
         let mode_target = match id {
             MODE_RULE => Some(RoutingMode::Rule),
             MODE_GLOBAL => Some(RoutingMode::Global),
@@ -77,6 +90,9 @@ impl Menu {
             _ => None,
         };
         if let Some(target) = mode_target {
+            if names.is_empty() || names.iter().any(|name| name == "enabled") {
+                props.insert("enabled", Value::from(running));
+            }
             if names.is_empty() || names.iter().any(|name| name == "toggle-type") {
                 props.insert("toggle-type", Value::from("radio"));
             }
@@ -84,6 +100,10 @@ impl Menu {
                 let checked = i32::from(self.signals.active_mode() == Some(target));
                 props.insert("toggle-state", Value::from(checked));
             }
+        } else if id == RESTART_ENGINE
+            && (names.is_empty() || names.iter().any(|name| name == "enabled"))
+        {
+            props.insert("enabled", Value::from(running));
         }
         if id == 0 && (names.is_empty() || names.iter().any(|name| name == "children-display")) {
             props.insert("children-display", Value::from("submenu"));
@@ -122,6 +142,9 @@ impl Menu {
                 MODE_RULE => self.signals.request_mode(RoutingMode::Rule),
                 MODE_GLOBAL => self.signals.request_mode(RoutingMode::Global),
                 MODE_DIRECT => self.signals.request_mode(RoutingMode::Direct),
+                COPY_PROXY_ENV => self.signals.request_command(TrayCommand::CopyProxyEnv),
+                OPEN_CONFIG_DIR => self.signals.request_command(TrayCommand::OpenConfigDir),
+                RESTART_ENGINE => self.signals.request_command(TrayCommand::RestartEngine),
                 QUIT => self.signals.quit.store(true, Ordering::Release),
                 _ => (),
             }
@@ -245,6 +268,9 @@ mod tests {
                     "Mode: Rule",
                     "Mode: Global",
                     "Mode: Direct",
+                    "Copy Proxy Env",
+                    "Open Config Dir",
+                    "Restart Engine",
                     "Quit",
                 ],
             ),
@@ -258,6 +284,9 @@ mod tests {
                     "模式：规则",
                     "模式：全局",
                     "模式：直连",
+                    "复制代理环境变量",
+                    "打开配置目录",
+                    "重启内核",
                     "退出",
                 ],
             ),

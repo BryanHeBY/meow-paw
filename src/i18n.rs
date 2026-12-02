@@ -208,6 +208,8 @@ pub enum Message {
     BackupWebDavSuccess,
     LifecycleAutostart,
     LifecycleAutostartDescription,
+    LifecycleAutostartFailed,
+    SettingsSaveFailed,
     LifecycleSilentStart,
     LifecycleSilentStartDescription,
     LifecycleLightweightMode,
@@ -1067,6 +1069,8 @@ fn english(key: Message) -> &'static str {
         Message::LifecycleAutostartDescription => {
             "Register Meow Paw to start automatically when you sign in."
         }
+        Message::LifecycleAutostartFailed => "Could not update launch-at-login setting.",
+        Message::SettingsSaveFailed => "Could not save setting.",
         Message::LifecycleSilentStart => "Silent start",
         Message::LifecycleSilentStartDescription => {
             "Launch in the background without stealing window focus when the tray is active."
@@ -1835,6 +1839,8 @@ fn chinese(key: Message) -> &'static str {
         Message::BackupWebDavSuccess => "WebDAV 操作成功。",
         Message::LifecycleAutostart => "开机自启",
         Message::LifecycleAutostartDescription => "登录系统时自动启动 Meow Paw。",
+        Message::LifecycleAutostartFailed => "未能更新开机自启设置。",
+        Message::SettingsSaveFailed => "未能保存设置。",
         Message::LifecycleSilentStart => "静默启动",
         Message::LifecycleSilentStartDescription => "系统托盘可用时静默后台启动，不抢占窗口焦点。",
         Message::LifecycleLightweightMode => "轻量模式",

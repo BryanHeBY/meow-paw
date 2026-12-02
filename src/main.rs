@@ -179,6 +179,7 @@ fn main() {
             // Keep Paw alive in tray mode without showing a window on screen;
             // tray activation opens a fresh visible window cleanly on all platforms.
             let _ = _handle.update(cx, |_, window, _| window.remove_window());
+            paw.update(cx, |view, _| view.set_window_visible(false));
             None
         } else {
             cx.activate(true);
@@ -359,9 +360,13 @@ fn retain_when_tray_is_ready(
 ) {
     let visible = Rc::new(Cell::new(initial));
     let closed = visible.clone();
-    let observer = cx.on_window_closed(move |_, id| {
+    let closed_paw = paw.downgrade();
+    let observer = cx.on_window_closed(move |cx, id| {
         if closed.get().is_some_and(|handle| handle.window_id() == id) {
             closed.set(None);
+            if let Some(paw) = closed_paw.upgrade() {
+                paw.update(cx, |view, _| view.set_window_visible(false));
+            }
         }
     });
     // Give the tray backend a brief startup window during silent launch before
@@ -391,6 +396,9 @@ fn retain_when_tray_is_ready(
                 }
                 if !quit && let Some(mode) = signals.take_mode_request() {
                     paw.update(cx, |view, cx| view.set_mode_from_tray(mode, cx));
+                }
+                if !quit && let Some(command) = signals.take_command() {
+                    paw.update(cx, |view, cx| view.handle_tray_command(command, cx));
                 }
                 let show = signals.take_show();
                 // Quit is independent of the navigation mailbox and wins this
@@ -438,7 +446,9 @@ fn retain_when_tray_is_ready(
                             })
                         },
                     );
-                    if !activated && (restore || pending_destination.is_some()) {
+                    if activated {
+                        paw.update(cx, |view, _| view.set_window_visible(true));
+                    } else if restore || pending_destination.is_some() {
                         // Retain the process/listener while there is no
                         // control surface; retry instead of force quitting.
                         retry_reopen = Instant::now() + Duration::from_secs(1);

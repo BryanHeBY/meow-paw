@@ -669,6 +669,7 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     _page_filter_shortcut: Subscription,
     page: Page,
+    window_visible: bool,
     body_scroll: [ScrollHandle; Page::ALL.len()],
     locale: Locale,
     profile: Option<PathBuf>,
@@ -934,6 +935,10 @@ fn subscribe_settings_query(input: &Entity<InputState>, cx: &mut Context<Paw>) -
         if matches!(event, InputEvent::Change) {
             paw.settings_search_selected = 0;
             paw.settings_highlight = None;
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            {
+                paw.settings_port_shortcut = false;
+            }
             cx.notify();
         }
     })
@@ -1286,6 +1291,7 @@ pub fn open(
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             _page_filter_shortcut: register_page_filter_shortcut(cx.weak_entity(), window, cx),
             page,
+            window_visible: true,
             body_scroll: Default::default(),
             locale,
             profile,
@@ -1597,13 +1603,16 @@ pub fn open(
                     {
                         paw.quit_after_stop = false;
                         if stopped {
+                            if let Some(tray) = cx.try_global::<crate::tray::SettingsSignals>() {
+                                crate::tray::shutdown(&tray.0);
+                            }
                             cx.quit();
                         } else {
                             paw.navigate_to(Page::Settings);
                             cx.notify();
                         }
                     }
-                    if paw.preferences.lightweight_mode() {
+                    if paw.preferences.lightweight_mode() && !paw.window_visible {
                         900
                     } else {
                         300
@@ -1634,6 +1643,10 @@ impl Paw {
         false
     }
 
+    pub fn set_window_visible(&mut self, visible: bool) {
+        self.window_visible = visible;
+    }
+
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
         #[cfg(any(target_os = "linux", windows))]
         self.flush_group_filters(true);
@@ -1653,6 +1666,9 @@ impl Paw {
                 desktop.stop();
             }
             return;
+        }
+        if let Some(tray) = cx.try_global::<crate::tray::SettingsSignals>() {
+            crate::tray::shutdown(&tray.0);
         }
         cx.quit();
     }
@@ -1987,7 +2003,7 @@ impl Paw {
         div().child(banner)
     }
 
-    /// Route a tray destination through the same cleanup as sidebar navigation.
+    /// Route a tray destination through the same cleanup and data hooks as sidebar navigation.
     pub(crate) fn navigate_from_tray(
         &mut self,
         page: Page,
@@ -1998,11 +2014,7 @@ impl Paw {
             page,
             Page::Proxies | Page::Profiles | Page::Settings
         ));
-        self.navigate_to(page);
-        if !self.subscription_busy && self.subscription_rename.is_some() {
-            self.cancel_rename(window, cx);
-        }
-        cx.notify();
+        self.enter_page(page, window, cx);
     }
 
     pub(crate) fn set_mode_from_tray(
@@ -2029,6 +2041,51 @@ impl Paw {
         let _ = (mode, cx);
     }
 
+    pub(crate) fn handle_tray_command(
+        &mut self,
+        command: crate::tray::TrayCommand,
+        cx: &mut Context<Self>,
+    ) {
+        match command {
+            crate::tray::TrayCommand::CopyProxyEnv => {
+                let (_, port) = self.state();
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                let effective_port = port.unwrap_or_else(|| self.preferences.mixed_port());
+                #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+                let effective_port = port.unwrap_or(meow_paw::engine::session::DEFAULT_MIXED_PORT);
+                cx.write_to_clipboard(ClipboardItem::new_string(
+                    pages::settings::proxy_env_command(effective_port),
+                ));
+            }
+            crate::tray::TrayCommand::OpenConfigDir => {
+                if let Some(dir) = self.preferences.config_dir() {
+                    let _ = pages::settings::open_directory_in_file_manager(&dir);
+                }
+            }
+            crate::tray::TrayCommand::RestartEngine => {
+                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                {
+                    if self.quit_pending() || self.snapshot.apply_pending() {
+                        return;
+                    }
+                    if let (Some(desktop), Some(path)) =
+                        (&self.desktop, self.snapshot.profile.clone())
+                    {
+                        let result = if let Some((store, id)) = self.subscription_for(&path) {
+                            desktop.restart_subscription(store, id)
+                        } else {
+                            desktop.restart_profile(path)
+                        };
+                        if result.is_ok() {
+                            self.error = None;
+                        }
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn navigate_shortcut(
         &mut self,
@@ -2039,12 +2096,32 @@ impl Paw {
         if window.has_active_dialog(cx) || window.has_active_sheet(cx) {
             return false;
         }
+        self.enter_page(page, window, cx);
+        true
+    }
+
+    pub(in crate::view) fn enter_page(
+        &mut self,
+        page: Page,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.navigate_to(page);
-        if !self.subscription_busy && self.subscription_rename.is_some() {
+        if page != Page::Profiles && !self.subscription_busy && self.subscription_rename.is_some() {
             self.cancel_rename(window, cx);
         }
+        if page == Page::Profiles {
+            self.load_subscription_metadata(cx);
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if page == Page::Rules {
+            if self.rule_sets_open {
+                self.request_rule_sets_once();
+            } else {
+                self.read_rules();
+            }
+        }
         cx.notify();
-        true
     }
 
     fn navigate_to(&mut self, page: Page) {

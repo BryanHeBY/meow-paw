@@ -1,5 +1,5 @@
 //! AppKit status item, created only when GPUI's event loop is already running.
-use super::{Destination, MenuAction, RoutingMode, Signals};
+use super::{Destination, MenuAction, RoutingMode, Signals, TrayCommand};
 use gpui_kit::{App, Global};
 use meow_paw::i18n::Locale;
 use std::sync::{Arc, atomic::Ordering};
@@ -16,6 +16,9 @@ struct TrayLabels {
     mode_rule: String,
     mode_global: String,
     mode_direct: String,
+    copy_proxy_env: &'static str,
+    open_config_dir: &'static str,
+    restart_engine: &'static str,
     quit: &'static str,
 }
 
@@ -36,6 +39,9 @@ fn labels_for(locale: Locale, active: Option<RoutingMode>) -> TrayLabels {
             mode_rule: mark(RoutingMode::Rule, "Mode: Rule"),
             mode_global: mark(RoutingMode::Global, "Mode: Global"),
             mode_direct: mark(RoutingMode::Direct, "Mode: Direct"),
+            copy_proxy_env: "Copy Proxy Env",
+            open_config_dir: "Open Config Dir",
+            restart_engine: "Restart Engine",
             quit: "Quit",
         },
         Locale::ZhCn => TrayLabels {
@@ -46,6 +52,9 @@ fn labels_for(locale: Locale, active: Option<RoutingMode>) -> TrayLabels {
             mode_rule: mark(RoutingMode::Rule, "模式：规则"),
             mode_global: mark(RoutingMode::Global, "模式：全局"),
             mode_direct: mark(RoutingMode::Direct, "模式：直连"),
+            copy_proxy_env: "复制代理环境变量",
+            open_config_dir: "打开配置目录",
+            restart_engine: "重启内核",
             quit: "退出",
         },
     }
@@ -64,6 +73,9 @@ struct NativeTray {
     mode_rule: MenuItem,
     mode_global: MenuItem,
     mode_direct: MenuItem,
+    copy_proxy_env: MenuItem,
+    open_config_dir: MenuItem,
+    restart_engine: MenuItem,
     quit: MenuItem,
 }
 
@@ -72,13 +84,17 @@ impl Global for NativeTray {}
 impl NativeTray {
     fn create(locale: Locale, active_mode: Option<RoutingMode>) -> Option<Self> {
         let labels = labels_for(locale, active_mode);
+        let running = active_mode.is_some();
         let show = MenuItem::new(labels.show, true, None);
         let proxies = MenuItem::new(labels.proxies, true, None);
         let profiles = MenuItem::new(labels.profiles, true, None);
         let settings = MenuItem::new(labels.settings, true, None);
-        let mode_rule = MenuItem::new(labels.mode_rule, true, None);
-        let mode_global = MenuItem::new(labels.mode_global, true, None);
-        let mode_direct = MenuItem::new(labels.mode_direct, true, None);
+        let mode_rule = MenuItem::new(labels.mode_rule, running, None);
+        let mode_global = MenuItem::new(labels.mode_global, running, None);
+        let mode_direct = MenuItem::new(labels.mode_direct, running, None);
+        let copy_proxy_env = MenuItem::new(labels.copy_proxy_env, true, None);
+        let open_config_dir = MenuItem::new(labels.open_config_dir, true, None);
+        let restart_engine = MenuItem::new(labels.restart_engine, running, None);
         let quit = MenuItem::new(labels.quit, true, None);
         let menu = Menu::new();
         for item in [
@@ -89,6 +105,9 @@ impl NativeTray {
             &mode_rule,
             &mode_global,
             &mode_direct,
+            &copy_proxy_env,
+            &open_config_dir,
+            &restart_engine,
             &quit,
         ] {
             menu.append(item).ok()?;
@@ -115,6 +134,9 @@ impl NativeTray {
             mode_rule,
             mode_global,
             mode_direct,
+            copy_proxy_env,
+            open_config_dir,
+            restart_engine,
             quit,
         })
     }
@@ -124,13 +146,21 @@ impl NativeTray {
             return;
         }
         let labels = labels_for(locale, active_mode);
+        let running = active_mode.is_some();
         self.show.set_text(labels.show);
         self.proxies.set_text(labels.proxies);
         self.profiles.set_text(labels.profiles);
         self.settings.set_text(labels.settings);
         self.mode_rule.set_text(labels.mode_rule);
+        self.mode_rule.set_enabled(running);
         self.mode_global.set_text(labels.mode_global);
+        self.mode_global.set_enabled(running);
         self.mode_direct.set_text(labels.mode_direct);
+        self.mode_direct.set_enabled(running);
+        self.copy_proxy_env.set_text(labels.copy_proxy_env);
+        self.open_config_dir.set_text(labels.open_config_dir);
+        self.restart_engine.set_text(labels.restart_engine);
+        self.restart_engine.set_enabled(running);
         self.quit.set_text(labels.quit);
         self.applied_locale = locale;
         self.applied_mode = active_mode;
@@ -171,6 +201,12 @@ pub(super) fn poll(cx: &mut App, signals: &Arc<Signals>, _fallback_locale: Local
             MenuAction::SetMode(RoutingMode::Global)
         } else if id == tray.mode_direct.id() {
             MenuAction::SetMode(RoutingMode::Direct)
+        } else if id == tray.copy_proxy_env.id() {
+            MenuAction::Command(TrayCommand::CopyProxyEnv)
+        } else if id == tray.open_config_dir.id() {
+            MenuAction::Command(TrayCommand::OpenConfigDir)
+        } else if id == tray.restart_engine.id() {
+            MenuAction::Command(TrayCommand::RestartEngine)
         } else if id == tray.quit.id() {
             MenuAction::Quit
         } else {

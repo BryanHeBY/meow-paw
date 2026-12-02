@@ -1,5 +1,5 @@
 //! Shell notification icons, backed by a hidden top-level Win32 window.
-use super::{Destination, RoutingMode, Signals, paw_pixel};
+use super::{Destination, RoutingMode, Signals, TrayCommand, paw_pixel};
 use meow_paw::i18n::Locale;
 use std::{
     cell::Cell,
@@ -22,12 +22,12 @@ use windows_sys::{
                 AppendMenuW, CREATESTRUCTW, CreateIcon, CreatePopupMenu, CreateWindowExW,
                 DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW, EndMenu, FindWindowW,
                 GWLP_USERDATA, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
-                GetWindowLongPtrW, HICON, HMENU, MF_CHECKED, MF_STRING, MSG, PostMessageW,
-                RegisterClassW, RegisterWindowMessageW, SM_MENUDROPALIGNMENT, SetForegroundWindow,
-                SetTimer, SetWindowLongPtrW, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
-                TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPMPARAMS, TrackPopupMenuEx, TranslateMessage,
-                UnregisterClassW, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_NCCREATE,
-                WM_NULL, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+                GetWindowLongPtrW, HICON, HMENU, MF_CHECKED, MF_GRAYED, MF_STRING, MSG,
+                PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_MENUDROPALIGNMENT,
+                SetForegroundWindow, SetTimer, SetWindowLongPtrW, TPM_LEFTALIGN, TPM_NONOTIFY,
+                TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TPMPARAMS, TrackPopupMenuEx,
+                TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY,
+                WM_LBUTTONUP, WM_NCCREATE, WM_NULL, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
             },
         },
     },
@@ -45,6 +45,9 @@ const MENU_PROFILES: i32 = 5;
 const MENU_MODE_RULE: i32 = 6;
 const MENU_MODE_GLOBAL: i32 = 7;
 const MENU_MODE_DIRECT: i32 = 8;
+const MENU_COPY_PROXY_ENV: i32 = 9;
+const MENU_OPEN_CONFIG_DIR: i32 = 10;
+const MENU_RESTART_ENGINE: i32 = 11;
 // The shell can report one mouse selection in both raw and semantic forms.
 // Pair nearby opposite reports, not individual physical gestures; Windows
 // can deliver either form alone. Same-kind and keyboard input stays distinct.
@@ -93,7 +96,19 @@ impl PopupMenu {
             return None;
         }
         let menu = Self(handle);
-        let (show, proxies, profiles, settings, rule, global, direct, quit) = match locale {
+        let (
+            show,
+            proxies,
+            profiles,
+            settings,
+            rule,
+            global,
+            direct,
+            copy_env,
+            open_config,
+            restart_engine,
+            quit,
+        ) = match locale {
             Locale::En => (
                 w!("Show"),
                 w!("Proxies"),
@@ -102,6 +117,9 @@ impl PopupMenu {
                 w!("Mode: Rule"),
                 w!("Mode: Global"),
                 w!("Mode: Direct"),
+                w!("Copy Proxy Env"),
+                w!("Open Config Dir"),
+                w!("Restart Engine"),
                 w!("Quit"),
             ),
             Locale::ZhCn => (
@@ -112,15 +130,26 @@ impl PopupMenu {
                 w!("模式：规则"),
                 w!("模式：全局"),
                 w!("模式：直连"),
+                w!("复制代理环境变量"),
+                w!("打开配置目录"),
+                w!("重启内核"),
                 w!("退出"),
             ),
         };
+        let running = active_mode.is_some();
         let mode_flags = |mode: RoutingMode| {
-            if active_mode == Some(mode) {
+            if !running {
+                MF_STRING | MF_GRAYED
+            } else if active_mode == Some(mode) {
                 MF_STRING | MF_CHECKED
             } else {
                 MF_STRING
             }
+        };
+        let restart_flags = if running {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
         };
         // Strings are copied into the menu; ownership of the HMENU remains here.
         let populated = unsafe {
@@ -145,6 +174,19 @@ impl PopupMenu {
                     mode_flags(RoutingMode::Direct),
                     MENU_MODE_DIRECT as usize,
                     direct,
+                ) != 0
+                && AppendMenuW(menu.0, MF_STRING, MENU_COPY_PROXY_ENV as usize, copy_env) != 0
+                && AppendMenuW(
+                    menu.0,
+                    MF_STRING,
+                    MENU_OPEN_CONFIG_DIR as usize,
+                    open_config,
+                ) != 0
+                && AppendMenuW(
+                    menu.0,
+                    restart_flags,
+                    MENU_RESTART_ENGINE as usize,
+                    restart_engine,
                 ) != 0
                 && AppendMenuW(menu.0, MF_STRING, MENU_QUIT as usize, quit) != 0
         };
@@ -332,6 +374,9 @@ impl TrayState {
             Some(MENU_MODE_RULE) => self.signals.request_mode(RoutingMode::Rule),
             Some(MENU_MODE_GLOBAL) => self.signals.request_mode(RoutingMode::Global),
             Some(MENU_MODE_DIRECT) => self.signals.request_mode(RoutingMode::Direct),
+            Some(MENU_COPY_PROXY_ENV) => self.signals.request_command(TrayCommand::CopyProxyEnv),
+            Some(MENU_OPEN_CONFIG_DIR) => self.signals.request_command(TrayCommand::OpenConfigDir),
+            Some(MENU_RESTART_ENGINE) => self.signals.request_command(TrayCommand::RestartEngine),
             Some(MENU_QUIT) => self.signals.quit.store(true, Ordering::Release),
             _ => {}
         }
@@ -432,9 +477,11 @@ unsafe extern "system" fn window_proc(
             // Clear callback state before either dismissal or shell deletion
             // can reenter the hidden window's procedure.
             unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, 0) };
+            state.signals.hwnd.store(0, Ordering::Release);
             state.mark_unready(dismiss_tracked_popup);
             unsafe {
                 Shell_NotifyIconW(NIM_DELETE, &state.data(window));
+                state.signals.shutdown_done.store(true, Ordering::Release);
                 windows_sys::Win32::UI::WindowsAndMessaging::PostQuitMessage(0);
             }
             return 0;
@@ -491,6 +538,7 @@ pub(super) fn start(signals: Arc<Signals>) {
                 )
             };
             if !window.is_null() {
+                state.signals.hwnd.store(window as isize, Ordering::Release);
                 state.retry(window, false);
                 unsafe { SetTimer(window, 1, 900, None) };
                 let mut message = MSG::default();
@@ -500,13 +548,30 @@ pub(super) fn start(signals: Arc<Signals>) {
                         DispatchMessageW(&message);
                     }
                 }
-                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(window) };
+                state.signals.hwnd.store(0, Ordering::Release);
+                if !state.signals.shutdown_done.load(Ordering::Acquire) {
+                    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(window) };
+                }
             }
             if !state.icon.is_null() {
                 unsafe { DestroyIcon(state.icon) };
             }
             unsafe { UnregisterClassW(class, module) };
         });
+}
+
+pub(super) fn shutdown(signals: &Signals) {
+    let raw = signals.hwnd.load(Ordering::Acquire);
+    if raw == 0 {
+        return;
+    }
+    unsafe {
+        PostMessageW(raw as HWND, WM_CLOSE, 0, 0);
+    }
+    let deadline = Instant::now() + Duration::from_millis(150);
+    while !signals.shutdown_done.load(Ordering::Acquire) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[cfg(test)]
@@ -723,6 +788,9 @@ mod tests {
                     "Mode: Rule",
                     "Mode: Global",
                     "Mode: Direct",
+                    "Copy Proxy Env",
+                    "Open Config Dir",
+                    "Restart Engine",
                     "Quit",
                 ],
             ),
@@ -736,13 +804,16 @@ mod tests {
                     "模式：规则",
                     "模式：全局",
                     "模式：直连",
+                    "复制代理环境变量",
+                    "打开配置目录",
+                    "重启内核",
                     "退出",
                 ],
             ),
         ] {
             let menu = PopupMenu::new(locale, Some(RoutingMode::Rule))
                 .expect("allocate an unattached Win32 menu");
-            assert_eq!(unsafe { GetMenuItemCount(menu.0) }, 8);
+            assert_eq!(unsafe { GetMenuItemCount(menu.0) }, 11);
             for (position, (id, label)) in [
                 MENU_SHOW,
                 MENU_PROXIES,
@@ -751,6 +822,9 @@ mod tests {
                 MENU_MODE_RULE,
                 MENU_MODE_GLOBAL,
                 MENU_MODE_DIRECT,
+                MENU_COPY_PROXY_ENV,
+                MENU_OPEN_CONFIG_DIR,
+                MENU_RESTART_ENGINE,
                 MENU_QUIT,
             ]
             .into_iter()
@@ -758,7 +832,7 @@ mod tests {
             .enumerate()
             {
                 assert_eq!(unsafe { GetMenuItemID(menu.0, position as i32) }, id as u32);
-                let mut buffer = [0; 32];
+                let mut buffer = [0; 64];
                 let length = unsafe {
                     GetMenuStringW(
                         menu.0,

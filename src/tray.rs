@@ -1,5 +1,7 @@
 //! Only a confirmed native reopen control is allowed to hold the app open.
 use meow_paw::{engine::controller::RoutingMode, i18n::Locale};
+#[cfg(windows)]
+use std::sync::atomic::AtomicIsize;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::AtomicU32;
 use std::sync::{
@@ -39,6 +41,33 @@ fn decode_mode(value: u8) -> Option<RoutingMode> {
     }
 }
 
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TrayCommand {
+    CopyProxyEnv,
+    OpenConfigDir,
+    RestartEngine,
+}
+
+#[allow(dead_code)]
+fn encode_command(command: TrayCommand) -> u8 {
+    match command {
+        TrayCommand::CopyProxyEnv => 1,
+        TrayCommand::OpenConfigDir => 2,
+        TrayCommand::RestartEngine => 3,
+    }
+}
+
+#[allow(dead_code)]
+fn decode_command(value: u8) -> Option<TrayCommand> {
+    match value {
+        1 => Some(TrayCommand::CopyProxyEnv),
+        2 => Some(TrayCommand::OpenConfigDir),
+        3 => Some(TrayCommand::RestartEngine),
+        _ => None,
+    }
+}
+
 pub struct Signals {
     ready: AtomicBool,
     show: AtomicBool,
@@ -49,8 +78,13 @@ pub struct Signals {
     locale: AtomicU8,
     active_mode: AtomicU8,
     mode_request: AtomicU8,
+    command: AtomicU8,
     #[cfg(target_os = "linux")]
     menu_revision: AtomicU32,
+    #[cfg(windows)]
+    hwnd: AtomicIsize,
+    #[cfg(windows)]
+    shutdown_done: AtomicBool,
 }
 
 impl Default for Signals {
@@ -71,8 +105,13 @@ impl Signals {
             locale: AtomicU8::new(encode_locale(locale)),
             active_mode: AtomicU8::new(0),
             mode_request: AtomicU8::new(0),
+            command: AtomicU8::new(0),
             #[cfg(target_os = "linux")]
             menu_revision: AtomicU32::new(1),
+            #[cfg(windows)]
+            hwnd: AtomicIsize::new(0),
+            #[cfg(windows)]
+            shutdown_done: AtomicBool::new(false),
         }
     }
 
@@ -136,6 +175,18 @@ impl Signals {
         decode_mode(self.mode_request.swap(0, Ordering::AcqRel))
     }
 
+    #[allow(dead_code)]
+    #[cfg(any(test, target_os = "linux", target_os = "macos", windows))]
+    pub fn request_command(&self, command: TrayCommand) {
+        self.command
+            .store(encode_command(command), Ordering::Release);
+    }
+
+    #[allow(dead_code)]
+    pub fn take_command(&self) -> Option<TrayCommand> {
+        decode_command(self.command.swap(0, Ordering::AcqRel))
+    }
+
     #[cfg(target_os = "linux")]
     pub(crate) fn menu_revision(&self) -> u32 {
         self.menu_revision.load(Ordering::Acquire)
@@ -180,6 +231,7 @@ enum MenuAction {
     Show,
     Navigate(Destination),
     SetMode(RoutingMode),
+    Command(TrayCommand),
     Quit,
 }
 
@@ -190,6 +242,7 @@ impl Signals {
             MenuAction::Show => self.show.store(true, Ordering::Release),
             MenuAction::Navigate(page) => self.navigate(page),
             MenuAction::SetMode(mode) => self.request_mode(mode),
+            MenuAction::Command(command) => self.request_command(command),
             MenuAction::Quit => self.quit.store(true, Ordering::Release),
         }
     }
@@ -242,6 +295,14 @@ pub(crate) fn poll_native(
     macos::poll(cx, signals, locale);
     #[cfg(not(target_os = "macos"))]
     let _ = (cx, signals, locale);
+}
+
+#[allow(dead_code)]
+pub(crate) fn shutdown(signals: &Signals) {
+    #[cfg(windows)]
+    windows::shutdown(signals);
+    #[cfg(not(windows))]
+    let _ = signals;
 }
 
 #[cfg(windows)]
@@ -459,6 +520,7 @@ fn native_menu_reopen_navigation_and_quit_are_delivered_independently() {
     let signals = Signals::default();
     signals.menu_action(MenuAction::Navigate(Destination::Settings));
     signals.menu_action(MenuAction::SetMode(RoutingMode::Global));
+    signals.menu_action(MenuAction::Command(TrayCommand::CopyProxyEnv));
     signals.menu_action(MenuAction::Show);
     signals.menu_action(MenuAction::Quit);
     assert!(
@@ -469,8 +531,10 @@ fn native_menu_reopen_navigation_and_quit_are_delivered_independently() {
     assert!(signals.take_show());
     assert_eq!(signals.take_destination(), Some(Destination::Settings));
     assert_eq!(signals.take_mode_request(), Some(RoutingMode::Global));
+    assert_eq!(signals.take_command(), Some(TrayCommand::CopyProxyEnv));
     assert!(!signals.take_quit());
     assert!(!signals.take_show());
     assert_eq!(signals.take_destination(), None);
     assert_eq!(signals.take_mode_request(), None);
+    assert_eq!(signals.take_command(), None);
 }

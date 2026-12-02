@@ -27,7 +27,19 @@ pub fn autostart_entry_path() -> Option<PathBuf> {
 
 #[cfg(target_os = "linux")]
 fn render_linux_desktop(exe: &Path, silent: bool) -> String {
-    let escaped = exe.display().to_string().replace('"', "\\\"");
+    let raw = exe.display().to_string();
+    let mut escaped = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\n' | '\r' => {}
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '`' => escaped.push_str("\\`"),
+            '$' => escaped.push_str("\\$"),
+            '%' => escaped.push_str("%%"),
+            _ => escaped.push(ch),
+        }
+    }
     let flag = if silent { " --silent" } else { "" };
     format!(
         "[Desktop Entry]\nType=Application\nName=Meow Paw\nExec=\"{escaped}\"{flag}\nX-GNOME-Autostart-enabled=true\n"
@@ -85,6 +97,8 @@ pub fn set_autostart(enabled: bool, silent: bool) -> io::Result<()> {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
         if enabled {
             let exe = std::env::current_exe()?;
@@ -94,6 +108,7 @@ pub fn set_autostart(enabled: bool, silent: bool) -> io::Result<()> {
                 .args([
                     "add", key, "/v", "MeowPaw", "/t", "REG_SZ", "/d", &value, "/f",
                 ])
+                .creation_flags(CREATE_NO_WINDOW)
                 .status()?;
             if !status.success() {
                 return Err(io::Error::other("Failed to write Run registry value"));
@@ -101,6 +116,7 @@ pub fn set_autostart(enabled: bool, silent: bool) -> io::Result<()> {
         } else {
             let _ = std::process::Command::new("reg")
                 .args(["delete", key, "/v", "MeowPaw", "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
                 .status();
         }
         Ok(())
@@ -123,5 +139,8 @@ mod tests {
         let entry = super::render_linux_desktop(std::path::Path::new("/usr/bin/meow-paw"), true);
         assert!(entry.contains("Exec=\"/usr/bin/meow-paw\" --silent"));
         assert!(entry.contains("X-GNOME-Autostart-enabled=true"));
+        let escaped =
+            super::render_linux_desktop(std::path::Path::new("/opt/a$b`c\"d\\e%f/meow-paw"), false);
+        assert!(escaped.contains("Exec=\"/opt/a\\$b\\`c\\\"d\\\\e%%f/meow-paw\"\n"));
     }
 }

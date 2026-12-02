@@ -336,25 +336,7 @@ impl Paw {
                         if matches!(event, ClickEvent::Keyboard(_)) {
                             cx.stop_propagation();
                         }
-                        this.navigate_to(page);
-                        if page != Page::Profiles
-                            && !this.subscription_busy
-                            && this.subscription_rename.is_some()
-                        {
-                            this.cancel_rename(window, cx);
-                        }
-                        if page == Page::Profiles {
-                            this.load_subscription_metadata(cx);
-                        }
-                        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                        if page == Page::Rules {
-                            if this.rule_sets_open {
-                                this.request_rule_sets_once();
-                            } else {
-                                this.read_rules();
-                            }
-                        }
-                        cx.notify();
+                        this.enter_page(page, window, cx);
                     }))
                     .child(line_icon(
                         page.icon(),
