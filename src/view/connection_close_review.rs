@@ -335,7 +335,7 @@ mod native_tests {
         ui.update(|window, cx| {
             window.activate_window();
             window.render_frame(cx);
-            assert!(window.try_find(("connection-details", 0usize)).is_none());
+            assert!(window.try_find(("connection-list-row", 0usize)).is_none());
         });
         for option in ["Regular expression", "Match case", "Whole words"] {
             ui.run_until_parked();
@@ -355,8 +355,8 @@ mod native_tests {
                         assert!(window.try_find("connections-close-matching").is_none());
                     }
                     "Match case" => {
-                        assert!(window.try_find(("connection-details", 0usize)).is_some());
-                        assert!(window.try_find(("connection-details", 1usize)).is_none());
+                        assert!(window.try_find(("connection-list-row", 0usize)).is_some());
+                        assert!(window.try_find(("connection-list-row", 1usize)).is_none());
                         assert!(window.try_find("connections-close-matching").is_some());
                         paw.update(cx, |paw, cx| {
                             let row = &paw.snapshot.connections.as_ref().unwrap()[0];
@@ -390,7 +390,7 @@ mod native_tests {
                 .clone()
                 .update(cx, |input, cx| input.set_value("[", window, cx));
             window.render_frame(cx);
-            assert!(window.try_find(("connection-details", 0usize)).is_none());
+            assert!(window.try_find(("connection-list-row", 0usize)).is_none());
             assert!(window.try_find("connections-close-matching").is_none());
             assert!(
                 window

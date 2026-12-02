@@ -1819,6 +1819,8 @@ fn secondary_action_is_named_and_activates_with_tab_enter_and_space(cx: &mut Tes
 
 #[gpui_kit::test]
 fn profile_file_picker_and_pending_rule_read_publish_native_semantics(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestQueryExt;
+
     cx.update(gpui_kit::init);
     let holder = Rc::new(RefCell::new(None));
     let result = holder.clone();
@@ -1839,19 +1841,24 @@ fn profile_file_picker_and_pending_rule_read_publish_native_semantics(cx: &mut T
     ui.update(|window, cx| {
         window.activate_window();
         window.render_frame(cx);
-        let browse = window.find("select-profile");
-        assert_eq!(browse.role(), Some(gpui_kit::Role::Button));
-        assert_eq!(
-            browse.label(),
-            Some(Locale::ZhCn.message(Message::AttachLocalYaml))
-        );
-
+        let sources = window.find("profiles-new");
+        assert_eq!(sources.role(), Some(gpui_kit::Role::Button));
+        window.click("profiles-new", cx);
+        let attach = window.find_by_label(Locale::ZhCn.message(Message::AttachLocalYaml));
+        assert!(attach.visible());
+        window.press("escape", cx);
+    });
+    ui.run_until_parked();
+    ui.executor().advance_clock(Duration::from_millis(250));
+    ui.update(|window, cx| {
         paw.update(cx, |paw, cx| {
             paw.page = Page::Rules;
             paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
-            paw.rule_sets_open = true;
+            paw.snapshot.rule_providers = Some(Default::default());
             cx.notify();
         });
+        window.render_frame(cx);
+        window.click("rule-providers", cx);
         window.render_frame(cx);
         let ready = window.find("read-rule-sets");
         assert_eq!(ready.role(), Some(gpui_kit::Role::Button));
