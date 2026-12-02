@@ -377,11 +377,7 @@ fn dark_preview_keeps_active_proxy_and_telemetry_controls_reachable(cx: &mut Tes
         window.click(("paw-nav", Page::Connections as usize), cx);
         window.render_frame(cx);
         assert!(window.try_find(("paw-dark-content", 1_usize)).is_some());
-        assert!(
-            window
-                .try_find(("connection-list-row", 0_usize))
-                .is_some()
-        );
+        assert!(window.try_find(("connection-list-row", 0_usize)).is_some());
         window.click(("paw-nav", Page::Logs as usize), cx);
         window.render_frame(cx);
         assert!(window.try_find(("paw-dark-content", 1_usize)).is_some());
@@ -539,5 +535,48 @@ fn home_cards_visibility_traffic_ranges_and_info_cards_work(cx: &mut TestAppCont
         window.press("escape", cx);
         window.render_frame(cx);
         assert!(window.try_find("home-cards-dialog-list").is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn website_editor_validates_and_saves_the_display_order_at_minimum_width(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let holder = Rc::new(RefCell::new(None));
+    let capture = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Overview, Locale::ZhCn),
+            false,
+            (crate::preferences::Preferences::default(), None),
+            window,
+            cx,
+        );
+        *capture.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    ui.simulate_resize(gpui_kit::size(px(520.), px(520.)));
+    ui.update(|window, cx| {
+        paw.update(cx, |paw, cx| paw.open_sites_editor(window, cx));
+        window.render_frame(cx);
+        let first = paw.read(cx).preferences.home_sites()[0].clone();
+        window.click(("site-down", 0_usize), cx);
+        window.click("site-add", cx);
+        window.render_frame(cx);
+        window.click("sites-save", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find("sites-save").visible(),
+            "a blank entry must keep the editor open"
+        );
+        let added = paw.read(cx).preferences.home_sites().len();
+        window.click(("site-remove", added), cx);
+        window.render_frame(cx);
+        window.click("sites-save", cx);
+        window.render_frame(cx);
+        assert_eq!(paw.read(cx).preferences.home_sites()[1], first);
+        assert!(window.try_find("sites-save").is_none());
     });
 }

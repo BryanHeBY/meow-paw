@@ -59,19 +59,9 @@ jobs:
       - name: Run desktop and library tests
         run: cargo +stable test --locked --features desktop --all-targets
 
-      - name: Run native layout and empty-state visual regressions
+      - name: Run native desktop interaction and layout regressions
         if: runner.os == 'Linux'
-        run: |
-          xvfb-run -a cargo +stable test --locked --features visual-test --bin meow-paw -- \
-            view::home_dashboard::ui_tests \
-            view::empty_state::ui_tests \
-            profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales \
-            profiles_first_viewport_keeps_drop_receiver_and_first_card_visible \
-            profiles_distinguishes_no_profiles_from_filtered_out_profiles \
-            runtime_settings_require_opt_in_and_close_when_session_changes \
-            subscription_batch_reports_each_result_and_can_stop_pending_items \
-            scheduler_chooses_one_earliest_known_managed_record \
-            local_import_editor_has_explicit_save_and_cancel_does_not_write
+        run: xvfb-run -a cargo +stable test --locked --features visual-test --bin meow-paw -- --test-threads=1
 
       - name: Check native AppKit menu bar readiness
         if: runner.os == 'macOS'

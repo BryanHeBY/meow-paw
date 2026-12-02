@@ -65,7 +65,7 @@ def fixture(binary: Path, meow: Path):
             # requiring scrolling. Use the native 1120x738 English coordinates.
             sp.run(["xdotool", "windowsize", "--sync", str(win), "1120", "738"], check=True)
             time.sleep(.8)
-            sp.run(["xdotool", "mousemove", "--window", str(win), "437", "356",
+            sp.run(["xdotool", "mousemove", "--window", str(win), "555", "188",
                     "click", "1"], check=True)
             eventually(lambda: read().get("mode") == "'manual'", "explicit enable", 18)
             expected = read()
