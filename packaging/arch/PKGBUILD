@@ -12,10 +12,11 @@ makedepends=('clang' 'cmake' 'git' 'rustup' 'vulkan-headers')
 checkdepends=('desktop-file-utils')
 optdepends=('vulkan-driver: Vulkan driver for your GPU (provided by your desktop)'
             'xdg-desktop-portal: native file picker (requires a desktop-specific backend)')
-options=('!debug' '!lto')
+# Strip both binaries before packing so the packaged engine matches the recorded digest.
+options=('!debug' '!lto' '!strip')
 
 build() {
-  local source="$startdir/source" toolchain
+  local source="$startdir/source" toolchain checksum engine_digest
   toolchain=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' "$source/vendor/meow-rs/rust-toolchain.toml")
   [[ $toolchain =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
   rustup toolchain install "$toolchain" --profile minimal --no-self-update
@@ -27,20 +28,38 @@ build() {
   cargo "+$toolchain" build --locked --release -j2 --target-dir "$srcdir/cargo-core" \
     -p meow-app --bin meow
   install -m755 "$srcdir/cargo-core/release/meow" "$srcdir/meow"
+  strip --strip-all "$srcdir/meow" || return 1
+  checksum=$(sha256sum "$srcdir/meow") || return 1
+  engine_digest=${checksum%% *}
+  [[ $engine_digest =~ ^[0-9a-f]{64}$ ]] || return 1
   # Retain the engine binary, not its large temporary Rust/C++ objects.
   rm -rf -- "${srcdir:?}/cargo-core"
   cd "$source"
-  cargo "+$toolchain" build --locked --release -j2 --target-dir "$srcdir/cargo-paw" \
-    --features desktop --bin meow-paw
+  PAW_PACKAGED_ENGINE_SHA256="$engine_digest" \
+    cargo "+$toolchain" build --locked --release -j2 --target-dir "$srcdir/cargo-paw" \
+      --features desktop --bin meow-paw
+  strip --strip-all "$srcdir/cargo-paw/release/meow-paw"
+}
+
+matches_engine_stamp() {
+  local checksum stamp
+  checksum=$(sha256sum "$1") || return 1
+  stamp=$(sed -n 's/^packaged-meow-sha256 //p' <<< "$2")
+  [[ $stamp =~ ^[0-9a-f]{64}$ && "$stamp" == "${checksum%% *}" ]]
 }
 
 check() {
-  local binary
+  local binary version
   for binary in "$srcdir/meow" "$srcdir/cargo-paw/release/meow-paw"; do
     LC_ALL=C readelf -h "$binary" | grep -Eq 'Machine:[[:space:]]+AArch64'
     LC_ALL=C readelf -lW "$binary" | grep -Fq '/lib/ld-linux-aarch64.so.1'
   done
   "$srcdir/meow" --version
+  version=$("$srcdir/cargo-paw/release/meow-paw" --version) || return 1
+  if ! matches_engine_stamp "$srcdir/meow" "$version"; then
+    echo 'Packaged Meow does not match the Paw build digest' >&2
+    return 1
+  fi
   desktop-file-validate "$startdir/meow-paw.desktop"
 }
 

@@ -76,6 +76,12 @@ for binary in meow-paw meow; do
   if grep -Fq 'not found' "$work/ldd"; then exit 1; fi
 done
 archrun runuser -u builder -- /usr/lib/meow-paw/meow --version
+paw_version=$(archrun runuser -u builder -- /usr/bin/meow-paw --version)
+if ! matches_engine_stamp "$root/usr/lib/meow-paw/meow" "$paw_version"; then
+  echo 'Installed Meow does not match the Paw build digest' >&2
+  exit 1
+fi
+printf '%s\n' "$paw_version"
 sudo install -m644 -o "$(id -u)" -g "$(id -g)" "$root/build/output/$package" "$out/$package"
 printf 'paw=%s\ncore=%s\narch_rootfs_sha256=%s\n' "$GITHUB_SHA" "$core" "$image_sha" >"$out/BUILD-INFO.txt"
 (cd "$out" && sha256sum "$package" >SHA256SUMS)

@@ -11,6 +11,7 @@ use std::{
 };
 
 mod brand;
+mod package_version;
 mod preferences;
 mod tray;
 mod view;
@@ -70,6 +71,10 @@ fn main() {
                     std::process::exit(2);
                 }
             }
+            Some("--version") => {
+                println!("{}", package_version::version());
+                return;
+            }
             Some("--start") => start = Some(true),
             Some("--no-start") => start = Some(false),
             Some("--dark-preview") => dark_preview = true,
@@ -82,7 +87,7 @@ fn main() {
             Some("--fixture-proxies") => proxy_fixture = true,
             _ => {
                 eprintln!(
-                    "Usage: meow-paw [--profile FILE] [--mixed-port PORT] [--start | --no-start] [--page PAGE] [--locale LOCALE] [--silent] [--no-preferences] [--no-tray] [--dark-preview]"
+                    "Usage: meow-paw [--profile FILE] [--mixed-port PORT] [--start | --no-start] [--page PAGE] [--locale LOCALE] [--silent] [--no-preferences] [--no-tray] [--dark-preview] [--version]"
                 );
                 std::process::exit(2);
             }
