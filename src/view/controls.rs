@@ -232,7 +232,7 @@ pub(super) fn segmented_item(
     disabled: bool,
 ) -> SemanticButton {
     let label = label.into();
-    let button = size(SemanticButton::new(id), Density::Compact)
+    size(SemanticButton::new(id), Density::Compact)
         .accessibility_label(label.clone())
         .disabled(disabled)
         .border_1()
@@ -241,16 +241,8 @@ pub(super) fn segmented_item(
         .flex()
         .items_center()
         .justify_center()
-        .rounded_md()
-        .text_size(px(13.))
-        .line_height(px(20.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(if active {
-            if disabled {
-                palette.muted
-            } else {
-                palette.accent
-            }
+        .text_color(rgb(if active && !disabled {
+            palette.accent
         } else {
             palette.muted
         }))
@@ -284,6 +276,162 @@ pub(super) fn segmented_item(
             gpui_kit::accesskit::Toggled::True
         } else {
             gpui_kit::accesskit::Toggled::False
-        });
-    button
+        })
+}
+
+#[cfg(all(test, feature = "visual-test", target_os = "linux"))]
+mod tests {
+    use super::super::{Locale, Page, Preferences, open};
+    use super::{Density, HEIGHT};
+    use gpui_kit::{Pixels, TestAppContext, Window, px, test::TestWindowExt};
+    use meow_paw::{
+        app::EngineStatus,
+        engine::controller::{Connection, Metadata, Rule},
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    extern crate gpui_kit as gpui;
+
+    fn aligned(window: &Window, ids: &[&'static str], width: Pixels) {
+        let center = window.find(ids[0]).bounds().center().y;
+        let mut right = px(0.);
+        for &id in ids {
+            let bounds = window.find(id).bounds();
+            assert_eq!(bounds.size.height, HEIGHT, "{id}: {bounds:?}");
+            assert_eq!(
+                bounds.center().y,
+                center,
+                "{id} does not share the control baseline"
+            );
+            assert!(
+                bounds.origin.x >= right,
+                "{id} overlaps the preceding control"
+            );
+            assert!(bounds.right() <= width, "{id} extends beyond the window");
+            right = bounds.right();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn page_action_rows_share_hit_heights_and_baselines_at_both_window_sizes(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        for (locale, dark) in [(Locale::En, false), (Locale::ZhCn, true)] {
+            let capture = Rc::new(RefCell::new(None));
+            let owner = capture.clone();
+            let (_, ui) = cx.add_window_view(move |window, cx| {
+                let paw = open(
+                    None,
+                    None,
+                    (Page::Connections, locale),
+                    false,
+                    (Preferences::discover(false).0, None),
+                    window,
+                    cx,
+                );
+                paw.update(cx, |paw, cx| {
+                    paw.set_dark_preview(dark, cx);
+                    paw.snapshot.engine = EngineStatus::Running { mixed_port: 7890 };
+                    paw.snapshot.rules = Some(
+                        vec![Rule {
+                            kind: "Domain".into(),
+                            payload: "sample.example".into(),
+                            proxy: "DIRECT".into(),
+                        }]
+                        .into(),
+                    );
+                    paw.snapshot.logs = Some(Default::default());
+                    paw.snapshot.connections = Some(
+                        vec![Connection {
+                            id: "example".into(),
+                            metadata: Metadata {
+                                host: "loopback.example".into(),
+                                destination_port: 443.into(),
+                                ..Default::default()
+                            },
+                            chains: vec!["DIRECT".into()],
+                            rule: "Match".into(),
+                            download: Some(12_288),
+                            upload: Some(1_024),
+                            ..Default::default()
+                        }]
+                        .into(),
+                    );
+                });
+                owner.replace(Some(paw.clone()));
+                gpui_kit::base::Root::new(paw, window, cx)
+            });
+            let paw = capture.take().unwrap();
+
+            for width in [px(520.), px(1120.)] {
+                ui.simulate_resize(gpui_kit::size(width, px(640.)));
+                ui.update(|window, cx| {
+                    window.activate_window();
+                    for page in [Page::Connections, Page::Rules, Page::Logs, Page::Unlock] {
+                        paw.update(cx, |paw, cx| {
+                            paw.page = page;
+                            cx.notify();
+                        });
+                        window.render_frame(cx);
+                        match page {
+                            Page::Connections => {
+                                aligned(
+                                    window,
+                                    &["connections-filter-field", "page-search-options"],
+                                    width,
+                                );
+                                aligned(
+                                    window,
+                                    &["connection-protocol", "connection-order"],
+                                    width,
+                                );
+                                let row = window.find(("connection-list-row", 0usize)).bounds();
+                                let address =
+                                    window.find(("connection-destination", 0usize)).bounds();
+                                let context = window.find(("connection-context", 0usize)).bounds();
+                                let close = window.find("connection-close:example").bounds();
+                                assert_eq!(address.size.height, px(20.));
+                                assert_eq!(context.size.height, px(17.));
+                                assert_eq!(address.bottom() + px(2.), context.origin.y);
+                                assert_eq!(close.size.height, Density::Compact.height());
+                                assert_eq!(row.center().y, close.center().y);
+                                assert!(row.right() <= close.origin.x && close.right() <= width);
+                            }
+                            Page::Rules => {
+                                aligned(
+                                    window,
+                                    &[
+                                        "rule-providers",
+                                        "rules-payload-search",
+                                        "page-search-options",
+                                    ],
+                                    width,
+                                );
+                                aligned(
+                                    window,
+                                    &["rules-open-custom-editor", "refresh-rules"],
+                                    width,
+                                );
+                            }
+                            Page::Logs => {
+                                aligned(
+                                    window,
+                                    &["log-level-menu", "logs-filter-field", "page-search-options"],
+                                    width,
+                                );
+                                aligned(window, &["log-pause", "log-order", "clear-logs"], width);
+                            }
+                            Page::Unlock => aligned(
+                                window,
+                                &["media-unlock-run-all", "media-unlock-clear"],
+                                width,
+                            ),
+                            _ => unreachable!(),
+                        }
+                    }
+                });
+            }
+        }
+    }
 }

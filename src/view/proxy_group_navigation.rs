@@ -1,10 +1,6 @@
 //! Compact jumps to the route groups that are currently visible in the page.
-use super::{Palette, SemanticButton, line_icon};
-use gpui_kit::component::{
-    Sizable,
-    button::Button,
-    menu::{DropdownMenu, PopupMenuItem},
-};
+use super::{Palette, SemanticButton, controls};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use meow_paw::i18n::{Locale, Message};
@@ -97,7 +93,7 @@ pub(super) fn compact_slot(palette: Palette, locale: Locale, anchors: Vec<GroupA
     // Header tools should not move when filtering or Direct removes groups.
     // An empty layout slot has no interactive or accessible control.
     div()
-        .size(px(28.))
+        .size(controls::HEIGHT)
         .flex_shrink_0()
         .when(!anchors.is_empty(), |slot| {
             slot.child(menu(palette, locale, anchors, true))
@@ -111,29 +107,24 @@ pub(super) fn menu(
     icon_only: bool,
 ) -> impl IntoElement {
     let label = locale.message(Message::JumpToGroup);
-    Button::new("proxy-jump-menu")
-        .accessibility_label(label)
-        .small()
-        .when(icon_only, |button| {
-            button
-                .size(px(28.))
-                .child(line_icon("icons/list-filter.svg", palette.muted, 16.))
-                .tooltip(label)
-        })
-        .when(!icon_only, |button| button.label(label))
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            anchors.iter().fold(
-                menu.max_h(px(280.)).max_w(px(310.)).scrollable(true),
-                |menu, (name, anchor)| {
-                    let anchor = anchor.clone();
-                    menu.item(
-                        PopupMenuItem::new(name.clone()).on_click(move |_, window, cx| {
-                            anchor.scroll_to(window, cx);
-                        }),
-                    )
-                },
-            )
-        })
+    let trigger = if icon_only {
+        controls::icon_menu_button(palette, "proxy-jump-menu", "icons/list-filter.svg", label)
+    } else {
+        controls::menu_button("proxy-jump-menu", label)
+    };
+    trigger.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        anchors.iter().fold(
+            menu.max_h(px(280.)).max_w(px(310.)).scrollable(true),
+            |menu, (name, anchor)| {
+                let anchor = anchor.clone();
+                menu.item(
+                    PopupMenuItem::new(name.clone()).on_click(move |_, window, cx| {
+                        anchor.scroll_to(window, cx);
+                    }),
+                )
+            },
+        )
+    })
 }
 
 #[cfg(test)]

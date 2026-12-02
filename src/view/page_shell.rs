@@ -29,7 +29,7 @@ pub(super) fn header(
         .bg(rgb(palette.chrome))
         .border_b_1()
         .border_color(rgb(palette.divider))
-        .px_5()
+        .px_4()
         .flex()
         .items_center()
         .justify_between()

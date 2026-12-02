@@ -3478,10 +3478,7 @@ impl Render for Paw {
             .text_color(rgb(content.text));
         if self.page == Page::Proxies {
             tools.actions = Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
+                controls::row()
                     .child(self.proxy_header(cx))
                     .children(proxy_header_tools)
                     .into_any_element(),
@@ -4694,18 +4691,17 @@ fn connection_close_button(
     disabled: bool,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> SemanticButton {
-    semantic_secondary_button(
+    controls::text(
         palette,
         SharedString::from(format!("connection-close:{id}")),
         locale.message(Message::CloseConnection),
+        controls::Density::Compact,
     )
     .accessibility_label(format!(
         "{}: {destination}",
         locale.message(Message::CloseConnectionAction)
     ))
     .disabled(disabled)
-    .px_2()
-    .text_xs()
     .on_click(move |event, window, cx| {
         if disabled {
             return;

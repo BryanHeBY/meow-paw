@@ -74,12 +74,7 @@ impl Paw {
                 this.open_rule_providers(window, cx);
             }));
             let page = div().flex().flex_col().gap_3();
-            let actions = div()
-                .id("rules-toolbar")
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(providers);
+            let actions = controls::row().id("rules-toolbar").child(providers);
             return match &self.snapshot.rules {
                 Some(rules) => {
                     let value = self.rule_filter.read(cx).value();
@@ -137,10 +132,7 @@ impl Paw {
                         );
                     }));
                     tools.actions = Some(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
+                        controls::row()
                             .child(rules_editor_btn)
                             .child(button)
                             .into_any_element(),
@@ -346,10 +338,7 @@ impl Paw {
                         );
                     }));
                     tools.actions = Some(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
+                        controls::row()
                             .child(rules_editor_btn)
                             .child(button)
                             .into_any_element(),

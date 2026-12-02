@@ -111,10 +111,7 @@ impl Paw {
                 paw.open_home_cards_dialog(window, cx);
             }));
         tools.actions = Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
+            controls::row()
                 .child(self.session_header_status())
                 .child(customize)
                 .into_any_element(),

@@ -270,10 +270,7 @@ impl Paw {
                     })
             });
             tools.actions = Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
+                controls::row()
                     .when(compact_actions, |row| row.gap_1())
                     .child(pause)
                     .child(order)
@@ -303,26 +300,25 @@ impl Paw {
             let locale = self.locale;
             let selected = self.log_level;
             let owner = cx.weak_entity();
-            let level_menu = Button::new("log-level-menu")
-                .small()
-                .label(locale.message(selected.label()))
-                .child(line_icon("icons/chevron-down.svg", palette.muted, 12.))
-                .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                    LogLevelFilter::ALL.into_iter().fold(menu, |menu, level| {
-                        let owner = owner.clone();
-                        menu.item(
-                            PopupMenuItem::new(locale.message(level.label()))
-                                .checked(selected == level)
-                                .on_click(move |_, _, cx| {
-                                    let _ = owner.update(cx, |paw, cx| {
-                                        paw.log_level = level;
-                                        let _ = paw.preferences.set_log_level(level.saved_name());
-                                        cx.notify();
-                                    });
-                                }),
-                        )
-                    })
-                });
+            let level_menu =
+                controls::menu_button("log-level-menu", locale.message(selected.label()))
+                    .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                        LogLevelFilter::ALL.into_iter().fold(menu, |menu, level| {
+                            let owner = owner.clone();
+                            menu.item(
+                                PopupMenuItem::new(locale.message(level.label()))
+                                    .checked(selected == level)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = owner.update(cx, |paw, cx| {
+                                            paw.log_level = level;
+                                            let _ =
+                                                paw.preferences.set_log_level(level.saved_name());
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        })
+                    });
             tools.toolbar = Some(
                 div()
                     .id("log-filters-toolbar")

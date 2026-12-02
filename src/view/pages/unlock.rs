@@ -360,11 +360,8 @@ impl Paw {
             .any(|r| r.status != MediaStatus::Pending);
 
         tools.toolbar = Some(
-            div()
-                .flex()
+            controls::row()
                 .flex_wrap()
-                .items_center()
-                .gap_2()
                 .when(busy, |row| {
                     row.child(
                         semantic_secondary_button(

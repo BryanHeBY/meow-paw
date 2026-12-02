@@ -1,6 +1,26 @@
 //! On-demand top-level route tools. Group-local state still belongs to each row.
 use super::*;
 
+fn toolbar_toggle(
+    palette: Palette,
+    id: &'static str,
+    label: &str,
+    glyph: &'static str,
+    active: bool,
+) -> SemanticButton {
+    controls::icon_surface(palette, id, label.to_owned(), controls::Density::Standard)
+        .when(active, |button| button.bg(rgb(palette.accent_fill)))
+        .child(line_icon(
+            glyph,
+            if active {
+                palette.accent
+            } else {
+                palette.muted
+            },
+            15.,
+        ))
+}
+
 impl Paw {
     pub(super) fn open_proxy_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.proxy_search_open = true;
@@ -97,9 +117,9 @@ impl Paw {
         let palette = self.content_palette();
         let search_label = self.locale.message(Message::ProxySearch);
         let search_open = self.proxy_search_open || !self.search.read(cx).value().trim().is_empty();
-        let search = proxy_tool_button(
+        let search = toolbar_toggle(
             palette,
-            "proxy-search-toggle".into(),
+            "proxy-search-toggle",
             search_label,
             "icons/search.svg",
             search_open,
@@ -117,9 +137,9 @@ impl Paw {
             }
         }));
         let probe_hint = localized_proxy_tool(self.locale, "Latency test settings", "延迟测试设置");
-        let probe = proxy_tool_button(
+        let probe = toolbar_toggle(
             palette,
-            "proxy-probe-settings-toggle".into(),
+            "proxy-probe-settings-toggle",
             self.proxy_probe_caption(cx),
             "icons/settings.svg",
             self.proxy_probe_settings_open,
@@ -140,9 +160,9 @@ impl Paw {
             || provider_hint.to_owned(),
             |count| format!("{provider_hint} ({count})"),
         );
-        let providers = proxy_tool_button(
+        let providers = toolbar_toggle(
             palette,
-            "proxy-providers-toggle".into(),
+            "proxy-providers-toggle",
             &provider_label,
             "icons/server.svg",
             false,
@@ -156,14 +176,8 @@ impl Paw {
         }));
 
         let chain_label = self.locale.message(Message::EnhanceProxyChain);
-        let chain = proxy_tool_button(
-            palette,
-            "proxy-chain".into(),
-            chain_label,
-            "icons/link.svg",
-            false,
-        )
-        .on_click(cx.listener(|paw, _, window, cx| paw.open_proxy_chain_dialog(window, cx)));
+        let chain = toolbar_toggle(palette, "proxy-chain", chain_label, "icons/link.svg", false)
+            .on_click(cx.listener(|paw, _, window, cx| paw.open_proxy_chain_dialog(window, cx)));
 
         let columns_label = self.locale.message(Message::ProxyColumns);
         let auto_label = self.locale.message(Message::ProxyColumnsAuto);
@@ -175,10 +189,8 @@ impl Paw {
         let view = cx.weak_entity();
         let columns_button = {
             use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
-            Button::new("proxy-columns-menu")
-                .small()
+            controls::menu_button("proxy-columns-menu", column_caption.clone())
                 .accessibility_label(format!("{columns_label}: {column_caption}"))
-                .label(column_caption)
                 .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
                     let options: [Option<u8>; 6] =
                         [None, Some(1), Some(2), Some(3), Some(4), Some(5)];
@@ -202,10 +214,7 @@ impl Paw {
                 })
         };
 
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
+        controls::row()
             .child(proxy_tool_slot("search", "toolbar", search_label, search))
             .child(proxy_tool_slot("probe", "toolbar", probe_hint, probe))
             .child(proxy_tool_slot(

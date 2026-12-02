@@ -365,6 +365,32 @@ struct TableRowData {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn transfer_amount(palette: Palette, arrow: &str, amount: Option<String>, color: u32) -> Div {
+    let ink = if amount.is_some() {
+        palette.text
+    } else {
+        palette.muted
+    };
+    let text = SharedString::from(format!("{arrow} {}", amount.unwrap_or_else(|| "—".into())));
+    div()
+        .text_size(px(13.))
+        .line_height(px(17.))
+        .text_color(rgb(ink))
+        .font_features(typography::tabular_nums())
+        .child(
+            StyledText::new(text.clone())
+                .with_highlights([(
+                    0..arrow.len(),
+                    HighlightStyle {
+                        color: Some(rgb(color).into()),
+                        ..Default::default()
+                    },
+                )])
+                .test_text(text),
+        )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn live_detail_index(
     captured: &meow_paw::engine::controller::Connection,
     current: &[meow_paw::engine::controller::Connection],
@@ -767,25 +793,22 @@ impl Paw {
                 (conn_down, conn_up)
             };
 
-            let totals_pill = div()
-                .font_features(typography::tabular_nums())
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_xs()
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(chrome.down))
-                        .child(format!("↓ {}", bytes(down_total))),
-                )
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(chrome.up))
-                        .child(format!("↑ {}", bytes(up_total))),
-                );
-
+            let totals_pill = controls::row()
+                .id("connections-transfer-totals")
+                .test_support()
+                .flex_shrink_0()
+                .child(transfer_amount(
+                    chrome,
+                    "↓",
+                    Some(bytes(down_total)),
+                    chrome.down,
+                ))
+                .child(transfer_amount(
+                    chrome,
+                    "↑",
+                    Some(bytes(up_total)),
+                    chrome.up,
+                ));
             let (header_totals, toolbar_totals) = if viewport < px(500.) {
                 (None, Some(totals_pill))
             } else {
@@ -911,10 +934,7 @@ impl Paw {
             };
 
             tools.actions = Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
+                controls::row()
                     .children(header_totals)
                     .child(view_toggle)
                     .children(columns_btn)
@@ -1025,55 +1045,51 @@ impl Paw {
             let selected_order = self.connection_order;
             let selected_protocol = self.connection_protocol;
             let order_owner = cx.weak_entity();
-            let order = Button::new("connection-order")
-                .small()
-                .label(locale.message(selected_order.message()))
-                .child(line_icon("icons/chevron-down.svg", palette.muted, 12.))
-                .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                    ConnectionOrder::options(closed)
-                        .iter()
-                        .copied()
-                        .fold(menu, |menu, order| {
-                            let owner = order_owner.clone();
-                            menu.item(
-                                PopupMenuItem::new(locale.message(order.message()))
-                                    .checked(order == selected_order)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = owner.update(cx, |paw, cx| {
-                                            paw.connection_order = order;
-                                            paw.connections_scroll
-                                                .scroll_to_item(0, ScrollStrategy::Top);
-                                            cx.notify();
-                                        });
-                                    }),
-                            )
-                        })
-                });
+            let order =
+                controls::menu_button("connection-order", locale.message(selected_order.message()))
+                    .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                        ConnectionOrder::options(closed).iter().copied().fold(
+                            menu,
+                            |menu, order| {
+                                let owner = order_owner.clone();
+                                menu.item(
+                                    PopupMenuItem::new(locale.message(order.message()))
+                                        .checked(order == selected_order)
+                                        .on_click(move |_, _, cx| {
+                                            let _ = owner.update(cx, |paw, cx| {
+                                                paw.connection_order = order;
+                                                paw.connections_scroll
+                                                    .scroll_to_item(0, ScrollStrategy::Top);
+                                                cx.notify();
+                                            });
+                                        }),
+                                )
+                            },
+                        )
+                    });
             let protocol_owner = cx.weak_entity();
-            let protocol = Button::new("connection-protocol")
-                .small()
-                .label(selected_protocol.label(locale))
-                .child(line_icon("icons/chevron-down.svg", palette.muted, 12.))
-                .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                    ConnectionProtocol::ALL
-                        .into_iter()
-                        .fold(menu, |menu, protocol| {
-                            let owner = protocol_owner.clone();
-                            menu.item(
-                                PopupMenuItem::new(protocol.label(locale))
-                                    .checked(protocol == selected_protocol)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = owner.update(cx, |paw, cx| {
-                                            paw.connection_protocol = protocol;
-                                            paw.connection_close_review = None;
-                                            paw.connections_scroll
-                                                .scroll_to_item(0, ScrollStrategy::Top);
-                                            cx.notify();
-                                        });
-                                    }),
-                            )
-                        })
-                });
+            let protocol =
+                controls::menu_button("connection-protocol", selected_protocol.label(locale))
+                    .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
+                        ConnectionProtocol::ALL
+                            .into_iter()
+                            .fold(menu, |menu, protocol| {
+                                let owner = protocol_owner.clone();
+                                menu.item(
+                                    PopupMenuItem::new(protocol.label(locale))
+                                        .checked(protocol == selected_protocol)
+                                        .on_click(move |_, _, cx| {
+                                            let _ = owner.update(cx, |paw, cx| {
+                                                paw.connection_protocol = protocol;
+                                                paw.connection_close_review = None;
+                                                paw.connections_scroll
+                                                    .scroll_to_item(0, ScrollStrategy::Top);
+                                                cx.notify();
+                                            });
+                                        }),
+                                )
+                            })
+                    });
             let search_and_tabs = div()
                 .flex()
                 .flex_1()
@@ -1517,20 +1533,7 @@ impl Paw {
                                     } else {
                                         total.map(bytes)
                                     };
-                                    let ink = if value.is_some() {
-                                        color
-                                    } else {
-                                        palette.muted
-                                    };
-                                    let text = SharedString::from(format!(
-                                        "{arrow} {}",
-                                        value.unwrap_or_else(|| "—".into())
-                                    ));
-                                    div()
-                                        .text_xs()
-                                        .font_features(typography::tabular_nums())
-                                        .text_color(rgb(ink))
-                                        .child(text.clone().test_text(text))
+                                    transfer_amount(palette, arrow, value, color)
                                 };
                             let detail_label = format!(
                                 "{} · {destination}",
@@ -1538,7 +1541,7 @@ impl Paw {
                             );
                             div()
                                 .w_full()
-                                .h(px(52.))
+                                .h(px(56.))
                                 .px_3()
                                 .flex()
                                 .items_center()
@@ -1551,30 +1554,35 @@ impl Paw {
                                         .accessibility_label(detail_label)
                                         .flex_1()
                                         .min_w_0()
+                                        .h_full()
                                         .flex()
                                         .items_center()
                                         .gap_3()
                                         .cursor_pointer()
-                                        .focus_visible(move |style| style.bg(rgb(palette.hover)))
+                                        .focus_visible(move |style| {
+                                            style.bg(rgb(palette.accent_fill))
+                                        })
                                         .child(
                                             div()
                                                 .flex_1()
                                                 .min_w_0()
                                                 .flex()
                                                 .flex_col()
+                                                .gap(px(2.))
                                                 .child(
-                                                    div()
-                                                        .truncate()
-                                                        .text_sm()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .child(destination.clone()),
+                                                    typography::primary_value(
+                                                        palette,
+                                                        destination.clone(),
+                                                    )
+                                                    .id(("connection-destination", *index))
+                                                    .test_support()
+                                                    .truncate(),
                                                 )
                                                 .child(
-                                                    div()
-                                                        .truncate()
-                                                        .text_xs()
-                                                        .text_color(rgb(palette.muted))
-                                                        .child(context),
+                                                    typography::caption(palette, context)
+                                                        .id(("connection-context", *index))
+                                                        .test_support()
+                                                        .truncate(),
                                                 ),
                                         )
                                         .child(
@@ -1583,6 +1591,7 @@ impl Paw {
                                                 .flex()
                                                 .flex_col()
                                                 .items_end()
+                                                .gap(px(2.))
                                                 .child(transfers(
                                                     "↓",
                                                     connection.download,

@@ -63,12 +63,7 @@ impl Paw {
         {
             use meow_paw::engine::controller::RoutingMode;
             if let Some(receipt @ (_, _, active)) = home_dashboard::mode_receipt(&self.snapshot) {
-                return div()
-                    .flex()
-                    .rounded_md()
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(rgb(palette.line))
+                return segmented_trough(palette)
                     .children(
                         RoutingMode::ALL
                             .into_iter()
@@ -89,42 +84,9 @@ impl Paw {
                                 } else {
                                     label.to_owned()
                                 };
-                                SemanticButton::new(("routing-mode", index))
+                                segmented_item(palette, ("routing-mode", index), label, selected, false)
                                     .accessibility_label(accessible_label)
-                                    .aria_toggled(if selected {
-                                        gpui_kit::accesskit::Toggled::True
-                                    } else {
-                                        gpui_kit::accesskit::Toggled::False
-                                    })
-                                    .px_4()
-                                    .py_2()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(if selected {
-                                        palette.on_accent
-                                    } else {
-                                        palette.accent
-                                    }))
-                                    .bg(rgb(if selected {
-                                        palette.accent
-                                    } else {
-                                        palette.surface
-                                    }))
-                                    .when(index != 0, |el| {
-                                        el.border_l_1().border_color(rgb(palette.line))
-                                    })
-                                    .focus_visible(move |s| {
-                                        s.border_2().border_color(rgb(if selected {
-                                            palette.on_accent
-                                        } else {
-                                            palette.accent
-                                        }))
-                                    })
-                                    .child(label)
-                                    .when(!selected, |el| {
-                                        el.cursor_pointer()
-                                            .hover(move |s| s.bg(rgb(palette.accent_fill)))
-                                    })
+                                    .px_2()
                                     .on_click(cx.listener(move |this, event, _, cx| {
                                         if matches!(event, ClickEvent::Keyboard(_)) {
                                             cx.stop_propagation();
