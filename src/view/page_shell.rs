@@ -74,7 +74,7 @@ impl Paw {
             return self.rules_scroll.0.borrow().base_handle.clone();
         }
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        if self.page == Page::Connections && self.preferences.connection_table().table_mode {
+        if self.page == Page::Connections {
             return self.connections_scroll.0.borrow().base_handle.clone();
         }
         self.body_scroll[self.page as usize].clone()

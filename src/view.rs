@@ -75,10 +75,8 @@ mod connection_close_review;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod connection_order;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-mod connection_table;
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use connection_order::{
-    ConnectionOrder, ConnectionProtocol, matches_connection, matching_connections,
+    ConnectionOrder, ConnectionProtocol, matching_connections,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -659,16 +657,6 @@ fn highlighted_log_text(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-#[derive(Clone)]
-enum ConnectionDetailSelection {
-    Active {
-        sample: std::sync::Arc<Vec<meow_paw::engine::controller::Connection>>,
-        index: usize,
-    },
-    Closed(meow_paw::app::ClosedConnectionKey),
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProfileApplyIntent {
     Cold(u64),
@@ -799,12 +787,6 @@ pub struct Paw {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     closed_connections_open: bool,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    connection_detail: Option<ConnectionDetailSelection>,
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    connection_detail_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    connection_detail_return: Option<ConnectionDetailSelection>,
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     active_connections_tab_focus: FocusHandle,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     closed_connections_tab_focus: FocusHandle,
@@ -815,10 +797,6 @@ pub struct Paw {
     connection_table_sort: Option<(crate::preferences::ConnectionColumn, bool)>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_protocol: ConnectionProtocol,
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    connection_protocol_focus: FocusHandle,
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    connection_order_focus: FocusHandle,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     connection_close_review: Option<std::sync::Arc<connection_close_review::MatchingReview>>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1496,12 +1474,6 @@ pub fn open(
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             closed_connections_open: false,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-            connection_detail: None,
-            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-            connection_detail_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-            connection_detail_return: None,
-            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             active_connections_tab_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             closed_connections_tab_focus: cx.focus_handle(),
@@ -1512,10 +1484,6 @@ pub fn open(
             connection_table_sort: None,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_protocol: ConnectionProtocol::default(),
-            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-            connection_protocol_focus: cx.focus_handle(),
-            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-            connection_order_focus: cx.focus_handle(),
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             connection_close_review: None,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1773,8 +1741,6 @@ impl Paw {
                         || snap.applying_profile.is_some()
                         || !matches!(snap.engine, meow_paw::app::EngineStatus::Running { .. })
                     {
-                        self.connection_detail = None;
-                        self.connection_detail_return = None;
                         if self.media_unlock.has_inflight() {
                             self.media_unlock.cancel();
                         }
@@ -2913,44 +2879,6 @@ impl Paw {
         self.error = None;
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    fn reconcile_connection_detail(&mut self, cx: &App) {
-        if self.page != Page::Connections {
-            self.connection_detail = None;
-            self.connection_detail_return = None;
-            return;
-        }
-        let Some(selection) = &self.connection_detail else {
-            return;
-        };
-        let visible = self.page == Page::Connections
-            && matches!(
-                self.snapshot.engine,
-                meow_paw::app::EngineStatus::Running { .. }
-            )
-            && self.snapshot.applying_profile.is_none()
-            && detail_row_index(selection, &self.snapshot, self.closed_connections_open)
-                .is_some_and(|index| {
-                    let row = if self.closed_connections_open {
-                        self.snapshot.connection_history.recent().nth(index)
-                    } else {
-                        self.snapshot
-                            .connections
-                            .as_ref()
-                            .and_then(|rows| rows.get(index))
-                    };
-                    let value = self.connection_filter.read(cx).value();
-                    let pattern = self.search_pattern(Page::Connections, &value);
-                    row.is_some_and(|row| {
-                        self.connection_protocol.matches(row) && matches_connection(row, &pattern)
-                    })
-                });
-        if !visible {
-            self.connection_detail = None;
-            self.connection_detail_return = None;
-        }
-    }
-
     fn choose_binary(&mut self, path: PathBuf) {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
@@ -3486,13 +3414,12 @@ impl Render for ProviderPanel {
             .max_h(window.viewport_size().height * 0.6)
             .overflow_y_scroll()
             .child(content)
+        let pane_width = window.viewport_size().width - sidebar.width();
     }
 }
 
 impl Render for Paw {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        self.reconcile_connection_detail(cx);
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         self.expire_matching_review(cx);
         #[cfg(any(
@@ -3535,10 +3462,10 @@ impl Render for Paw {
                 &mut tools,
                 cx,
             ),
-            Page::Connections => self.connections(window.viewport_size().width, &mut tools, cx),
-            Page::Rules => self.rules(window.viewport_size().width, &mut tools, cx),
-            Page::Logs => self.logs(window.viewport_size().width, &mut tools, cx),
-            Page::Unlock => self.unlock(window.viewport_size().width, &mut tools, cx),
+            Page::Connections => self.connections(pane_width - px(32.), &mut tools, cx),
+            Page::Rules => self.rules(pane_width - px(16.), &mut tools, cx),
+            Page::Logs => self.logs(pane_width - px(32.), &mut tools, cx),
+            Page::Unlock => self.unlock(pane_width - px(32.), &mut tools, cx),
             Page::Settings => {
                 tools.actions = Some(
                     page_shell::search_field("settings-search", &self.settings_query)
@@ -4994,42 +4921,6 @@ fn route_matches_rich(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn detail_row_index(
-    selection: &ConnectionDetailSelection,
-    snapshot: &meow_paw::app::Snapshot,
-    closed: bool,
-) -> Option<usize> {
-    match selection {
-        ConnectionDetailSelection::Closed(key) if closed => snapshot
-            .connection_history
-            .recent_keyed()
-            .position(|(candidate, _)| candidate == *key),
-        ConnectionDetailSelection::Active { sample, index } if !closed => {
-            let captured = sample.get(*index)?;
-            let current = snapshot.connections.as_ref()?;
-            if std::sync::Arc::ptr_eq(sample, current) {
-                return current.get(*index).map(|_| *index);
-            }
-            if captured.id.is_empty()
-                || sample.iter().filter(|row| row.id == captured.id).count() != 1
-            {
-                return None;
-            }
-            let mut matches = current
-                .iter()
-                .enumerate()
-                .filter(|(_, row)| row.id == captured.id);
-            let (index, row) = matches.next()?;
-            if matches.next().is_some() || !same_connection_identity(captured, row) {
-                return None;
-            }
-            Some(index)
-        }
-        _ => None,
-    }
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn same_connection_identity(
     a: &meow_paw::engine::controller::Connection,
     b: &meow_paw::engine::controller::Connection,
@@ -5061,14 +4952,6 @@ fn connection_total(value: Option<u64>, locale: Locale) -> String {
     value
         .map(bytes)
         .unwrap_or_else(|| locale.message(Message::UnknownValue).to_owned())
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn small_connection_button(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Button {
-    subscription_button(id, label, false, cx)
-        .small()
-        .px_2()
-        .py_1()
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -6170,7 +6053,8 @@ mod tests {
     fn connection_filter_matches_destination_route_rule_and_transport_for_any_pane() {
         use super::page_search::Pattern;
         use super::{
-            ConnectionOrder, ConnectionProtocol, matches_connection, matching_connections,
+            ConnectionOrder, ConnectionProtocol, matching_connections,
+            connection_order::matches_connection,
         };
         use meow_paw::engine::controller::{Connection, Metadata};
         use serde_json::json;
@@ -6244,38 +6128,6 @@ mod tests {
         assert_eq!(connection_transport(None, "Unknown"), "Unknown");
     }
 
-    #[test]
-    #[cfg(any(target_os = "linux", windows))]
-    fn active_detail_tracks_only_an_unambiguous_unchanged_identity() {
-        use super::{ConnectionDetailSelection, detail_row_index};
-        use meow_paw::{app::Snapshot, engine::controller::Connection};
-        use std::sync::Arc;
-        let first = Connection {
-            id: "one".into(),
-            upload: Some(0),
-            ..Default::default()
-        };
-        let sample = Arc::new(vec![first.clone()]);
-        let selected = ConnectionDetailSelection::Active {
-            sample: sample.clone(),
-            index: 0,
-        };
-        let mut snapshot = Snapshot::default();
-        snapshot.connections = Some(sample);
-        assert_eq!(detail_row_index(&selected, &snapshot, false), Some(0));
-        let mut updated = first.clone();
-        updated.upload = Some(10);
-        snapshot.connections = Some(Arc::new(vec![updated.clone()]));
-        assert_eq!(detail_row_index(&selected, &snapshot, false), Some(0));
-        snapshot.connections = Some(Arc::new(vec![updated.clone(), updated.clone()]));
-        assert_eq!(detail_row_index(&selected, &snapshot, false), None);
-        updated.metadata.host = "different".into();
-        snapshot.connections = Some(Arc::new(vec![updated]));
-        assert_eq!(detail_row_index(&selected, &snapshot, false), None);
-        snapshot.connections = Some(Arc::new(vec![]));
-        assert_eq!(detail_row_index(&selected, &snapshot, false), None);
-        assert_eq!(detail_row_index(&selected, &snapshot, true), None);
-    }
 
     #[test]
     #[cfg(any(target_os = "linux", windows))]

@@ -20,7 +20,12 @@ impl Render for ConnectionRows {
         let rows = self.0.update(cx, |paw, cx| {
             let mut tools = super::PageTools::default();
             let body = paw.connections(window.viewport_size().width, &mut tools, cx);
-            div().children(tools.toolbar).child(body)
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(tools.toolbar)
+                .child(body)
         });
         div().size_full().tab_group().child(rows)
     }
@@ -132,10 +137,9 @@ fn close_control_is_labeled_focusable_and_activates_once_per_key(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn actual_connection_order_is_keyboard_accessible_and_keeps_the_selected_row(
+fn connection_sort_is_keyboard_accessible_and_details_leave_row_positions_intact(
     cx: &mut TestAppContext,
 ) {
-    use super::ConnectionDetailSelection;
     use meow_paw::{
         app::EngineStatus,
         engine::controller::{Connection, Metadata},
@@ -182,51 +186,46 @@ fn actual_connection_order_is_keyboard_accessible_and_keeps_the_selected_row(
         let order = window.find("connection-order");
         assert_eq!(order.role(), Some(gpui_kit::Role::Button));
         assert_eq!(order.label(), Some("Sort: Original order"));
-        let first_row = ("connection-details", 0usize);
-        let selected_row = ("connection-details", 1usize);
+        let first_row = ("connection-list-row", 0usize);
+        let selected_row = ("connection-list-row", 1usize);
         assert!(
             window.find(first_row).bounds().origin.y < window.find(selected_row).bounds().origin.y
         );
+        let original_position = window.find(selected_row).bounds().origin.y;
         window.click(selected_row, cx);
+        window.render_frame(cx);
+        assert!(window.find("connection-detail-modal-close").visible());
+        assert_eq!(
+            window.find(selected_row).bounds().origin.y,
+            original_position
+        );
+        assert!(
+            gpui_kit::base::test_support::texts(window)
+                .iter()
+                .any(|item| item.visible() && item.text() == "Alpha")
+        );
+        window.press("escape", cx);
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
 
-        let order_focus = paw.read(cx).connection_order_focus.clone();
-        order_focus.focus(window, cx);
+        window.click("connection-order", cx);
+        window.press("down", cx);
+        window.press("down", cx);
         window.press("enter", cx);
         window.render_frame(cx);
         assert_eq!(
-            window.find("connection-order").label(),
-            Some("Sort: Destination")
+            paw.read(cx).connection_order,
+            super::ConnectionOrder::Destination
         );
-        assert_eq!(window.focused(cx).as_ref(), Some(&order_focus));
         assert!(
             window.find(selected_row).bounds().origin.y < window.find(first_row).bounds().origin.y
         );
-        assert!(matches!(
-            paw.read(cx).connection_detail,
-            Some(ConnectionDetailSelection::Active { index: 1, .. })
-        ));
 
-        window.press("space", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("connection-order").label(),
-            Some("Sort: Most data")
-        );
-        assert!(
-            window.find(first_row).bounds().origin.y < window.find(selected_row).bounds().origin.y
-        );
         let filter = paw.read(cx).connection_filter.clone();
         filter.update(cx, |input, cx| input.set_value("UDP", window, cx));
         window.render_frame(cx);
-        assert!(matches!(
-            paw.read(cx).connection_detail,
-            Some(ConnectionDetailSelection::Active { index: 1, .. })
-        ));
-        let selection = paw.read(cx).connection_detail.as_ref().unwrap();
-        let ConnectionDetailSelection::Active { sample, index: 1 } = selection else {
-            panic!("details must still refer to the second source row");
-        };
-        assert_eq!(sample[1].metadata.host, "Alpha");
+        assert!(window.try_find(first_row).is_none());
+        assert!(window.try_find(selected_row).is_some());
     });
 }
 
@@ -278,53 +277,37 @@ fn actual_connection_table_shows_truthful_transfer_totals_in_both_layouts(cx: &m
         gpui_kit::base::Root::new(rows, window, cx)
     });
     let paw = held.take().unwrap();
-    for (width, wide) in [(1120., true), (960., true), (959., false), (760., false)] {
+    for width in [1120., 960., 760., 640.] {
         ui.simulate_resize(size(px(width), px(738.)));
         ui.update(|window, cx| {
             window.activate_window();
             window.render_frame(cx);
-            assert_eq!(
-                window.try_find("connections-column-headings").is_some(),
-                wide
-            );
             let painted = gpui_kit::base::test_support::texts(window);
-            for (key, index, text) in [
-                ("connection-row-download", 0usize, "↓ 12.0 KiB"),
-                ("connection-row-upload", 0usize, "↑ —"),
-                ("connection-row-download", 1usize, "↓ —"),
-                ("connection-row-upload", 1usize, "↑ 0 B"),
-            ] {
-                let observed = window.find((key, index));
+            for text in ["↓ 12.0 KiB", "↑ —", "↓ —", "↑ 0 B"] {
                 assert!(
                     painted
                         .iter()
                         .any(|item| item.visible() && item.text() == text),
                     "missing counter {text} at {width}"
                 );
-                let bounds = observed.bounds();
-                assert!(bounds.origin.x + bounds.size.width <= px(width));
             }
             for index in 0..2usize {
-                let details = window.find(("connection-details", index));
-                assert!(details.bounds().origin.x + details.bounds().size.width <= px(width));
+                let row = window.find(("connection-list-row", index));
+                assert!(row.bounds().origin.x + row.bounds().size.width <= px(width));
             }
         });
     }
     ui.update(|window, cx| {
-        window.click(("connection-details", 0usize), cx);
+        window.click(("connection-list-row", 0usize), cx);
         window.render_frame(cx);
-        assert!(window.try_find("connection-details-close").is_some());
+        assert!(window.try_find("connection-detail-modal-close").is_some());
         paw.update(cx, |paw, cx| {
             paw.snapshot.connections = None;
             cx.notify();
         });
         window.render_frame(cx);
-        assert!(
-            window
-                .try_find(("connection-row-download", 0usize))
-                .is_none()
-        );
-        assert!(window.try_find(("connection-row-upload", 1usize)).is_none());
+        assert!(window.try_find(("connection-list-row", 0usize)).is_none());
+        assert!(window.try_find("connection-detail-modal-kill").is_none());
     });
 }
 
@@ -379,26 +362,30 @@ fn protocol_control_filters_and_retains_focus_across_tabs_and_widths(cx: &mut Te
                 paw.connection_protocol = super::ConnectionProtocol::All
             });
             window.render_frame(cx);
-            let focus = paw.read(cx).connection_protocol_focus.clone();
-            focus.focus(window, cx);
+            window.click("connection-protocol", cx);
+            window.press("down", cx);
+            window.press("down", cx);
             window.press("enter", cx);
             window.render_frame(cx);
             assert_eq!(
                 window.find("connection-protocol").label(),
                 Some("Protocol: TCP")
             );
-            assert_eq!(window.focused(cx).as_ref(), Some(&focus));
-            assert!(window.try_find(("connection-details", 0usize)).is_some());
-            assert!(window.try_find(("connection-details", 1usize)).is_none());
+            assert!(window.try_find(("connection-list-row", 0usize)).is_some());
+            assert!(window.try_find(("connection-list-row", 1usize)).is_none());
             assert!(window.try_find("connections-close-matching").is_none());
-            window.press("space", cx);
+            window.click("connection-protocol", cx);
+            window.press("down", cx);
+            window.press("down", cx);
+            window.press("down", cx);
+            window.press("enter", cx);
             window.render_frame(cx);
             assert_eq!(
                 window.find("connection-protocol").label(),
                 Some("Protocol: UDP")
             );
-            assert!(window.try_find(("connection-details", 1usize)).is_some());
-            assert!(window.try_find(("connection-details", 2usize)).is_none());
+            assert!(window.try_find(("connection-list-row", 1usize)).is_some());
+            assert!(window.try_find(("connection-list-row", 2usize)).is_none());
             window.click("connections-closed-tab", cx);
             window.render_frame(cx);
             assert_eq!(
@@ -407,7 +394,7 @@ fn protocol_control_filters_and_retains_focus_across_tabs_and_widths(cx: &mut Te
             );
             window.click("connections-active-tab", cx);
             window.render_frame(cx);
-            assert!(window.try_find(("connection-details", 1usize)).is_some());
+            assert!(window.try_find(("connection-list-row", 1usize)).is_some());
         });
     }
 }

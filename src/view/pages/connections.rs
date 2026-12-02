@@ -2,6 +2,8 @@
 use super::super::*;
 use crate::preferences::{ConnectionColumn, ConnectionTablePrefs};
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use gpui_kit::component::switch::Switch;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::sync::Arc;
@@ -363,6 +365,22 @@ struct TableRowData {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn live_detail_index(
+    captured: &meow_paw::engine::controller::Connection,
+    current: &[meow_paw::engine::controller::Connection],
+) -> Option<usize> {
+    if captured.id.is_empty() {
+        return None;
+    }
+    let mut matches = current
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.id == captured.id);
+    let (index, row) = matches.next()?;
+    (matches.next().is_none() && same_connection_identity(captured, row)).then_some(index)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(in crate::view) fn rich_connection_detail_fields(
     palette: Palette,
     connection: &meow_paw::engine::controller::Connection,
@@ -581,37 +599,24 @@ impl Paw {
                 let palette = paw.content_palette();
                 let locale = paw.locale;
                 let same_epoch = paw.snapshot.probe_epoch == self.epoch;
-                let live_hit =
-                    (!self.closed && same_epoch && !self.fallback.connection.id.is_empty())
-                        .then(|| {
-                            paw.snapshot
-                                .connections
-                                .as_deref()?
-                                .iter()
-                                .enumerate()
-                                .find_map(|(idx, c)| {
-                                    (c.id == self.fallback.connection.id).then(|| {
-                                        let rate = paw
-                                            .snapshot
-                                            .connection_direction_rates
-                                            .get(idx)
-                                            .copied()
-                                            .flatten();
-                                        (c.clone(), rate)
-                                    })
-                                })
-                        })
-                        .flatten();
+                let live_hit = (!self.closed && same_epoch)
+                    .then(|| {
+                        let rows = paw.snapshot.connections.as_deref()?;
+                        let index = live_detail_index(&self.fallback.connection, rows)?;
+                        let rate = paw
+                            .snapshot
+                            .connection_direction_rates
+                            .get(index)
+                            .copied()
+                            .flatten();
+                        Some((rows[index].clone(), rate))
+                    })
+                    .flatten();
                 let (connection, rate, is_closed) = match live_hit {
                     Some((live_conn, live_rate)) => (live_conn, live_rate, false),
-                    None => (
-                        self.fallback.connection.clone(),
-                        self.fallback.rate,
-                        self.closed || !same_epoch,
-                    ),
+                    None => (self.fallback.connection.clone(), self.fallback.rate, true),
                 };
                 let can_close = !is_closed
-                    && same_epoch
                     && paw.desktop.is_some()
                     && paw.snapshot.can_close_active_connection(self.epoch)
                     && !connection.id.is_empty();
@@ -644,6 +649,7 @@ impl Paw {
                         div()
                             .w_full()
                             .flex()
+                            .flex_wrap()
                             .justify_between()
                             .gap_2()
                             .child(
@@ -827,8 +833,6 @@ impl Paw {
                         if let Some(desktop) = paw.desktop.as_ref() {
                             desktop.clear_closed_connections();
                         }
-                        paw.connection_detail = None;
-                        paw.connection_detail_return = None;
                         cx.notify();
                     }))
                 })
@@ -928,8 +932,6 @@ impl Paw {
                 this.active_connections_tab_focus.focus(window, cx);
                 if this.closed_connections_open {
                     this.connection_close_review = None;
-                    this.connection_detail = None;
-                    this.connection_detail_return = None;
                     this.connections_scroll
                         .scroll_to_item(0, ScrollStrategy::Top);
                 }
@@ -948,8 +950,6 @@ impl Paw {
                 this.closed_connections_tab_focus.focus(window, cx);
                 if !this.closed_connections_open {
                     this.connection_close_review = None;
-                    this.connection_detail = None;
-                    this.connection_detail_return = None;
                     this.connections_scroll
                         .scroll_to_item(0, ScrollStrategy::Top);
                 }
@@ -1012,41 +1012,62 @@ impl Paw {
                             .connection_match_count(results.len(), rows.len())
                     }
                 });
-            let order = semantic_secondary_button(
-                palette,
-                "connection-order",
-                self.locale.message(self.connection_order.message()),
-            )
-            .flex_shrink_0()
-            .track_focus(&self.connection_order_focus)
-            .on_click(cx.listener(|this, event, window, cx| {
-                if matches!(event, ClickEvent::Keyboard(_)) {
-                    cx.stop_propagation();
-                }
-                this.connection_order_focus.focus(window, cx);
-                this.connection_order = this.connection_order.next(this.closed_connections_open);
-                cx.notify();
-            }));
-            let protocol = semantic_secondary_button(
-                palette,
-                "connection-protocol",
-                self.connection_protocol.label(self.locale),
-            )
-            .flex_shrink_0()
-            .track_focus(&self.connection_protocol_focus)
-            .on_click(cx.listener(|this, event, window, cx| {
-                if matches!(event, ClickEvent::Keyboard(_)) {
-                    cx.stop_propagation();
-                }
-                this.connection_protocol_focus.focus(window, cx);
-                this.connection_protocol = this.connection_protocol.next();
-                this.connection_close_review = None;
-                cx.notify();
-            }));
+            let locale = self.locale;
+            let closed = self.closed_connections_open;
+            let selected_order = self.connection_order;
+            let selected_protocol = self.connection_protocol;
+            let order_owner = cx.weak_entity();
+            let order = Button::new("connection-order")
+                .small()
+                .label(locale.message(selected_order.message()))
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                    ConnectionOrder::options(closed)
+                        .iter()
+                        .copied()
+                        .fold(menu, |menu, order| {
+                            let owner = order_owner.clone();
+                            menu.item(
+                                PopupMenuItem::new(locale.message(order.message()))
+                                    .checked(order == selected_order)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = owner.update(cx, |paw, cx| {
+                                            paw.connection_order = order;
+                                            paw.connections_scroll
+                                                .scroll_to_item(0, ScrollStrategy::Top);
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        })
+                });
+            let protocol_owner = cx.weak_entity();
+            let protocol = Button::new("connection-protocol")
+                .small()
+                .label(selected_protocol.label(locale))
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                    ConnectionProtocol::ALL
+                        .into_iter()
+                        .fold(menu, |menu, protocol| {
+                            let owner = protocol_owner.clone();
+                            menu.item(
+                                PopupMenuItem::new(protocol.label(locale))
+                                    .checked(protocol == selected_protocol)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = owner.update(cx, |paw, cx| {
+                                            paw.connection_protocol = protocol;
+                                            paw.connection_close_review = None;
+                                            paw.connections_scroll
+                                                .scroll_to_item(0, ScrollStrategy::Top);
+                                            cx.notify();
+                                        });
+                                    }),
+                            )
+                        })
+                });
             let search_and_tabs = div()
                 .flex()
                 .flex_1()
-                .min_w(px(328.))
+                .min_w(viewport.min(px(328.)))
                 .items_center()
                 .gap_2()
                 .child(tabs)
@@ -1057,7 +1078,8 @@ impl Paw {
                 .child(page_search::options_menu(self, Page::Connections, cx));
             let filter_actions = div()
                 .flex()
-                .flex_shrink_0()
+                .min_w_0()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
                 .when_some(filtered_count, |toolbar, count| {
@@ -1429,209 +1451,241 @@ impl Paw {
                     );
             }
 
-            let layout = connection_table::Layout::for_viewport(viewport).with_palette(palette);
-            let selected_index = self.connection_detail.as_ref().and_then(|selection| {
-                detail_row_index(selection, &self.snapshot, self.closed_connections_open)
+            let closed = self.closed_connections_open;
+            let live = self.snapshot.connections.clone();
+            let rates = self.snapshot.connection_direction_rates.clone();
+            let closed_rows = closed.then(|| {
+                rows.iter()
+                    .map(|(_, row)| (*row).clone())
+                    .collect::<Vec<_>>()
             });
-            let return_index = self
-                .connection_detail_return
-                .as_ref()
-                .and_then(|selection| {
-                    detail_row_index(selection, &self.snapshot, self.closed_connections_open)
-                });
-            let table = card_surface(palette)
-                .overflow_hidden()
-                .children(layout.header(self.locale, self.closed_connections_open))
-                .children(results.into_iter().map(|row| {
-                    let connection_order::ConnectionListRow {
-                        index,
-                        connection: c,
-                        destination,
-                        route,
-                    } = row;
-                    let selected = selected_index == Some(index);
-                    let return_focus =
-                        selected || (selected_index.is_none() && return_index == Some(index));
-                    let selection = if let Some(closed_key) = rows[index].0 {
-                        ConnectionDetailSelection::Closed(closed_key)
-                    } else {
-                        ConnectionDetailSelection::Active {
-                            sample: self.snapshot.connections.as_ref().unwrap().clone(),
-                            index,
-                        }
-                    };
-                    let close_selection = selection.clone();
-                    let details = small_connection_button(
-                        ("connection-details", index),
-                        self.locale.message(Message::ConnectionDetails),
-                        cx,
-                    )
-                    .aria_expanded(selected)
-                    .when(return_focus, |button| {
-                        button.track_focus(&self.connection_detail_focus)
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.connection_detail_focus.focus(window, cx);
-                        this.connection_detail_return = None;
-                        this.connection_detail = Some(selection.clone());
-                        cx.notify();
-                    }));
-                    let mut actions = div().flex().items_center().gap_1().child(details);
-                    if !self.closed_connections_open {
-                        let key = c.id.clone();
-                        let button_key = key.clone();
-                        let disabled = self.desktop.is_none()
-                            || !self.snapshot.can_close_active_connection(epoch);
-                        actions = actions.child(connection_close_button(
-                            palette,
-                            &button_key,
-                            &destination,
-                            self.locale,
-                            disabled,
-                            cx.listener(move |this, _, _, cx| {
-                                this.error = match this.desktop.as_ref() {
-                                    Some(desktop) => desktop
-                                        .close_connection(epoch, key.clone())
-                                        .err()
-                                        .map(|error| error.to_string()),
-                                    None => Some(
-                                        "Connection is no longer available or the session changed"
-                                            .into(),
-                                    ),
+            let order = self.connection_order;
+            let locale = self.locale;
+            let can_close =
+                self.desktop.is_some() && self.snapshot.can_close_active_connection(epoch);
+            let results: Vec<_> = results
+                .into_iter()
+                .map(|row| (row.index, row.destination, row.route))
+                .collect();
+            let list = uniform_list(
+                "connections-virtual-list",
+                results.len(),
+                cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+                    range
+                        .map(|slot| {
+                            let (index, destination, route) = &results[slot];
+                            let connection = closed_rows
+                                .as_deref()
+                                .or_else(|| live.as_deref().map(Vec::as_slice))
+                                .and_then(|rows| rows.get(*index))
+                                .expect("result indexes refer to the captured connection sample");
+                            let rate = (!closed)
+                                .then(|| rates.get(*index).copied().flatten())
+                                .flatten();
+                            let show_rate = order == ConnectionOrder::LiveRate
+                                || rate.is_some_and(|r| r.download >= 100 || r.upload >= 100);
+                            let row = TableRowData {
+                                index: *index,
+                                connection: connection.clone(),
+                                destination: destination.clone(),
+                                route: route.clone(),
+                                rate,
+                            };
+                            let id = connection.id.clone();
+                            let destination = destination.clone();
+                            let rule = connection_rule_label(connection);
+                            let context = [route.as_str(), rule.as_str()]
+                                .into_iter()
+                                .filter(|value| !value.is_empty() && *value != "—")
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                            let transfers =
+                                |arrow, total: Option<u64>, rate: Option<u64>, color| {
+                                    let value = if show_rate {
+                                        rate.map(|value| format!("{}/s", bytes(value)))
+                                    } else {
+                                        total.map(bytes)
+                                    };
+                                    div()
+                                        .text_xs()
+                                        .font_features(typography::tabular_nums())
+                                        .text_color(rgb(color))
+                                        .child(format!(
+                                            "{arrow} {}",
+                                            value.unwrap_or_else(|| "—".into())
+                                        ))
                                 };
-                                cx.notify();
-                            }),
-                        ));
-                    }
-                    let dir_rate = (!self.closed_connections_open)
-                        .then(|| {
-                            self.snapshot
-                                .connection_direction_rates
-                                .get(index)
-                                .copied()
-                                .flatten()
-                        })
-                        .flatten();
-                    let show_live_rate = !self.closed_connections_open
-                        && (self.connection_order == ConnectionOrder::LiveRate
-                            || dir_rate.is_some_and(|r| r.download >= 100 || r.upload >= 100));
-                    let dest_cell = if c.metadata.process.is_empty() {
-                        connection_table::value(&destination).font_weight(FontWeight::MEDIUM)
-                    } else {
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                connection_table::value(&destination)
-                                    .flex_1()
-                                    .font_weight(FontWeight::MEDIUM),
-                            )
-                            .child(compact_chip(
-                                c.metadata.process.clone(),
-                                palette.muted,
-                                palette.canvas,
-                            ))
-                    };
-                    let rule_text = connection_rule_label(c);
-                    let row_el = layout.row(
-                        [
-                            dest_cell,
-                            connection_table::value(&route),
-                            connection_table::value(&rule_text),
-                            layout.transfers(index, c, show_live_rate.then_some(dir_rate)),
-                        ],
-                        actions.into_any_element(),
-                        self.closed_connections_open,
-                        self.locale,
-                    );
-                    let mut item = div().child(row_el);
-                    if selected {
-                        let conn_for_rule = c.clone();
-                        let add_rule = small_connection_button(
-                            "connection-details-add-rule",
-                            self.locale.message(Message::EnhanceAddRuleFromConn),
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.open_rule_from_connection(&conn_for_rule, window, cx);
-                            },
-                        ));
-                        let close = small_connection_button(
-                            "connection-details-close",
-                            self.locale.message(Message::CloseDetails),
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.connection_detail_return = Some(close_selection.clone());
-                                this.connection_detail = None;
-                                this.connection_detail_focus.focus(window, cx);
-                                cx.notify();
-                            },
-                        ));
-                        item =
-                            item.child(
-                                div()
-                                    .px_4()
-                                    .py_3()
-                                    .border_b_1()
-                                    .border_color(rgb(palette.divider))
-                                    .bg(rgb(palette.chrome))
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_2()
-                                            .child(div().font_weight(FontWeight::MEDIUM).child(
-                                                self.locale.message(Message::ConnectionDetails),
-                                            ))
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_2()
-                                                    .child(add_rule)
-                                                    .child(close),
-                                            ),
-                                    )
-                                    .child(rich_connection_detail_fields(
-                                        palette,
-                                        c,
-                                        &destination,
-                                        &route,
-                                        dir_rate,
-                                        self.closed_connections_open,
-                                        self.locale,
-                                    )),
+                            let detail_label = format!(
+                                "{} · {destination}",
+                                locale.message(Message::ConnectionDetails)
                             );
+                            div()
+                                .w_full()
+                                .h(px(52.))
+                                .px_3()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .border_b_1()
+                                .border_color(rgb(palette.divider))
+                                .hover(move |style| style.bg(rgb(palette.hover)))
+                                .child(
+                                    SemanticButton::new(("connection-list-row", *index))
+                                        .accessibility_label(detail_label)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap_3()
+                                        .cursor_pointer()
+                                        .focus_visible(move |style| style.bg(rgb(palette.hover)))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .child(destination.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .text_xs()
+                                                        .text_color(rgb(palette.muted))
+                                                        .child(context),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .flex()
+                                                .flex_col()
+                                                .items_end()
+                                                .child(transfers(
+                                                    "↓",
+                                                    connection.download,
+                                                    rate.map(|r| r.download),
+                                                    palette.down,
+                                                ))
+                                                .child(transfers(
+                                                    "↑",
+                                                    connection.upload,
+                                                    rate.map(|r| r.upload),
+                                                    palette.up,
+                                                )),
+                                        )
+                                        .on_click(cx.listener(move |paw, _, window, cx| {
+                                            paw.open_connection_detail_modal(
+                                                row.clone(),
+                                                closed,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .when(!closed && !id.is_empty(), |item| {
+                                    let close_id = id.clone();
+                                    item.child(connection_close_button(
+                                        palette,
+                                        &id,
+                                        &destination,
+                                        locale,
+                                        !can_close,
+                                        cx.listener(move |paw, _, _, cx| {
+                                            if let Some(desktop) = paw.desktop.as_ref() {
+                                                paw.error = desktop
+                                                    .close_connection(epoch, close_id.clone())
+                                                    .err()
+                                                    .map(|error| error.to_string());
+                                            }
+                                            cx.notify();
+                                        }),
+                                    ))
+                                })
+                        })
+                        .collect()
+                }),
+            )
+            .track_scroll(&self.connections_scroll)
+            .flex_1()
+            .min_h_0()
+            .w_full();
+
+            tools.body_mode = page_shell::BodyMode::FullBleed;
+            let scroll = self.connections_scroll.clone();
+            tools.scroll_top = page_shell::scroll_top_button(
+                scroll.0.borrow().base_handle.offset().y < px(-120.),
+                locale,
+                chrome,
+                cx.listener({
+                    let scroll = scroll.clone();
+                    move |_, _, _, cx| {
+                        scroll.scroll_to_item(0, ScrollStrategy::Top);
+                        cx.notify();
                     }
-                    item
-                }));
+                }),
+            );
             return page
+                .flex_1()
+                .min_h_0()
                 .children(
                     self.matching_close_panel(cx)
                         .map(|panel| div().child(panel)),
                 )
-                .when(self.closed_connections_open, |page| {
+                .when(closed, |page| {
                     page.child(div().text_sm().text_color(rgb(palette.muted)).child(
-                        self.locale.closed_connection_history_detail(
+                        locale.closed_connection_history_detail(
                             meow_paw::app::CLOSED_CONNECTION_LIMIT,
                         ),
                     ))
                 })
-                .child(table);
+                .child(
+                    card_surface(palette)
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(list),
+                );
         }
         let _ = (viewport, tools, cx, chrome, palette);
         self.telemetry_placeholder(
             Message::NoActiveConnections,
             Message::StartToViewConnections,
         )
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
+mod tests {
+    use super::live_detail_index;
+    use meow_paw::engine::controller::Connection;
+
+    #[test]
+    fn details_follow_only_a_unique_current_connection_with_the_same_identity() {
+        let one = Connection {
+            id: "one".into(),
+            upload: Some(0),
+            ..Default::default()
+        };
+        let mut updated = one.clone();
+        updated.upload = Some(10);
+        assert_eq!(
+            live_detail_index(&one, std::slice::from_ref(&updated)),
+            Some(0)
+        );
+        assert_eq!(
+            live_detail_index(&one, &[updated.clone(), updated.clone()]),
+            None
+        );
+        updated.metadata.host = "different".into();
+        assert_eq!(live_detail_index(&one, &[updated]), None);
+        assert_eq!(live_detail_index(&one, &[]), None);
     }
 }

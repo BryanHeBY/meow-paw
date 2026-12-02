@@ -14,13 +14,7 @@ pub(super) enum ConnectionProtocol {
 }
 
 impl ConnectionProtocol {
-    pub(super) fn next(self) -> Self {
-        match self {
-            Self::All => Self::Tcp,
-            Self::Tcp => Self::Udp,
-            Self::Udp => Self::All,
-        }
-    }
+    pub(super) const ALL: [Self; 3] = [Self::All, Self::Tcp, Self::Udp];
 
     pub(super) fn label(self, locale: Locale) -> &'static str {
         match (self, locale) {
@@ -60,13 +54,14 @@ pub(super) enum ConnectionOrder {
 }
 
 impl ConnectionOrder {
-    pub(super) fn next(self, history: bool) -> Self {
-        match self {
-            Self::Original => Self::Destination,
-            Self::Destination => Self::TotalData,
-            Self::TotalData if !history => Self::LiveRate,
-            Self::TotalData | Self::LiveRate => Self::Original,
-        }
+    pub(super) fn options(history: bool) -> &'static [Self] {
+        const OPTIONS: [ConnectionOrder; 4] = [
+            ConnectionOrder::Original,
+            ConnectionOrder::Destination,
+            ConnectionOrder::TotalData,
+            ConnectionOrder::LiveRate,
+        ];
+        if history { &OPTIONS[..3] } else { &OPTIONS }
     }
 
     pub(super) fn message(self) -> Message {
@@ -120,6 +115,7 @@ fn matches_labels(c: &Connection, destination: &str, route: &str, pattern: &Patt
     .any(|label| !label.is_empty() && pattern.matches(label))
 }
 
+#[cfg(test)]
 pub(super) fn matches_connection(c: &Connection, pattern: &Pattern) -> bool {
     let (destination, route) = labels(c);
     matches_labels(c, &destination, &route, pattern)
@@ -247,14 +243,8 @@ mod tests {
             rows.iter().map(|row| row.index).collect::<Vec<_>>(),
             [3, 0, 2]
         );
-        assert_eq!(
-            ConnectionOrder::TotalData.next(false),
-            ConnectionOrder::LiveRate
-        );
-        assert_eq!(
-            ConnectionOrder::TotalData.next(true),
-            ConnectionOrder::Original
-        );
+        assert!(ConnectionOrder::options(false).contains(&ConnectionOrder::LiveRate));
+        assert!(!ConnectionOrder::options(true).contains(&ConnectionOrder::LiveRate));
     }
 
     #[test]
