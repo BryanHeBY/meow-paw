@@ -399,8 +399,8 @@ fn retain_when_tray_is_ready(
                     observed_tray = Some(available);
                     paw.update(cx, |_, cx| cx.notify());
                 }
-                if !quit && let Some(mode) = signals.take_mode_request() {
-                    paw.update(cx, |view, cx| view.set_mode_from_tray(mode, cx));
+                if !quit && let Some(request) = signals.take_mode_request() {
+                    paw.update(cx, |view, cx| view.set_mode_from_tray(request, cx));
                 }
                 if !quit && let Some(command) = signals.take_command() {
                     paw.update(cx, |view, cx| view.handle_tray_command(command, cx));

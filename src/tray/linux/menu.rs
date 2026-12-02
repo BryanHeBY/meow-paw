@@ -82,7 +82,8 @@ impl Menu {
         {
             props.insert("label", Value::from(label));
         }
-        let running = self.signals.active_mode().is_some();
+        let active = self.signals.active_mode();
+        let running = active.is_some();
         let mode_target = match id {
             MODE_RULE => Some(RoutingMode::Rule),
             MODE_GLOBAL => Some(RoutingMode::Global),
@@ -97,7 +98,7 @@ impl Menu {
                 props.insert("toggle-type", Value::from("radio"));
             }
             if names.is_empty() || names.iter().any(|name| name == "toggle-state") {
-                let checked = i32::from(self.signals.active_mode() == Some(target));
+                let checked = i32::from(active == Some(target));
                 props.insert("toggle-state", Value::from(checked));
             }
         } else if id == RESTART_ENGINE
@@ -305,6 +306,8 @@ mod tests {
     fn grouped_events_dispatch_only_valid_clicks() {
         let signals = Arc::new(Signals::with_locale(Locale::En));
         let menu = Menu::new(signals.clone());
+        let receipt = crate::tray::test_mode_receipt();
+        signals.publish_mode(Some(receipt.mode), Some(receipt));
         let errors = menu.event_group(vec![
             (PROXIES, "clicked".into(), Value::from(0), 0),
             (SHOW, "clicked".into(), Value::from(0), 0),
@@ -316,7 +319,13 @@ mod tests {
         assert_eq!(errors, vec![99]);
         assert!(signals.take_show());
         assert_eq!(signals.take_destination(), Some(Destination::Proxies));
-        assert_eq!(signals.take_mode_request(), Some(RoutingMode::Global));
+        assert_eq!(
+            signals.take_mode_request(),
+            Some(crate::tray::ModeRequest {
+                expected: receipt,
+                target: RoutingMode::Global
+            })
+        );
         assert!(signals.take_quit());
     }
 
@@ -324,7 +333,8 @@ mod tests {
     fn layout_serializes_to_protocol_shape_and_actions_are_scoped() {
         assert_eq!(Layout::SIGNATURE.to_string(), "(ia{sv}av)");
         let signals = Arc::new(Signals::with_locale(Locale::ZhCn));
-        signals.set_active_mode(Some(RoutingMode::Rule));
+        let receipt = crate::tray::test_mode_receipt();
+        signals.publish_mode(Some(receipt.mode), Some(receipt));
         let menu = Menu::new(signals.clone());
         let layout = menu.layout(0, -1, &[]);
         let bytes = to_bytes(Context::new_dbus(LE, 0), &layout).unwrap();
@@ -355,7 +365,13 @@ mod tests {
         assert!(menu.dispatch(SETTINGS, "clicked"));
         assert_eq!(signals.take_destination(), Some(Destination::Settings));
         assert!(menu.dispatch(MODE_DIRECT, "clicked"));
-        assert_eq!(signals.take_mode_request(), Some(RoutingMode::Direct));
+        assert_eq!(
+            signals.take_mode_request(),
+            Some(crate::tray::ModeRequest {
+                expected: receipt,
+                target: RoutingMode::Direct
+            })
+        );
         assert!(menu.dispatch(QUIT, "clicked"));
         assert!(signals.take_quit());
         assert!(!menu.dispatch(99, "clicked"));

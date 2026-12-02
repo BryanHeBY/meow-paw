@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicIsize;
 #[cfg(target_os = "linux")]
 use std::sync::atomic::AtomicU32;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
@@ -23,21 +23,36 @@ fn decode_locale(value: u8) -> Locale {
     }
 }
 
-fn encode_mode(mode: Option<RoutingMode>) -> u8 {
-    match mode {
-        None => 0,
-        Some(RoutingMode::Rule) => 1,
-        Some(RoutingMode::Global) => 2,
-        Some(RoutingMode::Direct) => 3,
-    }
+/// Identifies the running controller and the selection that the tray click observed.
+/// A newly chosen executable can start a different worker with the same numeric epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ModeReceipt {
+    pub started_at: std::time::Instant,
+    pub epoch: u64,
+    pub selector_revision: u64,
+    pub mode: RoutingMode,
 }
 
-fn decode_mode(value: u8) -> Option<RoutingMode> {
-    match value {
-        1 => Some(RoutingMode::Rule),
-        2 => Some(RoutingMode::Global),
-        3 => Some(RoutingMode::Direct),
-        _ => None,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ModeRequest {
+    pub expected: ModeReceipt,
+    pub target: RoutingMode,
+}
+
+#[derive(Default)]
+struct ModeMailbox {
+    displayed: Option<RoutingMode>,
+    confirmed: Option<ModeReceipt>,
+    pending: Option<ModeRequest>,
+}
+
+impl ModeMailbox {
+    fn request(&mut self, expected: Option<ModeReceipt>, target: RoutingMode) {
+        if expected == self.confirmed {
+            self.pending = expected
+                .filter(|receipt| receipt.mode != target)
+                .map(|expected| ModeRequest { expected, target });
+        }
     }
 }
 
@@ -76,8 +91,7 @@ pub struct Signals {
     page: AtomicU8,
     quit: AtomicBool,
     locale: AtomicU8,
-    active_mode: AtomicU8,
-    mode_request: AtomicU8,
+    modes: Mutex<ModeMailbox>,
     command: AtomicU8,
     #[cfg(target_os = "linux")]
     menu_revision: AtomicU32,
@@ -103,8 +117,7 @@ impl Signals {
             page: AtomicU8::new(0),
             quit: AtomicBool::new(false),
             locale: AtomicU8::new(encode_locale(locale)),
-            active_mode: AtomicU8::new(0),
-            mode_request: AtomicU8::new(0),
+            modes: Mutex::default(),
             command: AtomicU8::new(0),
             #[cfg(target_os = "linux")]
             menu_revision: AtomicU32::new(1),
@@ -147,32 +160,50 @@ impl Signals {
 
     #[allow(dead_code)]
     pub fn active_mode(&self) -> Option<RoutingMode> {
-        decode_mode(self.active_mode.load(Ordering::Acquire))
+        self.modes.lock().expect("tray mode state").displayed
     }
 
     #[allow(dead_code)]
-    #[cfg(any(test, target_os = "linux", target_os = "macos", windows))]
-    pub fn set_active_mode(&self, mode: Option<RoutingMode>) {
-        let encoded = encode_mode(mode);
-        let changed = self.active_mode.swap(encoded, Ordering::AcqRel) != encoded;
+    pub(crate) fn publish_mode(
+        &self,
+        displayed: Option<RoutingMode>,
+        receipt: Option<ModeReceipt>,
+    ) {
+        let mut modes = self.modes.lock().expect("tray mode state");
         #[cfg(target_os = "linux")]
-        if changed {
+        if modes.displayed != displayed {
             self.menu_revision.fetch_add(1, Ordering::AcqRel);
         }
-        #[cfg(not(target_os = "linux"))]
-        let _ = changed;
+        modes.displayed = displayed;
+        if modes.confirmed != receipt {
+            modes.confirmed = receipt;
+            modes.pending = None;
+        }
+    }
+
+    #[cfg(any(test, windows))]
+    fn mode_receipt(&self) -> Option<ModeReceipt> {
+        self.modes.lock().expect("tray mode state").confirmed
+    }
+
+    #[cfg(any(test, target_os = "linux", target_os = "macos"))]
+    fn request_mode(&self, target: RoutingMode) {
+        let mut modes = self.modes.lock().expect("tray mode state");
+        let expected = modes.confirmed;
+        modes.request(expected, target);
+    }
+
+    #[cfg(any(test, windows))]
+    fn request_mode_from_menu(&self, expected: Option<ModeReceipt>, target: RoutingMode) {
+        self.modes
+            .lock()
+            .expect("tray mode state")
+            .request(expected, target);
     }
 
     #[allow(dead_code)]
-    #[cfg(any(test, target_os = "linux", target_os = "macos", windows))]
-    pub fn request_mode(&self, mode: RoutingMode) {
-        self.mode_request
-            .store(encode_mode(Some(mode)), Ordering::Release);
-    }
-
-    #[allow(dead_code)]
-    pub fn take_mode_request(&self) -> Option<RoutingMode> {
-        decode_mode(self.mode_request.swap(0, Ordering::AcqRel))
+    pub(crate) fn take_mode_request(&self) -> Option<ModeRequest> {
+        self.modes.lock().expect("tray mode state").pending.take()
     }
 
     #[allow(dead_code)]
@@ -518,6 +549,8 @@ mod settings_tests {
 #[test]
 fn native_menu_reopen_navigation_and_quit_are_delivered_independently() {
     let signals = Signals::default();
+    let receipt = test_mode_receipt();
+    signals.publish_mode(Some(receipt.mode), Some(receipt));
     signals.menu_action(MenuAction::Navigate(Destination::Settings));
     signals.menu_action(MenuAction::SetMode(RoutingMode::Global));
     signals.menu_action(MenuAction::Command(TrayCommand::CopyProxyEnv));
@@ -530,11 +563,67 @@ fn native_menu_reopen_navigation_and_quit_are_delivered_independently() {
     assert!(signals.take_quit());
     assert!(signals.take_show());
     assert_eq!(signals.take_destination(), Some(Destination::Settings));
-    assert_eq!(signals.take_mode_request(), Some(RoutingMode::Global));
+    assert_eq!(
+        signals.take_mode_request(),
+        Some(ModeRequest {
+            expected: receipt,
+            target: RoutingMode::Global
+        })
+    );
     assert_eq!(signals.take_command(), Some(TrayCommand::CopyProxyEnv));
     assert!(!signals.take_quit());
     assert!(!signals.take_show());
     assert_eq!(signals.take_destination(), None);
     assert_eq!(signals.take_mode_request(), None);
     assert_eq!(signals.take_command(), None);
+}
+
+#[cfg(test)]
+fn test_mode_receipt() -> ModeReceipt {
+    ModeReceipt {
+        epoch: 3,
+        selector_revision: 8,
+        mode: RoutingMode::Rule,
+        started_at: std::time::Instant::now(),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn mode_click_keeps_its_session_and_selector_revision() {
+    let signals = Signals::default();
+    let first = test_mode_receipt();
+    for newer in [
+        ModeReceipt {
+            epoch: first.epoch + 1,
+            ..first
+        },
+        ModeReceipt {
+            selector_revision: first.selector_revision + 1,
+            ..first
+        },
+        ModeReceipt {
+            started_at: first.started_at + std::time::Duration::from_secs(1),
+            ..first
+        },
+    ] {
+        signals.publish_mode(Some(first.mode), Some(first));
+        let opened = signals.mode_receipt();
+        signals.request_mode(RoutingMode::Global);
+        signals.publish_mode(Some(newer.mode), Some(newer));
+        assert_eq!(signals.take_mode_request(), None);
+        signals.request_mode_from_menu(opened, RoutingMode::Global);
+        assert_eq!(signals.take_mode_request(), None);
+        signals.request_mode(RoutingMode::Direct);
+        assert_eq!(
+            signals.take_mode_request(),
+            Some(ModeRequest {
+                expected: newer,
+                target: RoutingMode::Direct
+            })
+        );
+    }
+    signals.publish_mode(Some(first.mode), None);
+    signals.request_mode(RoutingMode::Direct);
+    assert_eq!(signals.take_mode_request(), None);
 }

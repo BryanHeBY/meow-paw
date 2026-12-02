@@ -141,6 +141,38 @@ impl NativeTray {
         })
     }
 
+    fn bind_actions(&self, signals: Arc<Signals>) {
+        // Capture the session at AppKit event dispatch, before the next GPUI tick.
+        let actions = [
+            (&self.show, MenuAction::Show),
+            (&self.proxies, MenuAction::Navigate(Destination::Proxies)),
+            (&self.profiles, MenuAction::Navigate(Destination::Profiles)),
+            (&self.settings, MenuAction::Navigate(Destination::Settings)),
+            (&self.mode_rule, MenuAction::SetMode(RoutingMode::Rule)),
+            (&self.mode_global, MenuAction::SetMode(RoutingMode::Global)),
+            (&self.mode_direct, MenuAction::SetMode(RoutingMode::Direct)),
+            (
+                &self.copy_proxy_env,
+                MenuAction::Command(TrayCommand::CopyProxyEnv),
+            ),
+            (
+                &self.open_config_dir,
+                MenuAction::Command(TrayCommand::OpenConfigDir),
+            ),
+            (
+                &self.restart_engine,
+                MenuAction::Command(TrayCommand::RestartEngine),
+            ),
+            (&self.quit, MenuAction::Quit),
+        ]
+        .map(|(item, action)| (item.id().clone(), action));
+        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            if let Some((_, action)) = actions.iter().find(|(id, _)| id == event.id()) {
+                signals.menu_action(*action);
+            }
+        }));
+    }
+
     fn sync_labels(&mut self, locale: Locale, active_mode: Option<RoutingMode>) {
         if self.applied_locale == locale && self.applied_mode == active_mode {
             return;
@@ -173,6 +205,7 @@ pub(super) fn poll(cx: &mut App, signals: &Arc<Signals>, _fallback_locale: Local
     if !signals.native_started.swap(true, Ordering::AcqRel)
         && let Some(tray) = NativeTray::create(locale, active_mode)
     {
+        tray.bind_actions(signals.clone());
         cx.set_global(tray);
         signals.ready.store(true, Ordering::Release);
     }
@@ -181,37 +214,4 @@ pub(super) fn poll(cx: &mut App, signals: &Arc<Signals>, _fallback_locale: Local
     }
     cx.global_mut::<NativeTray>()
         .sync_labels(locale, active_mode);
-    let Some(tray) = cx.try_global::<NativeTray>() else {
-        return;
-    };
-    // Keep the event loop responsive even if other native menus produce work.
-    for event in MenuEvent::receiver().try_iter().take(16) {
-        let id = event.id();
-        let action = if id == tray.show.id() {
-            MenuAction::Show
-        } else if id == tray.proxies.id() {
-            MenuAction::Navigate(Destination::Proxies)
-        } else if id == tray.profiles.id() {
-            MenuAction::Navigate(Destination::Profiles)
-        } else if id == tray.settings.id() {
-            MenuAction::Navigate(Destination::Settings)
-        } else if id == tray.mode_rule.id() {
-            MenuAction::SetMode(RoutingMode::Rule)
-        } else if id == tray.mode_global.id() {
-            MenuAction::SetMode(RoutingMode::Global)
-        } else if id == tray.mode_direct.id() {
-            MenuAction::SetMode(RoutingMode::Direct)
-        } else if id == tray.copy_proxy_env.id() {
-            MenuAction::Command(TrayCommand::CopyProxyEnv)
-        } else if id == tray.open_config_dir.id() {
-            MenuAction::Command(TrayCommand::OpenConfigDir)
-        } else if id == tray.restart_engine.id() {
-            MenuAction::Command(TrayCommand::RestartEngine)
-        } else if id == tray.quit.id() {
-            MenuAction::Quit
-        } else {
-            continue;
-        };
-        signals.menu_action(action);
-    }
 }

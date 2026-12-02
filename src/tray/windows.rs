@@ -359,6 +359,7 @@ impl TrayState {
             return;
         }
         self.menu_current.set(true);
+        let receipt = self.signals.mode_receipt();
         let command = open();
         self.menu_open.set(false);
         let current = self.menu_is_current();
@@ -371,9 +372,15 @@ impl TrayState {
             Some(MENU_PROXIES) => self.signals.navigate(Destination::Proxies),
             Some(MENU_PROFILES) => self.signals.navigate(Destination::Profiles),
             Some(MENU_SETTINGS) => self.signals.navigate(Destination::Settings),
-            Some(MENU_MODE_RULE) => self.signals.request_mode(RoutingMode::Rule),
-            Some(MENU_MODE_GLOBAL) => self.signals.request_mode(RoutingMode::Global),
-            Some(MENU_MODE_DIRECT) => self.signals.request_mode(RoutingMode::Direct),
+            Some(MENU_MODE_RULE) => self
+                .signals
+                .request_mode_from_menu(receipt, RoutingMode::Rule),
+            Some(MENU_MODE_GLOBAL) => self
+                .signals
+                .request_mode_from_menu(receipt, RoutingMode::Global),
+            Some(MENU_MODE_DIRECT) => self
+                .signals
+                .request_mode_from_menu(receipt, RoutingMode::Direct),
             Some(MENU_COPY_PROXY_ENV) => self.signals.request_command(TrayCommand::CopyProxyEnv),
             Some(MENU_OPEN_CONFIG_DIR) => self.signals.request_command(TrayCommand::OpenConfigDir),
             Some(MENU_RESTART_ENGINE) => self.signals.request_command(TrayCommand::RestartEngine),

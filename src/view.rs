@@ -2031,28 +2031,40 @@ impl Paw {
         self.enter_page(page, window, cx);
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    fn tray_mode_receipt(snapshot: &meow_paw::app::Snapshot) -> Option<crate::tray::ModeReceipt> {
+        let (epoch, selector_revision, mode) = home_dashboard::mode_receipt(snapshot)?;
+        Some(crate::tray::ModeReceipt {
+            started_at: snapshot.started_at?,
+            epoch,
+            selector_revision,
+            mode,
+        })
+    }
+
     pub(crate) fn set_mode_from_tray(
         &mut self,
-        mode: meow_paw::engine::controller::RoutingMode,
+        request: crate::tray::ModeRequest,
         cx: &mut Context<Self>,
     ) {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
-            if self.quit_pending() {
-                return;
-            }
-            if let Some(desktop) = &self.desktop
-                && matches!(
-                    self.snapshot.engine,
-                    meow_paw::app::EngineStatus::Running { .. }
-                )
+            let expected = request.expected;
+            if !self.quit_pending()
+                && expected.mode != request.target
+                && let Some(desktop) = &self.desktop
+                && Self::tray_mode_receipt(&self.snapshot) == Some(expected)
+                && Self::tray_mode_receipt(&desktop.snapshot()) == Some(expected)
             {
-                let _ = desktop.set_mode(mode);
+                self.error = desktop
+                    .set_owned_mode(expected.epoch, expected.selector_revision, request.target)
+                    .err()
+                    .map(|error| error.to_string());
                 cx.notify();
             }
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-        let _ = (mode, cx);
+        let _ = (request, cx);
     }
 
     pub(crate) fn handle_tray_command(
