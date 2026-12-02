@@ -787,16 +787,26 @@ struct LogData {
 #[derive(Clone, Debug, Default)]
 pub struct LogHistory(Arc<Mutex<LogData>>);
 
+/// Newest-first entries and the acquisition counters from the same read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LogSnapshot {
+    pub entries: Vec<LogEntry>,
+    pub total_pushed: u64,
+    pub clear_generation: u64,
+}
+
 impl LogHistory {
+    pub fn snapshot(&self) -> LogSnapshot {
+        let guard = self.0.lock().expect("log history poisoned");
+        LogSnapshot {
+            entries: guard.entries.iter().rev().cloned().collect(),
+            total_pushed: guard.total_pushed,
+            clear_generation: guard.clear_generation,
+        }
+    }
+
     pub fn recent(&self) -> Vec<LogEntry> {
-        self.0
-            .lock()
-            .expect("log history poisoned")
-            .entries
-            .iter()
-            .rev()
-            .cloned()
-            .collect()
+        self.snapshot().entries
     }
 
     pub fn stats(&self) -> (u64, u64) {
@@ -1945,7 +1955,11 @@ fn run(
                     if let Some(active) = session.take()
                         && let Err(error) = active.stop()
                     {
-                        clear_telemetry(snapshot, generation, EngineStatus::Error(error.to_string()));
+                        clear_telemetry(
+                            snapshot,
+                            generation,
+                            EngineStatus::Error(error.to_string()),
+                        );
                         continue;
                     }
                     clear_telemetry(snapshot, generation, EngineStatus::Starting);
@@ -4850,12 +4864,17 @@ mod tests {
                 message: i.to_string(),
             });
         }
-        let entries = history.recent();
-        assert_eq!(entries.len(), LOG_CAPACITY);
-        assert_eq!(entries[0].message, (LOG_CAPACITY + 2).to_string());
-        assert_eq!(entries[LOG_CAPACITY - 1].message, "3");
+        let snapshot = history.snapshot();
+        assert_eq!(snapshot.total_pushed, LOG_CAPACITY as u64 + 3);
+        assert_eq!(snapshot.entries.len(), LOG_CAPACITY);
+        assert_eq!(snapshot.entries[0].message, (LOG_CAPACITY + 2).to_string());
+        assert_eq!(snapshot.entries[LOG_CAPACITY - 1].message, "3");
         history.clear();
-        assert!(history.recent().is_empty());
+        history.push(snapshot.entries[0].clone());
+        let next = history.snapshot();
+        assert_eq!(next.clear_generation, snapshot.clear_generation + 1);
+        assert_eq!(next.total_pushed, snapshot.total_pushed + 1);
+        assert_eq!(next.entries, [snapshot.entries[0].clone()]);
     }
 
     fn wait_for_log_state(history: &LogHistory, state: LogStreamState) {

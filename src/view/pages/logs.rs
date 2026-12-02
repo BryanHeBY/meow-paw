@@ -37,6 +37,71 @@ impl LogLevelFilter {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn update_log_rows(state: &ListState, old: &[u64], new: &[u64], order: LogOrder) {
+    if old == new {
+        return;
+    }
+    let anchor = state.logical_scroll_top();
+    let at_top = anchor.item_ix == 0 && anchor.offset_in_item == px(0.);
+    // Compare the last measured row to the viewport, including a small margin
+    // for a reader who has scrolled back to the newest messages.
+    let near_tail = order == LogOrder::OldestFirst
+        && (state.is_following_tail()
+            || old
+                .len()
+                .checked_sub(1)
+                .and_then(|last| state.bounds_for_item(last))
+                .is_some_and(|bounds| {
+                    bounds.bottom() <= state.viewport_bounds().bottom() + px(20.)
+                }));
+
+    // The ring drops its oldest end and appends at its newest end. Applying
+    // a fixed filter leaves surviving sequence IDs contiguous in both views.
+    match order {
+        LogOrder::OldestFirst => {
+            let drop = new
+                .first()
+                .and_then(|first| old.iter().position(|id| id == first))
+                .unwrap_or(old.len());
+            let keep = old.len() - drop;
+            if drop > 0 {
+                state.splice(0..drop, 0);
+            }
+            if new.len() > keep {
+                state.splice(keep..keep, new.len() - keep);
+            }
+            if near_tail {
+                state.set_follow_mode(FollowMode::Tail);
+            } else if keep == 0 {
+                state.scroll_to(ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(0.),
+                });
+            }
+        }
+        LogOrder::NewestFirst => {
+            let add = old
+                .first()
+                .and_then(|first| new.iter().position(|id| id == first))
+                .unwrap_or(new.len());
+            let keep = new.len() - add;
+            if old.len() > keep {
+                state.splice(keep..old.len(), 0);
+            }
+            if add > 0 {
+                state.splice(0..0, add);
+            }
+            if at_top {
+                state.scroll_to(ListOffset {
+                    item_ix: 0,
+                    offset_in_item: px(0.),
+                });
+            }
+        }
+    }
+}
+
 impl Paw {
     pub(in crate::view) fn logs(
         &mut self,
@@ -49,32 +114,13 @@ impl Paw {
         if active_telemetry(&self.snapshot)
             && let Some(history) = self.snapshot.logs.as_ref()
         {
-            let entries = self.log_review.entries(|| history.recent());
+            let snapshot = self.log_review.snapshot(|| history.snapshot());
+            let entry_count = snapshot.entries.len();
+            let total_pushed = snapshot.total_pushed;
+            let clear_gen = snapshot.clear_generation;
             let query = self.log_filter.read(cx).value();
             let pattern = self.search_pattern(Page::Logs, &query);
-            let visible: Vec<meow_paw::engine::controller::LogEntry> = match &pattern {
-                page_search::Pattern::Plain(_) => self
-                    .log_review
-                    .visible(&entries, &query, self.log_level)
-                    .into_iter()
-                    .cloned()
-                    .collect(),
-                page_search::Pattern::Advanced(regex) => {
-                    let mut found: Vec<_> = entries
-                        .iter()
-                        .filter(|entry| {
-                            self.log_level.matches(&entry.level)
-                                && regex.is_match(&log_row_text(entry))
-                        })
-                        .cloned()
-                        .collect();
-                    if self.log_review.order == LogOrder::OldestFirst {
-                        found.reverse();
-                    }
-                    found
-                }
-                page_search::Pattern::Invalid => Vec::new(),
-            };
+            let visible = self.log_review.visible(snapshot, &pattern, self.log_level);
             let paused = self.log_review.paused.is_some();
             let guidance = log_stream_guidance(history.state(), self.locale);
             let retry_context = self.snapshot.clone();
@@ -115,7 +161,7 @@ impl Paw {
                     if !log_review_context_changed(&pause_context, &this.snapshot)
                         && let Some(history) = this.snapshot.logs.as_ref()
                     {
-                        this.log_review.toggle_pause(|| history.recent());
+                        this.log_review.toggle_pause(|| history.snapshot());
                     }
                     cx.notify();
                 }))
@@ -133,7 +179,7 @@ impl Paw {
                     if !log_review_context_changed(&pause_context, &this.snapshot)
                         && let Some(history) = this.snapshot.logs.as_ref()
                     {
-                        this.log_review.toggle_pause(|| history.recent());
+                        this.log_review.toggle_pause(|| history.snapshot());
                     }
                     cx.notify();
                 }))
@@ -150,19 +196,6 @@ impl Paw {
                 this.log_review.order.toggle();
                 let oldest = this.log_review.order == LogOrder::OldestFirst;
                 let _ = this.preferences.set_log_oldest_first(oldest);
-                this.logs_list_state.set_follow_mode(if oldest {
-                    FollowMode::Tail
-                } else {
-                    FollowMode::Normal
-                });
-                if oldest {
-                    this.logs_list_state.scroll_to_end();
-                } else {
-                    this.logs_list_state.scroll_to(ListOffset {
-                        item_ix: 0,
-                        offset_in_item: px(0.),
-                    });
-                }
                 cx.notify();
             }));
             let clear_context = self.snapshot.clone();
@@ -187,7 +220,7 @@ impl Paw {
             let copy_all_btn = (!visible.is_empty()).then(|| {
                 let text = visible
                     .iter()
-                    .map(|e| format!("[{}] [{}] {}", e.time, e.level, e.message))
+                    .map(|(_, e)| format!("[{}] [{}] {}", e.time, e.level, e.message))
                     .collect::<Vec<_>>()
                     .join("\n");
                 let locale = self.locale;
@@ -272,18 +305,56 @@ impl Paw {
                             .child(page_search::options_menu(self, Page::Logs, cx)),
                     )
                     .child(chip(
-                        self.locale.visible_log_count(visible.len(), entries.len()),
+                        self.locale.visible_log_count(visible.len(), entry_count),
                         palette.accent,
                         palette.accent_fill,
                     ))
                     .into_any_element(),
             );
+            let stacked = stack_log_entry_metadata(viewport);
+            let oldest_first = self.log_review.order == LogOrder::OldestFirst;
+            let filter_sig = {
+                use std::hash::{Hash, Hasher};
+                let mut hash = std::collections::hash_map::DefaultHasher::new();
+                query.hash(&mut hash);
+                (self.log_level as u8).hash(&mut hash);
+                self.search_options(Page::Logs).hash(&mut hash);
+                self.snapshot.probe_epoch.hash(&mut hash);
+                hash.finish()
+            };
+            let visible_ids = visible.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+            if self.logs_last_order != self.log_review.order
+                || self.logs_last_clear_gen != clear_gen
+                || self.logs_last_filter_sig != filter_sig
+            {
+                self.logs_list_state.reset(visible_ids.len());
+                self.logs_list_state.set_follow_mode(if oldest_first {
+                    FollowMode::Tail
+                } else {
+                    FollowMode::Normal
+                });
+            } else {
+                update_log_rows(
+                    &self.logs_list_state,
+                    &self.logs_visible_ids,
+                    &visible_ids,
+                    self.log_review.order,
+                );
+                if self.logs_last_stacked != stacked {
+                    self.logs_list_state.remeasure();
+                }
+            }
+            self.logs_visible_ids = visible_ids;
+            self.logs_last_order = self.log_review.order;
+            self.logs_last_clear_gen = clear_gen;
+            self.logs_last_pushed = total_pushed;
+            self.logs_last_filter_sig = filter_sig;
+            self.logs_last_stacked = stacked;
+
             if matches!(pattern, page_search::Pattern::Invalid) {
-                self.logs_list_state.reset(0);
                 return panel.child(page_search::invalid_message(self.locale, palette));
             }
-            if entries.is_empty() && (paused || guidance.is_none()) {
-                self.logs_list_state.reset(0);
+            if entry_count == 0 && (paused || guidance.is_none()) {
                 return panel.child(empty_state::centered_panel(
                     palette,
                     if paused {
@@ -304,12 +375,10 @@ impl Paw {
                     None,
                 ));
             }
-            if entries.is_empty() {
-                self.logs_list_state.reset(0);
+            if entry_count == 0 {
                 return panel;
             }
             if visible.is_empty() {
-                self.logs_list_state.reset(0);
                 return panel.child(empty_state::centered_panel(
                     palette,
                     EmptyArt::NoMatches,
@@ -319,79 +388,12 @@ impl Paw {
                 ));
             }
 
-            let stacked = stack_log_entry_metadata(viewport);
-            let visible_len = visible.len();
-            let oldest_first = self.log_review.order == LogOrder::OldestFirst;
-            let (total_pushed, clear_gen) = history.stats();
-            let filter_sig = {
-                use std::hash::{Hash, Hasher};
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                query.hash(&mut h);
-                (self.log_level as u8).hash(&mut h);
-                paused.hash(&mut h);
-                let opts = self.search_options(Page::Logs);
-                opts.hash(&mut h);
-                h.finish()
-            };
-
-            // Keep ListState synchronized without calling remeasure() on idle repaints
-            // (which would invalidate measured heights and break is_scrolled_to_end()).
-            let prev_len = self.logs_list_state.item_count();
-            let structure_changed = self.logs_last_order != self.log_review.order
-                || self.logs_last_stacked != stacked
-                || self.logs_last_clear_gen != clear_gen
-                || self.logs_last_filter_sig != filter_sig;
-            if structure_changed {
-                self.logs_last_order = self.log_review.order;
-                self.logs_last_stacked = stacked;
-                self.logs_last_clear_gen = clear_gen;
-                self.logs_last_filter_sig = filter_sig;
-                self.logs_last_pushed = total_pushed;
-                self.logs_list_state.reset(visible_len);
-                self.logs_list_state.set_follow_mode(if oldest_first {
-                    FollowMode::Tail
-                } else {
-                    FollowMode::Normal
-                });
-                if oldest_first {
-                    self.logs_list_state.scroll_to_end();
-                }
-            } else if total_pushed != self.logs_last_pushed || prev_len != visible_len {
-                let delta_pushed = total_pushed.saturating_sub(self.logs_last_pushed) as usize;
-                self.logs_last_pushed = total_pushed;
-                if oldest_first {
-                    let unfiltered = visible_len == entries.len();
-                    if visible_len > prev_len && (visible_len - prev_len) == delta_pushed {
-                        // Pure tail append before hitting ring capacity.
-                        self.logs_list_state
-                            .splice(prev_len..prev_len, delta_pushed);
-                    } else if unfiltered
-                        && prev_len > 0
-                        && delta_pushed > 0
-                        && delta_pushed < prev_len
-                    {
-                        // Ring buffer rolled at capacity: drop oldest front items, append newest tail.
-                        let kept_after_drop = prev_len.saturating_sub(delta_pushed);
-                        let tail_add = visible_len.saturating_sub(kept_after_drop);
-                        self.logs_list_state.splice(0..delta_pushed, 0);
-                        if tail_add > 0 {
-                            self.logs_list_state
-                                .splice(kept_after_drop..kept_after_drop, tail_add);
-                        }
-                    } else {
-                        self.logs_list_state.splice(0..prev_len, visible_len);
-                    }
-                } else {
-                    self.logs_list_state.splice(0..prev_len, visible_len);
-                }
-            }
-
             let chrome = self.chrome_palette();
             tools.body_mode = page_shell::BodyMode::FullBleed;
             let list_state_for_jump = self.logs_list_state.clone();
             if oldest_first {
                 let away_from_tail = !self.logs_list_state.is_following_tail()
-                    && self.logs_list_state.is_scrolled_to_end() == Some(false);
+                    && self.logs_list_state.is_scrolled_to_end() != Some(true);
                 if away_from_tail {
                     let label = self.locale.message(Message::LogJumpToLatest);
                     tools.scroll_top = Some(
@@ -433,7 +435,7 @@ impl Paw {
             let locale = self.locale;
             let mono_font = typography::mono_font(cx);
             let list_view = gpui_kit::list(self.logs_list_state.clone(), move |index, _, _| {
-                let Some(entry) = visible.get(index) else {
+                let Some((sequence, entry)) = visible.get(index) else {
                     return div().into_any_element();
                 };
                 let (fg, bg) = log_level_badge_colors(palette, entry.level.as_str());
@@ -497,7 +499,7 @@ impl Paw {
                         entry.message.clone(),
                         message_matches,
                     ));
-                let copy_btn = SemanticButton::new(("log-copy", index))
+                let copy_btn = SemanticButton::new(("log-copy", *sequence))
                     .accessibility_label(copy_label)
                     .flex_shrink_0()
                     .rounded_sm()
@@ -577,5 +579,98 @@ impl Paw {
             );
         }
         self.telemetry_placeholder(Message::NoRunningSession, Message::StartToViewLogs)
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
+mod tests {
+    use super::{LogOrder, update_log_rows};
+    use gpui_kit::{FollowMode, ListAlignment, ListOffset, ListState, px};
+
+    fn at(index: usize, offset: f32) -> ListOffset {
+        ListOffset {
+            item_ix: index,
+            offset_in_item: px(offset),
+        }
+    }
+
+    #[test]
+    fn log_updates_preserve_filtered_rows_and_intra_row_position_in_both_orders() {
+        for order in [LogOrder::NewestFirst, LogOrder::OldestFirst] {
+            // One expired match, two arrivals, and unmatched intervening sequence numbers.
+            let mut old = vec![101, 96, 92, 81];
+            let mut new = vec![108, 105, 101, 96, 92];
+            if order == LogOrder::OldestFirst {
+                old.reverse();
+                new.reverse();
+            }
+            let state = ListState::new(old.len(), ListAlignment::Top, px(200.));
+            let anchor = old.iter().position(|id| *id == 96).unwrap();
+            state.scroll_to(at(anchor, 7.));
+            update_log_rows(&state, &old, &new, order);
+            let top = state.logical_scroll_top();
+            assert_eq!(new[top.item_ix], 96);
+            assert_eq!(top.offset_in_item, px(7.));
+            assert_eq!(state.item_count(), new.len());
+            update_log_rows(&state, &new, &new, order);
+            assert_eq!(state.logical_scroll_top(), top);
+        }
+    }
+
+    #[test]
+    fn log_updates_follow_newest_until_reader_leaves_in_both_orders() {
+        let state = ListState::new(3, ListAlignment::Top, px(200.));
+        state.scroll_to(at(0, 0.));
+        update_log_rows(&state, &[10, 9, 8], &[11, 10, 9], LogOrder::NewestFirst);
+        assert_eq!(state.logical_scroll_top(), at(0, 0.));
+        state.scroll_to(at(0, 6.));
+        update_log_rows(&state, &[11, 10, 9], &[12, 11, 10], LogOrder::NewestFirst);
+        assert_eq!(state.logical_scroll_top(), at(1, 6.));
+
+        state.set_follow_mode(FollowMode::Tail);
+        update_log_rows(
+            &state,
+            &[10, 11, 12],
+            &[11, 12, 13, 14],
+            LogOrder::OldestFirst,
+        );
+        assert!(state.is_following_tail());
+        assert_eq!(state.logical_scroll_top(), at(4, 0.));
+        state.scroll_to(at(1, 3.));
+        update_log_rows(
+            &state,
+            &[11, 12, 13, 14],
+            &[12, 13, 14, 15],
+            LogOrder::OldestFirst,
+        );
+        assert!(!state.is_following_tail());
+        assert_eq!(state.logical_scroll_top(), at(0, 3.));
+        state.set_follow_mode(FollowMode::Tail);
+        update_log_rows(&state, &[12, 13, 14, 15], &[16, 17], LogOrder::OldestFirst);
+        assert!(state.is_following_tail());
+        assert_eq!(state.logical_scroll_top(), at(2, 0.));
+    }
+
+    #[test]
+    fn log_resume_after_complete_rollover_clamps_expired_reading_position() {
+        for order in [LogOrder::NewestFirst, LogOrder::OldestFirst] {
+            let state = ListState::new(3, ListAlignment::Top, px(200.));
+            state.scroll_to(at(1, 8.));
+            let (old, new) = match order {
+                LogOrder::NewestFirst => ([3, 2, 1], [8, 7, 6]),
+                LogOrder::OldestFirst => ([1, 2, 3], [6, 7, 8]),
+            };
+            update_log_rows(&state, &old, &new, order);
+            let expected = if order == LogOrder::OldestFirst {
+                0
+            } else {
+                new.len()
+            };
+            assert_eq!(state.logical_scroll_top(), at(expected, 0.));
+            update_log_rows(&state, &new, &[], order);
+            assert_eq!(state.item_count(), 0);
+            update_log_rows(&state, &[], &new, order);
+            assert_eq!(state.item_count(), new.len());
+        }
     }
 }

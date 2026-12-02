@@ -1928,11 +1928,15 @@ fn logs_give_wrapped_messages_the_full_narrow_row(cx: &mut TestAppContext) {
         paw.update(cx, |paw, _| {
             paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
             paw.snapshot.logs = Some(Default::default());
-            paw.log_review.toggle_pause(|| vec![LogEntry {
-                time: "12:30:45".into(),
-                level: "warn".into(),
-                message: "A synthetic diagnostic message with enough words to wrap in the log viewport. ".repeat(7),
-            }]);
+            paw.log_review.toggle_pause(|| meow_paw::app::LogSnapshot {
+                entries: vec![LogEntry {
+                    time: "12:30:45".into(),
+                    level: "warn".into(),
+                    message: "A synthetic diagnostic message with enough words to wrap in the log viewport. ".repeat(7),
+                }],
+                total_pushed: 1,
+                clear_generation: 0,
+            });
         });
         *result.borrow_mut() = Some(paw.clone());
         gpui_kit::base::Root::new(paw, window, cx)
@@ -1967,6 +1971,98 @@ fn logs_give_wrapped_messages_the_full_narrow_row(cx: &mut TestAppContext) {
         });
         window.render_frame(cx);
         assert!(window.try_find(("log-entry-message", 0usize)).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn logs_keep_reading_position_and_both_jump_buttons_rejoin_latest(cx: &mut TestAppContext) {
+    use gpui_kit::{ListOffset, px, size};
+    use meow_paw::{app::LogSnapshot, engine::controller::LogEntry};
+
+    let snapshot = |newest: u64| LogSnapshot {
+        entries: (newest - 99..=newest)
+            .rev()
+            .map(|id| LogEntry {
+                time: "12:30".into(),
+                level: if id % 2 == 0 { "info" } else { "warn" }.into(),
+                message: "A repeated message with identical text".into(),
+            })
+            .collect(),
+        total_pushed: newest,
+        clear_generation: 0,
+    };
+    cx.update(gpui_kit::init);
+    let holder = Rc::new(RefCell::new(None));
+    let result = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Logs, Locale::En),
+            false,
+            (Preferences::discover(false).0, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| {
+            paw.desktop = None;
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 7898 };
+            paw.snapshot.logs = Some(Default::default());
+            paw.log_level = super::LogLevelFilter::Warn;
+            paw.log_review.paused = Some(snapshot(100));
+        });
+        *result.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    ui.simulate_resize(size(px(1120.), px(600.)));
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        let state = paw.read(cx).logs_list_state.clone();
+        let middle = ListOffset {
+            item_ix: 16,
+            offset_in_item: px(3.),
+        };
+        state.scroll_to(middle);
+        paw.update(cx, |_, cx| cx.notify());
+        window.render_frame(cx);
+        let anchor = paw.read(cx).logs_visible_ids[state.logical_scroll_top().item_ix];
+        paw.update(cx, |paw, cx| {
+            paw.log_review.paused = Some(snapshot(104));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            paw.read(cx).logs_visible_ids[state.logical_scroll_top().item_ix],
+            anchor
+        );
+        assert_eq!(state.logical_scroll_top().offset_in_item, px(3.));
+        window.click("page-scroll-top", cx);
+        window.render_frame(cx);
+        assert_eq!(state.logical_scroll_top().item_ix, 0);
+
+        window.click("log-order", cx);
+        window.render_frame(cx);
+        assert!(state.is_following_tail());
+        state.scroll_to(middle);
+        paw.update(cx, |_, cx| cx.notify());
+        window.render_frame(cx);
+        assert!(!state.is_following_tail());
+        window.click("logs-jump-latest", cx);
+        window.render_frame(cx);
+        assert!(state.is_following_tail());
+
+        state.scroll_by(px(-10.));
+        paw.update(cx, |_, cx| cx.notify());
+        window.render_frame(cx);
+        assert!(!state.is_following_tail());
+        paw.update(cx, |paw, cx| {
+            paw.log_review.paused = Some(snapshot(106));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(state.is_following_tail());
     });
 }
 

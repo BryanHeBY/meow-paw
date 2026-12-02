@@ -448,13 +448,13 @@ impl LogOrder {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 #[derive(Default)]
 struct LogReview {
-    paused: Option<Vec<meow_paw::engine::controller::LogEntry>>,
+    paused: Option<meow_paw::app::LogSnapshot>,
     order: LogOrder,
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 impl LogReview {
-    fn toggle_pause(&mut self, live: impl FnOnce() -> Vec<meow_paw::engine::controller::LogEntry>) {
+    fn toggle_pause(&mut self, live: impl FnOnce() -> meow_paw::app::LogSnapshot) {
         if self.paused.is_some() {
             self.paused = None;
         } else {
@@ -462,10 +462,10 @@ impl LogReview {
         }
     }
 
-    fn entries(
+    fn snapshot(
         &self,
-        live: impl FnOnce() -> Vec<meow_paw::engine::controller::LogEntry>,
-    ) -> Vec<meow_paw::engine::controller::LogEntry> {
+        live: impl FnOnce() -> meow_paw::app::LogSnapshot,
+    ) -> meow_paw::app::LogSnapshot {
         self.paused.clone().unwrap_or_else(live)
     }
 
@@ -473,13 +473,19 @@ impl LogReview {
         self.paused = None;
     }
 
-    fn visible<'a>(
+    fn visible(
         &self,
-        entries: &'a [meow_paw::engine::controller::LogEntry],
-        query: &str,
+        snapshot: meow_paw::app::LogSnapshot,
+        pattern: &page_search::Pattern,
         level: LogLevelFilter,
-    ) -> Vec<&'a meow_paw::engine::controller::LogEntry> {
-        let mut visible = filter_logs(entries, query, level);
+    ) -> Vec<(u64, meow_paw::engine::controller::LogEntry)> {
+        let mut visible: Vec<_> = snapshot
+            .entries
+            .into_iter()
+            .enumerate()
+            .filter(|(_, entry)| log_entry_matches(entry, pattern, level))
+            .map(|(index, entry)| (snapshot.total_pushed.wrapping_sub(index as u64), entry))
+            .collect();
         if self.order == LogOrder::OldestFirst {
             visible.reverse();
         }
@@ -544,18 +550,26 @@ fn log_row_text(entry: &meow_paw::engine::controller::LogEntry) -> String {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn log_entry_matches(
+    entry: &meow_paw::engine::controller::LogEntry,
+    pattern: &page_search::Pattern,
+    level: LogLevelFilter,
+) -> bool {
+    level.matches(&entry.level)
+        && (matches!(pattern, page_search::Pattern::Plain(query) if query.is_empty())
+            || pattern.matches(&log_row_text(entry)))
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
 fn filter_logs<'a>(
     entries: &'a [meow_paw::engine::controller::LogEntry],
     query: &str,
     level: LogLevelFilter,
 ) -> Vec<&'a meow_paw::engine::controller::LogEntry> {
-    let query = query.trim().to_lowercase();
+    let pattern = page_search::Pattern::plain(query);
     entries
         .iter()
-        .filter(|entry| {
-            level.matches(&entry.level)
-                && (query.is_empty() || log_row_text(entry).to_lowercase().contains(&query))
-        })
+        .filter(|entry| log_entry_matches(entry, &pattern, level))
         .collect()
 }
 
@@ -826,6 +840,8 @@ pub struct Paw {
     logs_list_state: ListState,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     logs_last_order: LogOrder,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    logs_visible_ids: Vec<u64>,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     logs_last_stacked: bool,
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1522,6 +1538,8 @@ pub fn open(
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             logs_last_order: LogOrder::NewestFirst,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            logs_visible_ids: Vec::new(),
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             logs_last_stacked: false,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             logs_last_pushed: 0,
@@ -1597,7 +1615,8 @@ pub fn open(
                         } else {
                             None
                         };
-                        tray.0.set_active_mode(confirmed_mode);
+                        tray.0
+                            .publish_mode(confirmed_mode, Paw::tray_mode_receipt(&paw.snapshot));
                     }
                     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                     if paw.quit_after_stop
@@ -6942,43 +6961,49 @@ mod tests {
             level: level.into(),
             message: message.into(),
         };
-        let mut live = vec![entry("new alpha", "info"), entry("old alpha", "warn")];
+        let mut live = meow_paw::app::LogSnapshot {
+            entries: vec![entry("new alpha", "info"), entry("old alpha", "warn")],
+            total_pushed: 2,
+            clear_generation: 0,
+        };
         let mut review = LogReview::default();
+        let alpha = super::page_search::Pattern::plain("alpha");
         assert_eq!(review.order, LogOrder::NewestFirst);
         review.toggle_pause(|| live.clone());
-        live.clear();
-        assert_eq!(review.entries(|| live.clone()).len(), 2);
-        live = vec![entry("newest alpha", "warn"), entry("new alpha", "info")];
-        let frozen = review.entries(|| panic!("paused view must not read live history"));
-        assert_eq!(frozen[0].message, "new alpha");
+        live.entries.clear();
+        live.clear_generation += 1;
+        let frozen = review.snapshot(|| panic!("paused view must not read live history"));
+        assert_eq!((frozen.total_pushed, frozen.clear_generation), (2, 0));
+        let warnings = review.visible(frozen.clone(), &alpha, Level::Warn);
         assert_eq!(
-            review.visible(&frozen, "alpha", Level::Warn)[0].message,
-            "old alpha"
+            (warnings[0].0, warnings[0].1.message.as_str()),
+            (1, "old alpha")
         );
         review.order.toggle();
-        let ordered = review.visible(&frozen, "alpha", Level::All);
+        let ordered = review.visible(frozen, &alpha, Level::All);
         assert_eq!(
             ordered
                 .iter()
-                .map(|e| e.message.as_str())
+                .map(|(id, entry)| (*id, entry.message.as_str()))
                 .collect::<Vec<_>>(),
-            ["old alpha", "new alpha"]
+            [(1, "old alpha"), (2, "new alpha")]
         );
-        assert_eq!(frozen[0].message, "new alpha");
+        live.entries = vec![entry("newest alpha", "warn"), entry("new alpha", "info")];
+        live.total_pushed += 2;
         review.toggle_pause(|| panic!("resume must not capture"));
-        assert_eq!(review.entries(|| live.clone()), live);
+        assert_eq!(review.snapshot(|| live.clone()), live);
+        let ordered = review.visible(live.clone(), &alpha, Level::All);
         assert_eq!(
-            review.visible(&live, "alpha", Level::All)[0].message,
-            "new alpha"
+            (ordered[0].0, ordered[0].1.message.as_str()),
+            (3, "new alpha")
         );
         review.order.toggle();
         assert_eq!(review.order, LogOrder::NewestFirst);
 
-        review.toggle_pause(Vec::new);
-        assert!(review.paused.is_some());
-        assert!(review.entries(|| live.clone()).is_empty());
+        review.toggle_pause(Default::default);
+        assert!(review.snapshot(|| live.clone()).entries.is_empty());
         review.reset_pause();
-        assert_eq!(review.entries(|| live.clone()), live);
+        assert_eq!(review.snapshot(|| live.clone()), live);
     }
 
     #[test]
