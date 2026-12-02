@@ -16,7 +16,16 @@ fn select_option(window: &mut Window, id: &'static str, option: &str, cx: &mut A
     window.click(id, cx);
     window.simulate_next_frame(cx);
     window.render_frame(cx);
-    let pointer = window.find_by_label(option).bounds().center();
+    let pointer = window
+        .find_all_by_label(option)
+        .into_iter()
+        .find(|item| {
+            item.path()
+                .contains(&gpui_kit::ElementId::from("popup-menu"))
+        })
+        .unwrap_or_else(|| panic!("missing {option} in {id} menu"))
+        .bounds()
+        .center();
     window.pointer_down(pointer, MouseButton::Left, cx);
     window.pointer_up(pointer, MouseButton::Left, cx);
     window.render_frame(cx);
@@ -82,6 +91,18 @@ fn shell_select_and_tray_copy_use_the_same_live_port(cx: &mut TestAppContext) {
                 .as_deref(),
             Some(clip().as_str())
         );
+    });
+    ui.run_until_parked();
+    ui.update(|window, cx| {
+        paw.update(cx, |paw, cx| {
+            paw.jump_to_setting(SettingTarget::DefaultStartPage, window, cx);
+        });
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        select_option(window, "settings-start-page", "Profiles", cx);
+        let reopened = Preferences::open(file.clone()).unwrap();
+        assert_eq!(reopened.default_start_page(), Some("profiles"));
+        assert_eq!(reopened.proxy_shell(), ProxyShell::Fish);
     });
 }
 
