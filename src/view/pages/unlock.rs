@@ -3,12 +3,17 @@ use super::super::*;
 use gpui_kit::component::progress::Progress;
 use meow_paw::unlock::{
     MEDIA_SERVICES, MediaCategory, MediaResult, MediaStatus, default_media_results,
-    merge_saved_media_results, probe_service,
+    format_region_with_flag, merge_saved_media_results, probe_service,
 };
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
+
+const MEDIA_CONCURRENCY: usize = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::view) enum UnlockTab {
@@ -20,7 +25,7 @@ pub(in crate::view) enum UnlockTab {
 struct MediaJobShared {
     updates: Vec<MediaResult>,
     done: usize,
-    finished: bool,
+    active_workers: usize,
 }
 
 pub(in crate::view) struct MediaUnlockState {
@@ -30,6 +35,9 @@ pub(in crate::view) struct MediaUnlockState {
     pub(in crate::view) done: usize,
     cancel: Option<Arc<AtomicBool>>,
     shared: Option<Arc<Mutex<MediaJobShared>>>,
+    single_updates: Arc<Mutex<Vec<MediaResult>>>,
+    single_inflight: usize,
+    single_cancel: Arc<AtomicBool>,
 }
 
 impl MediaUnlockState {
@@ -41,7 +49,14 @@ impl MediaUnlockState {
             done: 0,
             cancel: None,
             shared: None,
+            single_updates: Arc::new(Mutex::new(Vec::new())),
+            single_inflight: 0,
+            single_cancel: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub(in crate::view) fn has_inflight(&self) -> bool {
+        self.running || self.single_inflight > 0
     }
 
     pub(in crate::view) fn start_batch(&mut self, port: u16, ids: Vec<&'static str>) {
@@ -54,35 +69,69 @@ impl MediaUnlockState {
                 entry.status = MediaStatus::Checking;
             }
         }
+        let workers = ids.len().min(MEDIA_CONCURRENCY);
+        let queue = Arc::new(Mutex::new(VecDeque::from(ids)));
         let cancel = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Mutex::new(MediaJobShared {
             updates: Vec::new(),
             done: 0,
-            finished: false,
+            active_workers: workers,
         }));
         self.running = true;
-        self.total = ids.len();
+        self.total = queue.lock().map(|q| q.len()).unwrap_or(0);
         self.done = 0;
         self.cancel = Some(Arc::clone(&cancel));
         self.shared = Some(Arc::clone(&shared));
 
+        for worker_idx in 0..workers {
+            let queue = Arc::clone(&queue);
+            let cancel = Arc::clone(&cancel);
+            let shared = Arc::clone(&shared);
+            let _ = std::thread::Builder::new()
+                .name(format!("paw-media-unlock-{worker_idx}"))
+                .spawn(move || {
+                    loop {
+                        if cancel.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let next = queue.lock().ok().and_then(|mut q| q.pop_front());
+                        let Some(id) = next else {
+                            break;
+                        };
+                        let result = probe_service(port, id);
+                        if let Ok(mut guard) = shared.lock()
+                            && !cancel.load(Ordering::Acquire)
+                        {
+                            guard.updates.push(result);
+                            guard.done += 1;
+                        }
+                    }
+                    if let Ok(mut guard) = shared.lock() {
+                        guard.active_workers = guard.active_workers.saturating_sub(1);
+                    }
+                });
+        }
+    }
+
+    /// Retry one service independently without cancelling or blocking other retries.
+    pub(in crate::view) fn retry_single(&mut self, port: u16, id: &'static str) {
+        if let Some(entry) = self.results.iter_mut().find(|r| r.id == id) {
+            if entry.status == MediaStatus::Checking {
+                return;
+            }
+            entry.status = MediaStatus::Checking;
+        }
+        self.single_inflight += 1;
+        let updates = Arc::clone(&self.single_updates);
+        let cancel = Arc::clone(&self.single_cancel);
         let _ = std::thread::Builder::new()
-            .name("paw-media-unlock".into())
+            .name(format!("paw-media-retry-{id}"))
             .spawn(move || {
-                for (idx, id) in ids.into_iter().enumerate() {
-                    if cancel.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let result = probe_service(port, id);
-                    if let Ok(mut guard) = shared.lock()
-                        && !cancel.load(Ordering::Acquire)
-                    {
-                        guard.updates.push(result);
-                        guard.done = idx + 1;
-                    }
-                }
-                if let Ok(mut guard) = shared.lock() {
-                    guard.finished = true;
+                let result = probe_service(port, id);
+                if !cancel.load(Ordering::Acquire)
+                    && let Ok(mut guard) = updates.lock()
+                {
+                    guard.push(result);
                 }
             });
     }
@@ -91,6 +140,10 @@ impl MediaUnlockState {
         if let Some(token) = self.cancel.take() {
             token.store(true, Ordering::Release);
         }
+        self.single_cancel.store(true, Ordering::Release);
+        self.single_cancel = Arc::new(AtomicBool::new(false));
+        self.single_updates = Arc::new(Mutex::new(Vec::new()));
+        self.single_inflight = 0;
         self.shared = None;
         self.running = false;
         for entry in &mut self.results {
@@ -109,34 +162,45 @@ impl MediaUnlockState {
 
     /// Returns `(changed, newly_finished)`.
     pub(in crate::view) fn poll(&mut self) -> (bool, bool) {
-        let Some(shared) = &self.shared else {
-            return (false, false);
-        };
-        let Ok(mut guard) = shared.lock() else {
-            return (false, false);
-        };
         let mut changed = false;
-        if !guard.updates.is_empty() {
-            for update in guard.updates.drain(..) {
+        let mut finished_any = false;
+        if let Ok(mut singles) = self.single_updates.lock()
+            && !singles.is_empty()
+        {
+            for update in singles.drain(..) {
+                self.single_inflight = self.single_inflight.saturating_sub(1);
                 if let Some(slot) = self.results.iter_mut().find(|r| r.id == update.id) {
                     *slot = update;
                 }
+                changed = true;
+                finished_any = true;
             }
-            changed = true;
         }
-        if self.done != guard.done {
-            self.done = guard.done;
-            changed = true;
+        let mut batch_finished = false;
+        if let Some(shared) = &self.shared
+            && let Ok(mut guard) = shared.lock()
+        {
+            if !guard.updates.is_empty() {
+                for update in guard.updates.drain(..) {
+                    if let Some(slot) = self.results.iter_mut().find(|r| r.id == update.id) {
+                        *slot = update;
+                    }
+                }
+                changed = true;
+            }
+            if self.done != guard.done {
+                self.done = guard.done;
+                changed = true;
+            }
+            batch_finished = guard.active_workers == 0;
         }
-        let finished = guard.finished;
-        drop(guard);
-        if finished {
+        if batch_finished {
             self.shared = None;
             self.cancel = None;
             self.running = false;
-            changed = true;
+            return (true, true);
         }
-        (changed, finished)
+        (changed, finished_any)
     }
 }
 
@@ -198,8 +262,12 @@ fn media_status_presentation(
 }
 
 impl Paw {
-    pub(in crate::view) fn unlock(&self, wide: bool, cx: &mut Context<Self>) -> Div {
-        let palette = self.content_palette();
+    pub(in crate::view) fn unlock(
+        &self,
+        viewport: Pixels,
+        tools: &mut PageTools,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let tab_bar = div()
             .flex()
             .flex_wrap()
@@ -229,29 +297,15 @@ impl Paw {
                     cx.notify();
                 })),
             );
+        tools.actions = Some(tab_bar.into_any_element());
 
-        let body = match self.unlock_tab {
-            UnlockTab::Media => self.unlock_media_panel(wide, cx),
+        match self.unlock_tab {
+            UnlockTab::Media => self.unlock_media_panel(viewport, cx),
             UnlockTab::Routes => self.unlock_routes_panel(cx),
-        };
-
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .p_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(palette.line))
-                    .bg(rgb(palette.surface))
-                    .child(tab_bar),
-            )
-            .child(body)
+        }
     }
 
-    fn unlock_media_panel(&self, wide: bool, cx: &mut Context<Self>) -> Div {
+    fn unlock_media_panel(&self, viewport: Pixels, cx: &mut Context<Self>) -> Div {
         let palette = self.content_palette();
         let (_, port) = self.state();
         let running_engine = port.is_some();
@@ -270,6 +324,11 @@ impl Paw {
             .iter()
             .filter(|r| r.status == MediaStatus::Unlocked)
             .count();
+        let any_checked = self
+            .media_unlock
+            .results
+            .iter()
+            .any(|r| r.status != MediaStatus::Pending);
 
         let toolbar = themed_card(palette)
             .flex()
@@ -389,15 +448,30 @@ impl Paw {
                         .child(Progress::new("media-unlock-progress").value(progress_pct)),
                 )
             })
-            .when(!busy && unlocked_count > 0, |card| {
-                card.child(div().text_xs().text_color(rgb(palette.good)).child(format!(
-                    "{}: {unlocked_count}/{}",
-                    self.locale.message(Message::UnlockStatusUnlocked),
-                    MEDIA_SERVICES.len()
-                )))
+            .when(!busy && any_checked, |card| {
+                card.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(if unlocked_count > 0 {
+                            palette.good
+                        } else {
+                            palette.muted
+                        }))
+                        .child(format!(
+                            "{}: {unlocked_count}/{}",
+                            self.locale.message(Message::UnlockStatusUnlocked),
+                            MEDIA_SERVICES.len()
+                        )),
+                )
             });
 
-        let cols = if wide { 3 } else { 2 };
+        let cols = if viewport >= px(980.) {
+            3
+        } else if viewport >= px(640.) {
+            2
+        } else {
+            1
+        };
         let mut grid = div().flex().flex_col().gap_2();
         let services: Vec<_> = MEDIA_SERVICES.iter().enumerate().collect();
         for chunk in services.chunks(cols) {
@@ -415,95 +489,105 @@ impl Paw {
                 let (status_label, status_fg, status_bg) =
                     media_status_presentation(self.locale, palette, status);
                 let service_id = service.id;
+                let can_retry = running_engine && status != MediaStatus::Checking;
                 let card = div()
                     .id(("media-service-card", index))
                     .min_w_0()
                     .flex_1()
                     .rounded_lg()
+                    .overflow_hidden()
                     .border_1()
                     .border_color(rgb(palette.line))
-                    .border_l_4()
-                    .border_color(rgb(status_fg))
                     .bg(rgb(palette.surface))
-                    .p_3()
                     .flex()
-                    .flex_col()
-                    .gap_2()
+                    .items_stretch()
+                    .child(div().w(px(4.)).flex_shrink_0().bg(rgb(status_fg)))
                     .child(
                         div()
+                            .min_w_0()
+                            .flex_1()
+                            .p_3()
                             .flex()
-                            .items_center()
-                            .justify_between()
+                            .flex_col()
                             .gap_2()
                             .child(
                                 div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(palette.text))
-                                    .child(service.name),
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(rgb(palette.text))
+                                            .child(service.name),
+                                    )
+                                    .child(compact_chip(
+                                        category_label(self.locale, service.category),
+                                        palette.muted,
+                                        palette.canvas,
+                                    )),
                             )
-                            .child(compact_chip(
-                                category_label(self.locale, service.category),
-                                palette.muted,
-                                palette.canvas,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1()
-                            .child(compact_chip(status_label, status_fg, status_bg))
-                            .when_some(region, |r, code| {
-                                r.child(compact_chip(
-                                    format!(
-                                        "{}: {code}",
-                                        self.locale.message(Message::UnlockRegion)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(compact_chip(status_label, status_fg, status_bg))
+                                    .when_some(region, |r, code| {
+                                        r.child(compact_chip(
+                                            format!(
+                                                "{}: {}",
+                                                self.locale.message(Message::UnlockRegion),
+                                                format_region_with_flag(&code)
+                                            ),
+                                            palette.accent,
+                                            palette.accent_fill,
+                                        ))
+                                    })
+                                    .when_some(elapsed, |r, ms| {
+                                        r.child(compact_chip(
+                                            format!("{ms} ms"),
+                                            palette.muted,
+                                            palette.canvas,
+                                        ))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xs()
+                                            .text_color(rgb(palette.muted))
+                                            .child(checked_at.unwrap_or_else(|| "—".into())),
+                                    )
+                                    .child(
+                                        semantic_secondary_button(
+                                            palette,
+                                            ("media-retry", index),
+                                            self.locale.message(Message::UnlockRetry),
+                                        )
+                                        .disabled(!can_retry)
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                if let Some(port) = this.state().1 {
+                                                    this.media_unlock
+                                                        .retry_single(port, service_id);
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        ),
                                     ),
-                                    palette.accent,
-                                    palette.accent_fill,
-                                ))
-                            })
-                            .when_some(elapsed, |r, ms| {
-                                r.child(compact_chip(
-                                    format!("{ms} ms"),
-                                    palette.muted,
-                                    palette.canvas,
-                                ))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(rgb(palette.muted))
-                                    .child(checked_at.unwrap_or_else(|| "—".into())),
-                            )
-                            .child(
-                                semantic_secondary_button(
-                                    palette,
-                                    ("media-retry", index),
-                                    self.locale.message(Message::UnlockRetry),
-                                )
-                                .disabled(!can_check)
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        if let Some(port) = this.state().1 {
-                                            this.media_unlock.start_batch(port, vec![service_id]);
-                                            cx.notify();
-                                        }
-                                    },
-                                )),
                             ),
                     );
                 row = row.child(card);
@@ -698,15 +782,14 @@ impl Paw {
                             )
                         })
                         .when_some(last_group.filter(|_| can_run), |row, group| {
+                            let label = format!(
+                                "{} ({})",
+                                self.locale.message(Message::UnlockRetest),
+                                safe_rule_set_text(&group, "")
+                            );
                             row.child(
-                                subscription_button(
-                                    "unlock-retest",
-                                    self.locale.message(Message::UnlockRetest),
-                                    false,
-                                    cx,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
+                                subscription_button("unlock-retest", label, false, cx).on_click(
+                                    cx.listener(move |this, _, _, cx| {
                                         if let Some(desktop) = &this.desktop {
                                             this.error = desktop
                                                 .run_unlock(this.snapshot.probe_epoch, &group)
@@ -719,8 +802,8 @@ impl Paw {
                                         }
                                         this.refresh();
                                         cx.notify();
-                                    },
-                                )),
+                                    }),
+                                ),
                             )
                         }),
                 )
@@ -763,10 +846,12 @@ impl Paw {
                     .child(div().flex().flex_wrap().gap_3().children(
                         ["Google", "Cloudflare"].into_iter().zip(row.checks).map(
                             |(label, status)| {
-                                let color = if matches!(status, Status::Passed { .. }) {
-                                    palette.good
-                                } else {
-                                    palette.muted
+                                let color = match status {
+                                    Status::Passed { .. } => palette.good,
+                                    Status::Failed | Status::TimedOut | Status::Http(_) => {
+                                        palette.error
+                                    }
+                                    _ => palette.muted,
                                 };
                                 div()
                                     .min_w(px(124.))

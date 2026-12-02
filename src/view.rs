@@ -1557,6 +1557,16 @@ pub fn open(
                     #[cfg(any(target_os = "linux", windows))]
                     paw.flush_group_filters(false);
                     let mut changed = paw.refresh();
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                    if paw.page == Page::Logs
+                        && paw.log_review.paused.is_none()
+                        && let Some(history) = paw.snapshot.logs.as_ref()
+                    {
+                        let (pushed, clear_gen) = history.stats();
+                        if pushed != paw.logs_last_pushed || clear_gen != paw.logs_last_clear_gen {
+                            changed = true;
+                        }
+                    }
                     let (media_changed, media_finished) = paw.media_unlock.poll();
                     if media_finished {
                         let _ = paw
@@ -1728,6 +1738,12 @@ impl Paw {
                     {
                         self.connection_detail = None;
                         self.connection_detail_return = None;
+                        if self.media_unlock.has_inflight() {
+                            self.media_unlock.cancel();
+                        }
+                        if self.snapshot.profile != snap.profile {
+                            self.last_unlock_group = None;
+                        }
                     }
                     if log_review_context_changed(&self.snapshot, &snap) {
                         self.log_review.reset_pause();
@@ -3396,7 +3412,7 @@ impl Render for Paw {
             Page::Connections => self.connections(window.viewport_size().width, &mut tools, cx),
             Page::Rules => self.rules(window.viewport_size().width, &mut tools, cx),
             Page::Logs => self.logs(window.viewport_size().width, &mut tools, cx),
-            Page::Unlock => self.unlock(window.viewport_size().width >= px(960.), cx),
+            Page::Unlock => self.unlock(window.viewport_size().width, &mut tools, cx),
             Page::Settings => {
                 tools.actions = Some(
                     page_shell::search_field("settings-search", &self.settings_query)

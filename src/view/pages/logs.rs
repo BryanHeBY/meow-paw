@@ -169,6 +169,18 @@ impl Paw {
                 }
                 cx.notify();
             }));
+            let copy_all_btn = (!visible.is_empty()).then(|| {
+                let text = visible
+                    .iter()
+                    .map(|e| format!("[{}] [{}] {}", e.time, e.level, e.message))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let locale = self.locale;
+                subscription_button("copy-all-logs", locale.message(Message::Copy), false, cx)
+                    .on_click(move |_, window, cx| {
+                        notice::copy(text.clone(), locale, Message::LogCopied, window, cx);
+                    })
+            });
             tools.actions = Some(
                 div()
                     .flex()
@@ -176,6 +188,7 @@ impl Paw {
                     .gap_2()
                     .child(pause)
                     .child(order)
+                    .children(copy_all_btn)
                     .child(clear)
                     .into_any_element(),
             );
@@ -476,19 +489,41 @@ impl Paw {
                     .on_click(move |_, window, cx| {
                         notice::copy(copy_line.clone(), locale, Message::LogCopied, window, cx);
                     });
-                div()
-                    .w_full()
-                    .flex()
-                    .items_start()
-                    .when(stacked, |row| row.flex_col().gap_1())
-                    .when(!stacked, |row| row.gap_2())
-                    .py_1()
-                    .border_b_1()
-                    .border_color(rgb(palette.line))
-                    .child(metadata)
-                    .child(message)
-                    .child(copy_btn)
-                    .into_any_element()
+                if stacked {
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(rgb(palette.line))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(metadata)
+                                .child(copy_btn),
+                        )
+                        .child(message)
+                        .into_any_element()
+                } else {
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(rgb(palette.line))
+                        .child(metadata)
+                        .child(message)
+                        .child(copy_btn)
+                        .into_any_element()
+                }
             })
             .flex_1()
             .min_h_0()

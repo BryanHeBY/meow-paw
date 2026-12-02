@@ -138,6 +138,52 @@ pub const MEDIA_SERVICES: [MediaService; 13] = [
     },
 ];
 
+pub fn region_flag_emoji(code: &str) -> Option<String> {
+    let upper = code.trim().to_ascii_uppercase();
+    let iso2: &str = match upper.as_str() {
+        "USA" => "US",
+        "JPN" => "JP",
+        "SGP" => "SG",
+        "TWN" => "TW",
+        "HKG" => "HK",
+        "MAC" => "MO",
+        "CHN" => "CN",
+        "GBR" => "GB",
+        "KOR" => "KR",
+        "DEU" => "DE",
+        "FRA" => "FR",
+        "CAN" => "CA",
+        "AUS" => "AU",
+        "NLD" => "NL",
+        "RUS" => "RU",
+        "IND" => "IN",
+        "BRA" => "BR",
+        "ITA" => "IT",
+        "ESP" => "ES",
+        "SWE" => "SE",
+        "CHE" => "CH",
+        "TUR" => "TR",
+        "MYS" => "MY",
+        "THA" => "TH",
+        "VNM" => "VN",
+        "PHL" => "PH",
+        "IDN" => "ID",
+        other if other.len() == 2 && other.chars().all(|c| c.is_ascii_uppercase()) => other,
+        _ => return None,
+    };
+    let mut bytes = iso2.bytes();
+    let a = char::from_u32(0x1F1E6 + u32::from(bytes.next()? - b'A'))?;
+    let b = char::from_u32(0x1F1E6 + u32::from(bytes.next()? - b'A'))?;
+    Some(format!("{a}{b}"))
+}
+
+pub fn format_region_with_flag(code: &str) -> String {
+    match region_flag_emoji(code) {
+        Some(flag) => format!("{flag} {code}"),
+        None => code.to_owned(),
+    }
+}
+
 pub fn default_media_results() -> Vec<MediaResult> {
     MEDIA_SERVICES
         .iter()
