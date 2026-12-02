@@ -1,7 +1,7 @@
 use super::{Page, open, settings_search::SettingTarget};
 use crate::preferences::{Preferences, ProxyShell};
 use gpui_kit::{
-    App, MouseButton, TestAppContext, Window, px, size,
+    App, ClipboardItem, MouseButton, TestAppContext, Window, px, size,
     test::{TestEventExt, TestQueryExt, TestWindowExt},
 };
 use meow_paw::{
@@ -64,33 +64,45 @@ fn shell_select_and_tray_copy_use_the_same_live_port(cx: &mut TestAppContext) {
         window.activate_window();
         window.render_frame(cx);
         let selector = window.find("proxy-env-shell").bounds();
-        let copy = window.find("copy-proxy-env").bounds();
+        let copy_button = window.find("copy-proxy-env");
+        assert_eq!(
+            copy_button.label(),
+            Some(Locale::En.message(Message::CopyProxyEnv))
+        );
+        let copy = copy_button.bounds();
         assert_eq!(selector.size.height, px(32.));
         assert_eq!(copy.size.height, selector.size.height);
         assert_eq!(copy.center().y, selector.center().y);
+        assert!(copy.left() > selector.right());
+        assert!(copy.right() <= px(520.));
+
+        let clipboard = |cx: &App| cx.read_from_clipboard().and_then(|item| item.text());
+        cx.write_to_clipboard(ClipboardItem::new_string("existing clipboard".into()));
         select_option(window, "proxy-env-shell", "Fish", cx);
+        assert_eq!(clipboard(cx).as_deref(), Some("existing clipboard"));
         assert_eq!(
             Preferences::open(file.clone()).unwrap().proxy_shell(),
             ProxyShell::Fish
         );
 
         window.click("copy-proxy-env", cx);
-        let clip = || ProxyShell::Fish.command(17893);
-        assert_eq!(
-            cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .as_deref(),
-            Some(clip().as_str())
-        );
+        let running_command = ProxyShell::Fish.command(17893);
+        assert_eq!(clipboard(cx).as_deref(), Some(running_command.as_str()));
+
+        cx.write_to_clipboard(ClipboardItem::new_string("existing clipboard".into()));
         paw.update(cx, |paw, cx| {
             paw.handle_tray_command(crate::tray::TrayCommand::CopyProxyEnv, cx)
         });
-        assert_eq!(
-            cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .as_deref(),
-            Some(clip().as_str())
-        );
+        assert_eq!(clipboard(cx).as_deref(), Some(running_command.as_str()));
+
+        paw.update(cx, |paw, cx| {
+            paw.snapshot.engine = EngineStatus::Stopped;
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click("copy-proxy-env", cx);
+        let configured_command = ProxyShell::Fish.command(18343);
+        assert_eq!(clipboard(cx).as_deref(), Some(configured_command.as_str()));
     });
     ui.run_until_parked();
     ui.update(|window, cx| {
