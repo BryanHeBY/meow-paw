@@ -54,11 +54,7 @@ impl Layout {
 }
 
 pub(super) fn surface(palette: Palette) -> Div {
-    div()
-        .rounded_lg()
-        .border_1()
-        .border_color(rgb(palette.line))
-        .bg(rgb(palette.surface))
+    card_surface(palette)
 }
 
 pub(super) fn card(
@@ -80,19 +76,21 @@ pub(super) fn card_header(
     surface(palette).id(id).child(
         div()
             .px_4()
-            .py_2()
+            .py(px(10.))
+            .border_b_1()
+            .border_color(rgb(palette.divider))
             .flex()
             .items_center()
             .gap_2()
             .child(
                 div()
-                    .size(px(28.))
-                    .rounded_md()
+                    .size(px(30.))
+                    .rounded(px(8.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .bg(rgb(palette.accent_fill))
-                    .child(line_icon(icon, palette.accent, 17.)),
+                    .child(line_icon(icon, palette.accent, 16.)),
             )
             .child(
                 typography::card_title(palette, title)
@@ -175,23 +173,27 @@ impl Paw {
                     })
                     .accessibility_label(label)
                     .disabled(receipt.is_none())
+                    .flex_1()
+                    .min_w(px(72.))
+                    .h(px(34.))
                     .flex()
                     .items_center()
-                    .gap_1()
+                    .justify_center()
+                    .gap(px(6.))
                     .rounded_md()
                     .px_3()
-                    .py_2()
                     .border_1()
                     .border_color(rgb(if selected {
                         palette.accent
                     } else {
-                        palette.line
+                        palette.divider
                     }))
                     .bg(rgb(if selected {
                         palette.accent
                     } else {
                         palette.canvas
                     }))
+                    .text_size(px(13.))
                     .text_color(rgb(if selected {
                         palette.on_accent
                     } else if receipt.is_none() {
@@ -235,11 +237,11 @@ impl Paw {
             panel.child(
                 div()
                     .px_4()
-                    .pb_3()
+                    .py_3()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .when(_compact, |body| body.pb_2().gap_1())
+                    .when(_compact, |body| body.py_2().gap_1())
                     .child(div().flex().flex_wrap().gap_2().children(choices))
                     .child(
                         div()

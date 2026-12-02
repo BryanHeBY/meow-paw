@@ -12,38 +12,62 @@ fn range_label(range: HomeTrafficRange) -> Message {
 
 fn compact_stat(
     palette: Palette,
+    icon: &'static str,
+    icon_bg: u32,
     label: &'static str,
     value: String,
     accent: u32,
     sub: Option<String>,
 ) -> Div {
     div()
-        .min_w(px(96.))
+        .min_w(px(120.))
         .flex_1()
-        .rounded_md()
+        .rounded_lg()
         .bg(rgb(palette.canvas))
         .px_3()
-        .py_2()
+        .py(px(10.))
         .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(typography::caption(palette, label))
+        .items_center()
+        .gap(px(10.))
         .child(
             div()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(accent))
-                .child(value.clone().test_text(value)),
+                .size(px(28.))
+                .rounded_full()
+                .flex_shrink_0()
+                .bg(rgb(icon_bg))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(line_icon(icon, accent, 14.)),
         )
-        .when_some(sub, |card, text| {
-            card.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(palette.muted))
-                    .truncate()
-                    .child(text),
-            )
-        })
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(typography::caption(palette, label))
+                .child(
+                    div()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::BOLD)
+                        .font_features(typography::tabular_nums())
+                        .text_color(rgb(accent))
+                        .truncate()
+                        .child(value.clone().test_text(value)),
+                )
+                .when_some(sub, |card, text| {
+                    card.child(
+                        div()
+                            .text_xs()
+                            .font_features(typography::tabular_nums())
+                            .text_color(rgb(palette.muted))
+                            .truncate()
+                            .child(text),
+                    )
+                }),
+        )
 }
 
 impl Paw {
@@ -97,7 +121,7 @@ impl Paw {
         .child(
             div()
                 .px_4()
-                .pb_3()
+                .py_3()
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -110,6 +134,8 @@ impl Paw {
                         .gap_2()
                         .child(compact_stat(
                             palette,
+                            "icons/arrow-down-left.svg",
+                            palette.accent_fill,
                             self.locale.message(Message::Download),
                             down,
                             palette.down,
@@ -117,6 +143,8 @@ impl Paw {
                         ))
                         .child(compact_stat(
                             palette,
+                            "icons/arrow-up-right.svg",
+                            palette.warn_fill,
                             self.locale.message(Message::Upload),
                             up,
                             palette.up,
@@ -124,6 +152,8 @@ impl Paw {
                         ))
                         .child(compact_stat(
                             palette,
+                            "icons/gauge.svg",
+                            palette.surface,
                             self.locale.message(Message::SessionTotal),
                             total,
                             palette.text,
@@ -131,6 +161,8 @@ impl Paw {
                         ))
                         .child(compact_stat(
                             palette,
+                            "icons/globe.svg",
+                            palette.accent_fill,
                             self.locale.message(Message::HomeActiveConnections),
                             connections_text,
                             palette.accent,
@@ -138,9 +170,11 @@ impl Paw {
                         ))
                         .child(compact_stat(
                             palette,
+                            "icons/server.svg",
+                            palette.surface,
                             self.locale.message(Message::Memory),
                             memory_text,
-                            palette.muted,
+                            palette.text,
                             None,
                         )),
                 )

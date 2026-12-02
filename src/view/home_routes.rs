@@ -284,12 +284,11 @@ fn home_delay_badge(
             palette.accent_fill,
         )),
         Some(ProxyProbeStatus::Measured(ms)) => {
-            let color = match ms {
-                1..=249 => palette.good,
-                250..=399 => palette.accent,
-                _ => palette.warn,
-            };
-            Some(compact_chip(format!("{ms} ms"), color, palette.canvas))
+            let color = proxy_feedback_color(palette, Some(ms));
+            Some(
+                compact_chip(format!("{ms} ms"), color, palette.canvas)
+                    .font_features(typography::tabular_nums()),
+            )
         }
         Some(ProxyProbeStatus::Unavailable) => Some(compact_chip(
             locale.message(Message::Unavailable),
@@ -299,12 +298,11 @@ fn home_delay_badge(
         None => {
             let (_, proxy) = resolve_leaf_node(inventory, leaf_name);
             let ms = proxy.and_then(|p| p.latest_delay_ms().map(u32::from))?;
-            let color = match ms {
-                1..=249 => palette.good,
-                250..=399 => palette.accent,
-                _ => palette.warn,
-            };
-            Some(compact_chip(format!("{ms} ms"), color, palette.canvas))
+            let color = proxy_feedback_color(palette, Some(ms));
+            Some(
+                compact_chip(format!("{ms} ms"), color, palette.canvas)
+                    .font_features(typography::tabular_nums()),
+            )
         }
     }
 }
@@ -713,11 +711,14 @@ impl Paw {
                 row = row.child(
                     SemanticButton::new("home-route-sort")
                         .accessibility_label(sort_label)
+                        .size(px(30.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .rounded_md()
-                        .p_1()
                         .border_1()
                         .border_color(rgb(palette.line))
-                        .bg(rgb(palette.canvas))
+                        .bg(rgb(palette.surface))
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgb(palette.hover)))
                         .tooltip(move |window, cx| {
@@ -738,11 +739,14 @@ impl Paw {
                         SemanticButton::new("home-route-probe")
                             .accessibility_label(probe_label)
                             .disabled(probe_busy)
+                            .size(px(30.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .rounded_md()
-                            .p_1()
                             .border_1()
                             .border_color(rgb(palette.line))
-                            .bg(rgb(palette.canvas))
+                            .bg(rgb(palette.surface))
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(palette.hover)))
                             .tooltip(move |window, cx| {
@@ -772,17 +776,13 @@ impl Paw {
             div()
                 .id("home-route-detail")
                 .test_support()
-                .mx_4()
+                .px_4()
                 .min_h(px(60.))
                 .py_3()
-                .border_t_1()
-                .border_color(rgb(palette.line))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(self.locale.message(detail)),
-                )
+                .child(typography::primary_value(
+                    palette,
+                    self.locale.message(detail),
+                ))
                 .child(
                     div()
                         .mt_1()

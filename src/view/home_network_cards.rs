@@ -164,7 +164,8 @@ impl Paw {
             }
         }));
 
-        let tiles = SITE_TARGETS.iter().enumerate().map(|(index, site)| {
+        let tile_at = |index: usize| {
+            let site = &SITE_TARGETS[index];
             let status = self.home_site_test.statuses[index];
             let (label, color) = match status {
                 SiteStatus::Idle => (
@@ -178,13 +179,7 @@ impl Paw {
                     palette.accent,
                 ),
                 SiteStatus::Reachable(ms) => {
-                    let tone = if ms < 150 {
-                        palette.good
-                    } else if ms < 400 {
-                        palette.up
-                    } else {
-                        palette.error
-                    };
+                    let tone = proxy_feedback_color(palette, Some(ms));
                     (format!("{ms} ms"), tone)
                 }
                 SiteStatus::TimedOut => (
@@ -199,18 +194,16 @@ impl Paw {
             SemanticButton::new(("home-site-tile", index))
                 .accessibility_label(format!("{}: {}", site.name, label))
                 .disabled(!can_test)
-                .min_w(px(110.))
                 .flex_1()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(palette.line))
+                .min_w_0()
+                .rounded_lg()
                 .bg(rgb(palette.canvas))
                 .px_3()
-                .py_2()
+                .py(px(10.))
                 .flex()
                 .flex_col()
                 .items_start()
-                .gap_1()
+                .gap(px(2.))
                 .focus_visible(move |s| s.border_2().border_color(rgb(palette.focus)))
                 .when(can_test, |el| {
                     el.cursor_pointer()
@@ -229,17 +222,18 @@ impl Paw {
                     div()
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(palette.text))
+                        .text_color(rgb(palette.muted))
                         .child(site.name),
                 )
                 .child(
                     div()
                         .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::BOLD)
+                        .font_features(typography::tabular_nums())
                         .text_color(rgb(color))
                         .child(label),
                 )
-        });
+        };
 
         home_dashboard::card_header(
             palette,
@@ -251,11 +245,12 @@ impl Paw {
         .child(
             div()
                 .px_4()
-                .pb_3()
+                .py_3()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().flex().flex_wrap().gap_2().children(tiles))
+                .child(div().flex().gap_2().child(tile_at(0)).child(tile_at(1)))
+                .child(div().flex().gap_2().child(tile_at(2)).child(tile_at(3)))
                 .when(port.is_none(), |body| {
                     body.child(
                         div()
@@ -460,7 +455,7 @@ impl Paw {
             self.locale.message(Message::HomeIpInfo),
             Some(detect_btn.into_any_element()),
         )
-        .child(div().px_4().pb_3().child(content))
+        .child(div().px_4().py_3().child(content))
     }
 }
 

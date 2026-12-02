@@ -264,7 +264,7 @@ impl Paw {
             div()
                 .min_w_0()
                 .px_4()
-                .pb_3()
+                .py_3()
                 .child(
                     div()
                         .flex()
@@ -274,6 +274,7 @@ impl Paw {
                             div()
                                 .min_w_0()
                                 .truncate()
+                                .text_size(px(14.))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(current_label.clone().test_text(current_label)),
                         )
@@ -316,7 +317,7 @@ impl Paw {
                                     .accessibility_label(label)
                                     .value(percent as f32)
                                     .color(rgb(bar_color))
-                                    .h(px(4.)),
+                                    .h(px(6.)),
                             ),
                     )
                 })
@@ -460,37 +461,60 @@ impl Paw {
             proxy_text.push_str(" · ");
             proxy_text.push_str(self.locale.message(error));
         }
-        let status_row = |label: &'static str, value: Div, action: Option<AnyElement>| {
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .min_h(px(32.))
-                .child(
-                    div()
-                        .w(px(112.))
-                        .flex_shrink_0()
-                        .text_sm()
-                        .text_color(rgb(palette.muted))
-                        .child(label),
-                )
-                .child(div().min_w_0().flex_1().text_sm().child(value))
-                .children(action)
-        };
+        let status_row =
+            |label: &'static str, value: Div, action: Option<AnyElement>, top_border: bool| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .min_h(px(32.))
+                    .when(top_border, |row| {
+                        row.border_t_1().border_color(rgb(palette.divider)).pt_1()
+                    })
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(rgb(palette.muted))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(value),
+                            )
+                            .children(action),
+                    )
+            };
         let network = div()
             .px_4()
-            .pb_3()
+            .py_3()
             .flex()
             .flex_col()
+            .gap_1()
             .child(status_row(
                 self.locale.message(Message::LocalListener),
-                div().child(address.clone().test_text(address)),
+                div()
+                    .font_features(typography::tabular_nums())
+                    .child(address.clone().test_text(address)),
                 copy,
+                false,
             ))
             .child(status_row(
                 self.locale.message(Message::SystemProxy),
                 div().child(proxy_text),
                 proxy_action,
+                true,
             ));
         #[cfg(any(
             target_os = "linux",

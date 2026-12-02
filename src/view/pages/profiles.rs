@@ -492,6 +492,11 @@ impl Paw {
             } else {
                 gpui_kit::accesskit::Toggled::False
             })
+            .h(px(30.))
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_center()
             .rounded_md()
             .border_1()
             .border_color(rgb(if use_proxy {
@@ -504,14 +509,12 @@ impl Paw {
             } else {
                 chrome.surface
             }))
-            .px_2()
-            .py_1()
-            .text_xs()
+            .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgb(if use_proxy {
                 chrome.accent
             } else {
-                chrome.muted
+                chrome.text
             }))
             .cursor_pointer()
             .hover(move |s| s.bg(rgb(chrome.hover)))
@@ -526,6 +529,11 @@ impl Paw {
             Message::ProfileSelectMode
         });
         let select_toggle = themed_secondary_button(chrome, "profiles-select-mode", select_label)
+            .when(self.profile_select_mode, |btn| {
+                btn.border_color(rgb(chrome.accent))
+                    .bg(rgb(chrome.accent_fill))
+                    .text_color(rgb(chrome.accent))
+            })
             .on_click(cx.listener(|paw, _, _, cx| {
                 paw.profile_select_mode = !paw.profile_select_mode;
                 if !paw.profile_select_mode {
@@ -540,6 +548,10 @@ impl Paw {
                 let locale = self.locale;
                 Button::new("profiles-enhance-menu")
                     .small()
+                    .h(px(30.))
+                    .px_3()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
                     .accessibility_label(locale.message(Message::ProfileEnhanceTools))
                     .label(format!(
                         "{} ▾",
@@ -705,7 +717,7 @@ impl Paw {
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                             )
                             .child(
-                                semantic_secondary_button(
+                                danger_button(
                                     palette,
                                     "profiles-batch-delete-confirm",
                                     locale.message(Message::ConfirmRemoveSubscription),
@@ -910,11 +922,12 @@ impl Paw {
         }
         if profile_list_state(ordered_paths.len(), 0) == ProfileListState::Empty {
             page = page.child(div().id("profiles-empty").test_support().child(
-                empty_state::themed_panel(
+                empty_state::centered_panel(
                     palette,
                     EmptyArt::MissingConfig,
                     self.locale.message(Message::NoLocalProfiles),
                     self.locale.message(Message::ImportYamlDetail),
+                    None,
                 ),
             ));
         } else {
@@ -1135,9 +1148,14 @@ impl Paw {
                             div()
                                 .min_w_0()
                                 .flex_1()
-                                .text_size(px(18.))
-                                .line_height(px(26.))
-                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(px(15.))
+                                .line_height(px(22.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(if confirmed_active {
+                                    palette.accent
+                                } else {
+                                    palette.text
+                                }))
                                 .truncate()
                                 .child(SharedString::from(name.clone()).test_text(name.clone())),
                         )
@@ -1220,15 +1238,22 @@ impl Paw {
                             let label = self.locale.subscription_usage(
                                 &bytes(usage.used_bytes), &bytes(usage.total_bytes),
                             );
-                            let percent = 100.0 * usage.used_bytes as f64 / usage.total_bytes as f64;
+                            let percent = (100.0 * usage.used_bytes as f64 / usage.total_bytes as f64).clamp(0.0, 100.0);
+                            let bar_color = if percent >= 95.0 {
+                                palette.error
+                            } else if percent >= 80.0 {
+                                palette.warn
+                            } else {
+                                palette.accent
+                            };
                             card.child(profiles_layout::metadata_row(
                                 palette, "icons/cloud-download.svg", label.clone(),
                             )).child(
                                 gpui_kit::component::progress::Progress::new(action_id("profile-usage"))
                                     .accessibility_label(label)
                                     .value(percent as f32)
-                                    .color(rgb(palette.accent))
-                                    .h(px(4.))
+                                    .color(rgb(bar_color))
+                                    .h(px(6.))
                             )
                         })
                         .when_some(user_info.and_then(|info| info.expires_unix).and_then(provider_date), |card, date| {

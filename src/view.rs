@@ -4587,7 +4587,7 @@ fn proxy_tool_button(
     SemanticButton::new(SharedString::from(id))
         .accessibility_label(label.to_owned())
         .styles(|styles| styles.disabled(|state| state.opacity(0.38)))
-        .size(px(26.))
+        .size(px(28.))
         .rounded_md()
         .border_1()
         .border_color(rgb(if active {
@@ -4604,12 +4604,16 @@ fn proxy_tool_button(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(move |style| style.bg(rgb(palette.accent_fill)))
-        .focus_visible(move |style| style.border_color(rgb(palette.accent)))
+        .hover(move |style| style.bg(rgb(palette.hover)))
+        .focus_visible(move |style| style.border_color(rgb(palette.focus)))
         .child(line_icon(
             icon,
-            if active { palette.accent } else { palette.text },
-            16.,
+            if active {
+                palette.accent
+            } else {
+                palette.muted
+            },
+            15.,
         ))
 }
 
@@ -4687,10 +4691,10 @@ fn route_type_badge(palette: Palette, kind: &str) -> Div {
             .min_w_0()
             .truncate()
             .rounded_sm()
-            .border_1()
-            .border_color(rgb(palette.line))
-            .px_1()
-            .text_size(px(10.))
+            .bg(rgb(palette.canvas))
+            .px(px(5.))
+            .py(px(1.))
+            .text_size(px(10.5))
             .line_height(px(14.))
             .text_color(rgb(palette.muted))
             .child(kind.to_owned()),
@@ -4843,7 +4847,8 @@ fn proxy_feedback_color(palette: Palette, measured_ms: Option<u32>) -> u32 {
     match measured_ms {
         Some(1..=249) => palette.good,
         Some(250..=399) => palette.accent,
-        Some(400..) => palette.warn,
+        Some(400..=799) => palette.warn,
+        Some(800..) => palette.error,
         None | Some(0) => palette.muted,
     }
 }

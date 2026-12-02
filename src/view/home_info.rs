@@ -79,32 +79,38 @@ impl Render for HomeCardsDialog {
             .test_support()
             .flex()
             .flex_col()
-            .gap_2()
-            .children(items.into_iter().map(|(id, label, checked, setter)| {
-                let owner = owner.clone();
-                let title = locale.message(label);
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(rgb(palette.line))
-                    .child(div().text_sm().text_color(rgb(palette.text)).child(title))
-                    .child(
-                        Switch::new(id)
-                            .accessibility_label(title)
-                            .checked(checked)
-                            .on_click(move |checked, window, cx| {
-                                owner.update(cx, |paw, cx| {
-                                    let mut next = paw.preferences.home_cards();
-                                    setter(&mut next, *checked);
-                                    paw.save_home_cards(next, window, cx);
-                                });
-                            }),
-                    )
-            }))
+            .children(
+                items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, (id, label, checked, setter))| {
+                        let owner = owner.clone();
+                        let title = locale.message(label);
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .min_h(px(38.))
+                            .py_2()
+                            .when(idx > 0, |row| {
+                                row.border_t_1().border_color(rgb(palette.divider))
+                            })
+                            .child(div().text_sm().text_color(rgb(palette.text)).child(title))
+                            .child(
+                                Switch::new(id)
+                                    .accessibility_label(title)
+                                    .checked(checked)
+                                    .on_click(move |checked, window, cx| {
+                                        owner.update(cx, |paw, cx| {
+                                            let mut next = paw.preferences.home_cards();
+                                            setter(&mut next, *checked);
+                                            paw.save_home_cards(next, window, cx);
+                                        });
+                                    }),
+                            )
+                    }),
+            )
     }
 }
 
@@ -126,15 +132,29 @@ fn os_summary() -> String {
 }
 
 fn info_row(palette: Palette, label: &'static str, value: impl Into<SharedString>) -> Div {
+    info_row_with_border(palette, label, value, true)
+}
+
+fn info_row_first(palette: Palette, label: &'static str, value: impl Into<SharedString>) -> Div {
+    info_row_with_border(palette, label, value, false)
+}
+
+fn info_row_with_border(
+    palette: Palette,
+    label: &'static str,
+    value: impl Into<SharedString>,
+    top_border: bool,
+) -> Div {
     let value = value.into();
     div()
         .flex()
         .items_center()
         .justify_between()
         .gap_3()
-        .min_h(px(28.))
-        .border_t_1()
-        .border_color(rgb(palette.line))
+        .min_h(px(30.))
+        .when(top_border, |row| {
+            row.border_t_1().border_color(rgb(palette.divider))
+        })
         .py_1()
         .child(div().text_xs().text_color(rgb(palette.muted)).child(label))
         .child(
@@ -143,6 +163,7 @@ fn info_row(palette: Palette, label: &'static str, value: impl Into<SharedString
                 .truncate()
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
+                .font_features(typography::tabular_nums())
                 .text_color(rgb(palette.text))
                 .child(value.clone().test_text(value)),
         )
@@ -334,10 +355,10 @@ impl Paw {
         .child(
             div()
                 .px_4()
-                .pb_3()
+                .py_2()
                 .flex()
                 .flex_col()
-                .child(info_row(
+                .child(info_row_first(
                     palette,
                     self.locale.message(Message::HomeCoreVersion),
                     version,
@@ -389,10 +410,10 @@ impl Paw {
         .child(
             div()
                 .px_4()
-                .pb_3()
+                .py_2()
                 .flex()
                 .flex_col()
-                .child(info_row(
+                .child(info_row_first(
                     palette,
                     self.locale.message(Message::HomeOperatingSystem),
                     os_summary(),

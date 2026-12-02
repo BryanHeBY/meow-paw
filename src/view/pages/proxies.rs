@@ -890,6 +890,7 @@ impl Paw {
                                                                 .truncate()
                                                                 .text_xs()
                                                                 .font_weight(FontWeight::MEDIUM)
+                                                                .font_features(typography::tabular_nums())
                                                                 .text_color(rgb(proxy_feedback_color(palette, measured_ms)))
                                                                 .child(text),
                                                         )
@@ -902,16 +903,16 @@ impl Paw {
                                                     .w_full()
                                                     .h(px(if compact_single { 40. } else { 56. }))
                                                     .min_w_0()
-                                                    .rounded_md()
+                                                    .rounded(px(8.))
                                                     .overflow_hidden()
                                                     .flex()
                                                     .items_center()
                                                     .border_1()
-                                                    .border_l(px(3.))
+                                                    .when(selected, |card| card.border_l(px(3.)))
                                                     .border_color(rgb(if selected {
                                                         palette.accent
                                                     } else {
-                                                        palette.line
+                                                        palette.divider
                                                     }))
                                                     .bg(rgb(if selected {
                                                         palette.accent_fill
@@ -937,20 +938,17 @@ impl Paw {
                                                             .styles(|styles| styles.disabled(|state| state.opacity(0.38)))
                                                             .size(px(26.))
                                                             .rounded_md()
-                                                            .border_1()
-                                                            .border_color(rgb(palette.line))
-                                                            .bg(rgb(palette.surface))
                                                             .flex()
                                                             .items_center()
                                                             .justify_center()
                                                             .cursor_pointer()
                                                             .hover(move |s| s.bg(rgb(palette.hover)))
-                                                            .focus_visible(move |s| s.border_color(rgb(palette.focus)))
+                                                            .focus_visible(move |s| s.border_1().border_color(rgb(palette.focus)))
                                                             .tooltip(move |window, cx| {
                                                                 gpui_kit::component::tooltip::Tooltip::new(probe_tip.clone())
                                                                     .build(window, cx)
                                                             })
-                                                            .child(line_icon("icons/gauge.svg", palette.accent, 14.))
+                                                            .child(line_icon("icons/gauge.svg", palette.muted, 14.))
                                                             .disabled(probe_busy)
                                                             .on_click(cx.listener(
                                                                 move |paw, _, _, cx| {
@@ -1233,7 +1231,7 @@ impl Paw {
                 }))
                 .into_any_element()
             };
-            return empty_state::themed_panel_with_action(
+            return empty_state::centered_panel(
                 palette,
                 if title == Message::ProxyRoutesWaiting {
                     EmptyArt::Waiting
@@ -1245,7 +1243,7 @@ impl Paw {
                 Some(action),
             );
         }
-        empty_state::themed_panel_with_action(
+        empty_state::centered_panel(
             palette,
             EmptyArt::NoRoutes,
             self.locale.message(Message::NoProxyGroups),
