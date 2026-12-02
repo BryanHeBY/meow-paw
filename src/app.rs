@@ -445,16 +445,11 @@ impl GroupProbeResults {
 
     /// Only one target may be in flight; completed entries cannot be restarted.
     pub fn begin(&mut self, index: usize) -> bool {
-        self.begin_bounded(index, 1)
-    }
-
-    pub(crate) fn begin_bounded(&mut self, index: usize, limit: usize) -> bool {
-        let running = self
+        if self
             .rows
             .iter()
-            .filter(|(_, status)| *status == Some(ProxyProbeStatus::Running))
-            .count();
-        if running >= limit {
+            .any(|(_, status)| *status == Some(ProxyProbeStatus::Running))
+        {
             return false;
         }
         let Some((_, status @ None)) = self.rows.get_mut(index) else {
@@ -2460,7 +2455,8 @@ fn run(
 
         // The lock is held through the dispatch decision and thread creation. URL,
         // mode and session invalidation use the same lock and prevent later dispatches.
-        const GROUP_PROBE_CONCURRENCY: usize = 4;
+        // Keep one controller delay request in flight at a time per contract.
+        const GROUP_PROBE_CONCURRENCY: usize = 1;
         if let Some(active) = &session
             && probe_inflight < GROUP_PROBE_CONCURRENCY
             && !cancelled()
@@ -2492,7 +2488,7 @@ fn run(
                 let g = s.group_probe.as_mut().unwrap();
                 let (epoch, run_id, url) =
                     (g.results.epoch, g.results.run_id, g.results.url.clone());
-                if !g.results.begin_bounded(index, GROUP_PROBE_CONCURRENCY) {
+                if !g.results.begin(index) {
                     break;
                 }
                 let controller = active.controller.clone();
