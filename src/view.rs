@@ -3404,7 +3404,6 @@ impl Render for ProviderPanel {
             .max_h(window.viewport_size().height * 0.6)
             .overflow_y_scroll()
             .child(content)
-        let pane_width = window.viewport_size().width - sidebar.width();
     }
 }
 
@@ -3427,13 +3426,14 @@ impl Render for Paw {
         };
         // The Proxies jump rail has its own width requirement, independent of labels.
         let compact_proxy_layout = window.viewport_size().width < px(820.);
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         if self.page != Page::Proxies {
             self.locate_route = None;
         }
         let mut proxy_navigator = None;
         let mut proxy_header_tools = None;
         let mut tools = PageTools::default();
+        let pane_width = window.viewport_size().width - sidebar.width();
         let body = match self.page {
             Page::Overview => self.overview(
                 home_dashboard::Layout::from_viewport(window.viewport_size().width, sidebar),

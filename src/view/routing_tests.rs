@@ -2086,7 +2086,7 @@ fn logs_severity_and_search_share_a_responsive_filter_row(cx: &mut TestAppContex
         gpui_kit::base::Root::new(paw, window, cx)
     });
     let paw = holder.borrow_mut().take().unwrap();
-    for width in [1120., 760.] {
+    for width in [1120., 760., 640.] {
         ui.simulate_resize(size(px(width), px(738.)));
         ui.update(|window, cx| {
             window.activate_window();
@@ -2349,14 +2349,19 @@ fn rule_controls_share_one_responsive_toolbar_and_preserve_filter_focus(cx: &mut
             window.click("rule-providers", cx);
             window.render_frame(cx);
             assert!(window.find("rule-providers-dialog").visible());
-            assert!(!paw.read(cx).rule_sets_open);
             assert!(window.find("read-rule-sets").visible());
             assert!(paw.read(cx).rule_sets_open);
             window.press("escape", cx);
             window.simulate_next_frame(cx);
             window.render_frame(cx);
+            assert!(!paw.read(cx).rule_sets_open);
             assert_eq!(input.read(cx).value().as_ref(), "missing");
             assert!(window.try_find("rules-payload-search").is_some());
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        });
+    }
+}
+
 #[gpui_kit::test]
 fn unlock_actions_and_descriptions_fit_within_the_narrow_content_area(cx: &mut TestAppContext) {
     use gpui_kit::{px, size};
@@ -2390,11 +2395,6 @@ fn unlock_actions_and_descriptions_fit_within_the_narrow_content_area(cx: &mut T
             let routes = window.find("unlock-routes-description").bounds();
             assert!(routes.origin.x + routes.size.width <= px(width));
             window.click("unlock-tab-media", cx);
-        });
-    }
-}
-
-            input.update(cx, |input, cx| input.set_value("", window, cx));
         });
     }
 }
