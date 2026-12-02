@@ -1,7 +1,25 @@
 use super::*;
 use meow_paw::app::{ProxyProbeSource, ProxyProbeStatus};
 
-pub(super) const HEIGHT: f32 = 56.;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Layout {
+    List,
+    Grid,
+}
+
+impl Layout {
+    pub(super) fn for_columns(columns: usize) -> Self {
+        if columns == 1 { Self::List } else { Self::Grid }
+    }
+
+    pub(super) fn height(self) -> f32 {
+        match self {
+            Self::List => 40.,
+            Self::Grid => 56.,
+        }
+    }
+}
+
 const ROW_PAD: f32 = 15.;
 const METRIC_PAD: f32 = 12.;
 const METRIC_WIDTH: f32 = 64.;
@@ -59,6 +77,7 @@ impl Metric {
 }
 
 pub(super) struct Card<'a> {
+    pub layout: Layout,
     pub group: &'a str,
     pub index: usize,
     pub name: &'a str,
@@ -115,7 +134,10 @@ impl Card<'_> {
             .id(self.id("proxy-badges"))
             .test_support()
             .flex()
-            .w_full()
+            .map(|row| match self.layout {
+                Layout::List => row.max_w(relative(0.50)).flex_shrink_0(),
+                Layout::Grid => row.w_full(),
+            })
             .min_w_0()
             .items_center()
             .gap(px(4.))
@@ -195,10 +217,10 @@ impl Card<'_> {
             .pl(px(ROW_PAD))
             .pr(px(4.))
             .flex()
-            .flex_col()
-            .justify_center()
-            .items_start()
-            .gap(px(3.))
+            .map(|button| match self.layout {
+                Layout::List => button.items_center().justify_start().gap_2(),
+                Layout::Grid => button.flex_col().justify_center().items_start().gap(px(3.)),
+            })
             .focus_visible(move |s| s.border_1().border_color(rgb(palette.focus)))
             .when(self.selectable, |button| {
                 button
@@ -209,7 +231,7 @@ impl Card<'_> {
             .child(
                 div()
                     .flex()
-                    .w_full()
+                    .when(self.layout == Layout::Grid, |row| row.w_full())
                     .min_w_0()
                     .items_center()
                     .gap_1()
@@ -255,7 +277,7 @@ impl Card<'_> {
             .relative()
             .w_full()
             .min_w_0()
-            .h(px(HEIGHT))
+            .h(px(self.layout.height()))
             .bg(rgb(palette.surface))
             .rounded(px(6.))
             .overflow_hidden()
@@ -353,6 +375,7 @@ mod tests {
                     states.into_iter().enumerate().map(|(index, metric)| {
                         let calls = self.1.clone();
                         Card {
+                            layout: super::Layout::Grid,
                             group: "sample",
                             index,
                             name: "Route",

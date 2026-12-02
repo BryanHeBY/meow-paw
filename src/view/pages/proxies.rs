@@ -198,6 +198,8 @@ impl Paw {
                 .proxy_columns()
                 .map(usize::from)
                 .unwrap_or_else(|| route_columns(window.viewport_size().width));
+            let layout = tile::Layout::for_columns(columns);
+            let row_h = layout.height() + 8.;
             use meow_paw::app::{ProxyProbeStatus, ProxyProbeTarget, parse_probe_url};
             let default_probe_url = self.probe_url.read(cx).value();
             let ownership_available =
@@ -295,7 +297,6 @@ impl Paw {
                         .as_deref()
                         .filter(|selected| members.iter().any(|(_, member)| member == selected));
                     let geometry = self.proxy_layouts.borrow().get(name).cloned().unwrap_or_default();
-                    let row_h = tile::HEIGHT + 8.;
                     let row_count = members.len().div_ceil(columns);
                     let grid_top = geometry.grid.map_or(0., |(top, _)| top);
                     let visible_rows = visible_grid_rows(row_count, row_h, scroll_top_px - grid_top, viewport_height);
@@ -680,7 +681,7 @@ impl Paw {
                                                     }
                                                 ));
                                                 let card = tile::Card {
-                                                    group: name, index, name: member, caption, selected, fixed: is_fixed, details, hide_details,
+                                                    layout, group: name, index, name: member, caption, selected, fixed: is_fixed, details, hide_details,
                                                     metric, source: probe_source, selectable: mutable, probe_busy,
                                                     sorted_by_group: order == ProxyOrder::Delay && comparison_receipt.is_some_and(|g| !g.active && !g.interrupted),
                                                 };

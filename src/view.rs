@@ -4393,7 +4393,7 @@ fn route_columns(width: Pixels) -> usize {
         4
     } else if width > px(1024.) {
         3
-    } else if width >= px(760.) {
+    } else if width >= px(600.) {
         2
     } else {
         1
@@ -6226,9 +6226,10 @@ mod tests {
     #[cfg(any(target_os = "linux", windows))]
     fn route_grid_adapts_at_desktop_breakpoints() {
         for (width, columns) in [
+            (520., 1),
             (599., 1),
-            (640., 1),
-            (759., 1),
+            (600., 2),
+            (640., 2),
             (760., 2),
             (1024., 2),
             (1025., 3),

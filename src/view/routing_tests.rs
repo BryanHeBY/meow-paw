@@ -664,6 +664,8 @@ fn proxy_cards_keep_equal_tracks_and_expose_selected_protocol(cx: &mut TestAppCo
     use meow_paw::engine::controller::{Inventory, Node, Origin, Proxy};
     cx.update(gpui_kit::init);
     for locale in [Locale::En, Locale::ZhCn] {
+        let holder = Rc::new(RefCell::new(None));
+        let created = holder.clone();
         let (_, ui) = cx.add_window_view(move |window, cx| {
             let paw = open(
                 None,
@@ -712,12 +714,25 @@ fn proxy_cards_keep_equal_tracks_and_expose_selected_protocol(cx: &mut TestAppCo
                     ..Inventory::default()
                 }));
             });
+            *created.borrow_mut() = Some(paw.clone());
             gpui_kit::base::Root::new(paw, window, cx)
         });
+        let paw = holder.borrow_mut().take().unwrap();
         let px = gpui_kit::px;
-        for (width, columns) in [(1120., 3), (760., 2), (640., 1), (520., 1)] {
+        for (width, preferred, columns) in [
+            (1120., None, 3),
+            (760., None, 2),
+            (640., None, 2),
+            (520., None, 1),
+            (520., Some(2), 2),
+            (1120., Some(1), 1),
+        ] {
             ui.simulate_resize(gpui_kit::size(px(width), px(738.)));
             ui.update(|window, cx| {
+                paw.update(cx, |paw, cx| {
+                    paw.preferences.set_proxy_columns(preferred).unwrap();
+                    cx.notify();
+                });
                 window.render_frame(cx);
                 let first = window.find("proxy:Fixture:0");
                 assert_eq!(first.checked(), Some(true));
@@ -740,10 +755,22 @@ fn proxy_cards_keep_equal_tracks_and_expose_selected_protocol(cx: &mut TestAppCo
                 let badges = window.find("proxy-badges:Fixture:0").bounds();
                 let kind = window.find("proxy-badge-0:Fixture:0").bounds();
                 let udp = window.find("proxy-badge-1:Fixture:0").bounds();
-                assert_eq!(tile.size.height, px(56.));
+                let height = px(if columns == 1 { 40. } else { 56. });
+                assert_eq!(tile.size.height, height);
                 assert_eq!(title.left(), tile.left() + px(15.));
-                assert_eq!(title.bottom() + px(3.), badges.top());
-                assert_eq!(kind.left(), title.left());
+                if columns == 1 {
+                    assert_eq!(title.right() + px(8.), kind.left());
+                    assert!((kind.center().y - title.center().y).abs() <= px(1.));
+                    let long_name = window.find("proxy-name:Fixture:1").bounds();
+                    let long_badge = window.find("proxy-badge-0:Fixture:1").bounds();
+                    let last_badge = window.find("proxy-badge-1:Fixture:1").bounds();
+                    assert!(long_name.size.width >= px(185.));
+                    assert!(long_name.right() + px(8.) <= long_badge.left());
+                    assert!(last_badge.right() <= window.find("probe:Fixture:1").bounds().left());
+                } else {
+                    assert_eq!(title.bottom() + px(3.), badges.top());
+                    assert_eq!(kind.left(), title.left());
+                }
                 assert_eq!(kind.size.height, px(17.));
                 assert_eq!(udp.top(), kind.top());
                 assert_eq!(udp.left(), kind.right() + px(4.));
@@ -779,7 +806,13 @@ fn proxy_cards_keep_equal_tracks_and_expose_selected_protocol(cx: &mut TestAppCo
                         "width {width}, card {index}: {next:?} versus {first_bounds:?}",
                     );
                 }
-                assert!(tail.origin.y > first_bounds.origin.y);
+                let next_row = window
+                    .find(gpui_kit::SharedString::from(format!(
+                        "proxy-tile:Fixture:{columns}"
+                    )))
+                    .bounds();
+                assert_eq!(next_row.top(), tile.top() + height + px(8.));
+                assert_eq!(next_row.left(), tile.left());
                 let expected_x = window
                     .find(gpui_kit::SharedString::from(format!(
                         "proxy:Fixture:{}",
@@ -951,8 +984,9 @@ fn locating_the_selected_route_expands_its_group_and_scrolls(cx: &mut TestAppCon
             window,
             cx,
         );
-        let mut all: Vec<_> = (0..60).map(|i| format!("Node {i:02}")).collect();
-        all.extend(["当前节点".into(), "当前节点".into()]);
+        let mut all = vec!["当前节点".to_owned()];
+        all.extend((0..60).map(|i| format!("Node {i:02}")));
+        all.push("当前节点".into());
         let first = Proxy {
             kind: "Selector".into(),
             now: Some("当前节点".into()),
@@ -974,38 +1008,46 @@ fn locating_the_selected_route_expands_its_group_and_scrolls(cx: &mut TestAppCon
         gpui_kit::base::Root::new(paw, window, cx)
     });
     let paw = holder.borrow_mut().take().unwrap();
-    ui.simulate_resize(gpui_kit::size(gpui_kit::px(1120.), gpui_kit::px(540.)));
-    ui.update(|window, cx| {
-        window.activate_window();
-        window.render_frame(cx);
-        let locator = window.find("locate:Group A");
-        assert_eq!(locator.role(), Some(gpui_kit::Role::Button));
-        assert!(locator.label().unwrap().contains("当前节点"));
-        let starting = paw.read(cx).proxy_group_scroll.offset().y;
-        window.click("locate:Group A", cx);
-        window.render_frame(cx);
-        window.simulate_next_frame(cx);
-        window.render_frame(cx);
-        let paw = paw.read(cx);
-        assert!(paw.expanded_groups.contains("Group A"));
-        assert!(!paw.expanded_groups.contains("Group B"));
-        let scrolled = paw.proxy_group_scroll.offset().y;
-        assert!(window.try_find("proxy:Group A:0").is_none());
-        assert!(window.try_find("proxy-sticky-group-bar").is_some());
-        assert_eq!(window.find("group-compare:Group A").role(), Some(gpui_kit::Role::Button));
-        let selected = window.find("proxy:Group A:60");
-        let center = selected.bounds().center();
-        assert_eq!(selected.checked(), Some(true));
-        assert!(
-            scrolled < starting && center.y > gpui_kit::px(65.)
-                && center.y < window.viewport_size().height,
-            "the selected deep candidate must scroll into the visible pane: {starting:?} → {scrolled:?}, target {center:?}",
-        );
-        assert!(
-            paw.locate_route.is_none(),
-            "scroll must not repeat on refresh"
-        );
-    });
+    for width in [1120., 640., 520.] {
+        ui.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(540.)));
+        ui.update(|window, cx| {
+            paw.update(cx, |paw, cx| {
+                paw.expanded_groups.clear();
+                paw.proxy_group_scroll.set_offset(Default::default());
+                paw.proxy_order.insert("Group A".into(), super::ProxyOrder::Name);
+                cx.notify();
+            });
+            window.activate_window();
+            window.render_frame(cx);
+            let locator = window.find("locate:Group A");
+            assert_eq!(locator.role(), Some(gpui_kit::Role::Button));
+            assert!(locator.label().unwrap().contains("当前节点"));
+            let starting = paw.read(cx).proxy_group_scroll.offset().y;
+            window.click("locate:Group A", cx);
+            window.render_frame(cx);
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+            let paw = paw.read(cx);
+            assert!(paw.expanded_groups.contains("Group A"));
+            assert!(!paw.expanded_groups.contains("Group B"));
+            let scrolled = paw.proxy_group_scroll.offset().y;
+            assert!(window.try_find("proxy:Group A:1").is_none());
+            assert!(window.try_find("proxy-sticky-group-bar").is_some());
+            assert_eq!(window.find("group-compare:Group A").role(), Some(gpui_kit::Role::Button));
+            let selected = window.find("proxy:Group A:0");
+            let center = selected.bounds().center();
+            assert_eq!(selected.checked(), Some(true));
+            assert!(
+                scrolled < starting && center.y > gpui_kit::px(65.)
+                    && center.y < window.viewport_size().height,
+                "the selected deep candidate must scroll into the visible pane: {starting:?} → {scrolled:?}, target {center:?}",
+            );
+            assert!(
+                paw.locate_route.is_none(),
+                "scroll must not repeat on refresh"
+            );
+        });
+    }
 }
 
 #[gpui_kit::test]
