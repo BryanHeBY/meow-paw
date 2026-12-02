@@ -491,6 +491,7 @@ impl Paw {
                     let view = cx.weak_entity();
                     let group_btn = Button::new("home-route-group-select")
                         .small()
+                        .h(controls::HEIGHT)
                         .accessibility_label(self.locale.message(Message::HomeSelectGroup))
                         .min_w_0()
                         .w_full()
@@ -562,6 +563,7 @@ impl Paw {
                     let view = cx.weak_entity();
                     let node_btn = Button::new("home-route-node-select")
                         .small()
+                        .h(controls::HEIGHT)
                         .accessibility_label(self.locale.message(Message::HomeSelectNode))
                         .min_w_0()
                         .w_full()
@@ -660,35 +662,29 @@ impl Paw {
                             ))
                         });
 
-                    preview = div().min_w_0().child(
+                    preview = div()
+                        .min_w_0()
+                        .rounded_md()
+                        .bg(rgb(palette.accent_fill))
+                        .px_3()
+                        .py_2()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(typography::primary_value(palette, leaf_name.to_owned()).truncate())
+                        .child(badges);
+                    controls = Some(
                         div()
                             .min_w_0()
-                            .rounded_md()
-                            .bg(rgb(palette.accent_fill))
-                            .px_3()
-                            .py_2()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(leaf_name.to_owned()),
-                            )
-                            .child(badges),
-                    );
-                    controls = Some(
-                        div().min_w_0().mt_2().flex().flex_col().gap_1().child(
-                            div()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(group_btn)
-                                .child(node_btn)
-                                .children(unpin_btn),
-                        ),
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(group_btn)
+                            .child(node_btn)
+                            .children(unpin_btn),
                     );
                 } else {
-                    controls = Some(div().mt_1().child(badges));
+                    controls = Some(badges);
                 }
             }
 
@@ -801,17 +797,11 @@ impl Paw {
                 .px_4()
                 .min_h(px(60.))
                 .py_3()
-                .child(typography::primary_value(
-                    palette,
-                    self.locale.message(detail),
-                ))
-                .child(
-                    div()
-                        .mt_1()
-                        .text_xs()
-                        .text_color(rgb(palette.muted))
-                        .child(preview),
-                )
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(typography::caption(palette, self.locale.message(detail)))
+                .child(preview.text_xs().text_color(rgb(palette.muted)))
                 .children(controls),
         )
     }

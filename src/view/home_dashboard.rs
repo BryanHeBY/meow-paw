@@ -74,7 +74,7 @@ pub(super) fn card_header(
             .border_color(rgb(palette.divider))
             .flex()
             .items_center()
-            .gap_2()
+            .gap(px(10.))
             .child(
                 div()
                     .size(px(38.))
@@ -88,8 +88,9 @@ pub(super) fn card_header(
             )
             .child(
                 typography::card_title(palette, title)
-                    .text_size(px(18.))
+                    .text_size(px(17.))
                     .line_height(px(24.))
+                    .font_weight(FontWeight::MEDIUM)
                     .when(action.is_some(), |label| label.min_w_0().flex_1()),
             )
             .when_some(action, |header, action| {
