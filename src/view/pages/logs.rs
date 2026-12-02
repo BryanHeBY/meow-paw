@@ -10,17 +10,21 @@ use gpui_kit::{
     component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
 };
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-use std::sync::Arc;
+use {meow_paw::engine::controller::LogEntry, std::sync::Arc};
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn log_level_badge_colors(palette: Palette, level: &str) -> (u32, u32) {
+fn log_level_colors(palette: Palette, level: &str) -> (u32, Option<u32>) {
     match level.to_ascii_lowercase().as_str() {
-        "error" | "err" => (palette.error, palette.error_fill),
-        "warn" | "warning" => (palette.warn, palette.warn_fill),
-        "info" | "inf" => (palette.accent, palette.accent_fill),
-        "debug" => (palette.good, palette.good_fill),
-        _ => (palette.muted, palette.canvas),
+        "error" | "err" => (palette.error, Some(palette.error_fill)),
+        "warn" | "warning" => (palette.warn, Some(palette.warn_fill)),
+        "info" | "inf" => (palette.accent, None),
+        _ => (palette.muted, None),
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn format_log_entry(entry: &LogEntry) -> String {
+    format!("[{}] [{}] {}", entry.time, entry.level, entry.message)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -147,7 +151,7 @@ impl Paw {
             let clear_gen = snapshot.clear_generation;
             let query = self.log_filter.read(cx).value();
             let pattern = self.search_pattern(Page::Logs, &query);
-            let visible = self.log_review.visible(snapshot, &pattern, self.log_level);
+            let visible = Arc::new(self.log_review.visible(snapshot, &pattern, self.log_level));
             let paused = self.log_review.paused.is_some();
             let guidance = log_stream_guidance(history.state(), self.locale);
             let retry_context = self.snapshot.clone();
@@ -250,17 +254,25 @@ impl Paw {
                 cx.notify();
             }));
             let copy_all_btn = (!visible.is_empty()).then(|| {
-                let text = visible
-                    .iter()
-                    .map(|(_, e)| format!("[{}] [{}] {}", e.time, e.level, e.message))
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let entries = Arc::clone(&visible);
                 let locale = self.locale;
-                semantic_secondary_button(palette, "copy-all-logs", locale.message(Message::Copy))
-                    .when(compact_actions, |button| button.px_2())
-                    .on_click(move |_, window, cx| {
-                        notice::copy(text.clone(), locale, Message::LogCopied, window, cx);
-                    })
+                controls::icon_button(
+                    palette,
+                    "copy-all-logs",
+                    UiIcon::Copy,
+                    locale.message(Message::CopyFilteredLogs),
+                    false,
+                )
+                .bg(gpui_kit::transparent_black())
+                .border_color(gpui_kit::transparent_black())
+                .on_click(move |_, window, cx| {
+                    let text = entries
+                        .iter()
+                        .map(|(_, entry)| format_log_entry(entry))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    notice::copy(text, locale, Message::LogCopied, window, cx);
+                })
             });
             tools.actions = Some(
                 controls::row()
@@ -451,7 +463,6 @@ impl Paw {
                 );
             }
 
-            let visible = Arc::new(visible);
             let query_norm = query.trim().to_lowercase();
             let pattern = Arc::new(pattern);
             let locale = self.locale;
@@ -477,14 +488,14 @@ impl Paw {
                 let Some((sequence, entry)) = visible.get(index) else {
                     return div().into_any_element();
                 };
-                let (fg, bg) = log_level_badge_colors(palette, entry.level.as_str());
+                let (fg, bg) = log_level_colors(palette, entry.level.as_str());
                 let [time_matches, level_matches, message_matches] = match pattern.as_ref() {
                     page_search::Pattern::Advanced(regex) => {
                         page_search::log_highlights(regex, entry)
                     }
                     _ => log_match_ranges(entry, &query_norm),
                 };
-                let copy_line = format!("[{}] [{}] {}", entry.time, entry.level, entry.message);
+                let entries = Arc::clone(&visible);
                 let copy_label = locale.message(Message::CopyLogLine);
                 let metadata = div()
                     .id(("log-entry-metadata", index))
@@ -516,9 +527,10 @@ impl Paw {
                             .px_2()
                             .py(px(1.))
                             .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(fg))
-                            .bg(rgb(bg))
+                            .when_some(bg, |level, bg| {
+                                level.font_weight(FontWeight::MEDIUM).bg(rgb(bg))
+                            })
                             .child(highlighted_log_text(
                                 palette,
                                 entry.level.clone(),
@@ -586,11 +598,11 @@ impl Paw {
                     .child(metadata)
                     .child(message)
                     .context_menu(move |menu, _, _| {
-                        let copy_line = copy_line.clone();
+                        let entries = Arc::clone(&entries);
                         menu.item(
                             PopupMenuItem::new(copy_label).on_click(move |_, window, cx| {
                                 notice::copy(
-                                    copy_line.clone(),
+                                    format_log_entry(&entries[index].1),
                                     locale,
                                     Message::LogCopied,
                                     window,
@@ -635,6 +647,28 @@ impl Paw {
 mod tests {
     use super::{LogOrder, update_log_rows};
     use gpui_kit::{FollowMode, ListAlignment, ListOffset, ListState, px};
+
+    #[test]
+    fn log_severity_highlights_warnings_and_errors_only() {
+        for palette in [super::LIGHT, super::DARK] {
+            assert_eq!(
+                super::log_level_colors(palette, "info"),
+                (palette.accent, None)
+            );
+            assert_eq!(
+                super::log_level_colors(palette, "DEBUG"),
+                (palette.muted, None)
+            );
+            assert_eq!(
+                super::log_level_colors(palette, "warn"),
+                (palette.warn, Some(palette.warn_fill))
+            );
+            assert_eq!(
+                super::log_level_colors(palette, "ERROR"),
+                (palette.error, Some(palette.error_fill))
+            );
+        }
+    }
 
     #[test]
     fn selectable_log_text_escapes_markup_and_preserves_source_spacing() {
@@ -729,5 +763,114 @@ mod tests {
             update_log_rows(&state, &[], &new, order);
             assert_eq!(state.item_count(), new.len());
         }
+    }
+}
+
+#[cfg(all(test, feature = "visual-test", target_os = "linux"))]
+mod ui_tests {
+    use super::{Locale, Message, Page, Preferences, open};
+    use gpui_kit::{
+        MouseButton, TestAppContext, px, size,
+        test::{ClickOptions, TestEventExt, TestQueryExt, TestWindowExt},
+    };
+    use meow_paw::{
+        app::{EngineStatus, LogSnapshot},
+        engine::controller::LogEntry,
+    };
+
+    extern crate gpui_kit as gpui;
+
+    #[gpui_kit::test]
+    fn long_log_copy_keeps_bulk_and_single_entry_actions_distinct(cx: &mut TestAppContext) {
+        const OTHER: &str = "[12:30:45] [debug] Other entry";
+        const START: &str = "[12:30:46] [warn] ";
+        let diagnostic = "  diagnostic long segment <tag> with tabs\tand spaces\n".repeat(9);
+        let message = diagnostic.clone();
+        cx.update(gpui_kit::init);
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                None,
+                None,
+                (Page::Logs, Locale::En),
+                false,
+                (Preferences::default(), None),
+                window,
+                cx,
+            );
+            paw.update(cx, |paw, _| {
+                paw.snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
+                paw.snapshot.logs = Some(Default::default());
+                paw.log_review.toggle_pause(|| LogSnapshot {
+                    entries: vec![
+                        LogEntry {
+                            time: "12:30:46".into(),
+                            level: "warn".into(),
+                            message,
+                        },
+                        LogEntry {
+                            time: "12:30:45".into(),
+                            level: "debug".into(),
+                            message: "Other entry".into(),
+                        },
+                    ],
+                    total_pushed: 2,
+                    clear_generation: 0,
+                });
+            });
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        ui.simulate_resize(size(px(520.), px(520.)));
+        ui.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            let bulk = window.find("copy-all-logs");
+            assert_eq!(
+                bulk.label(),
+                Some(Locale::En.message(Message::CopyFilteredLogs))
+            );
+            assert_eq!(bulk.bounds().size, size(px(32.), px(32.)));
+            assert!(bulk.bounds().right() <= px(520.));
+
+            let single = format!("{START}{diagnostic}");
+            let read_clipboard = |cx: &gpui_kit::App| {
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .unwrap()
+            };
+            window.click("copy-all-logs", cx);
+            assert_eq!(read_clipboard(cx), format!("{single}\n{OTHER}"));
+
+            window.click_with_options(
+                ("log-entry-message", 0usize),
+                ClickOptions::new()
+                    .with_offset(gpui_kit::point(px(20.), px(8.)))
+                    .with_button(MouseButton::Right),
+                cx,
+            );
+        });
+        ui.run_until_parked();
+        ui.update(|window, cx| {
+            window.render_frame(cx);
+            let menu = window.find_by_label(Locale::En.message(Message::CopyLogLine));
+            assert!(menu.visible());
+            let pointer = menu.bounds().center();
+            window.pointer_down(pointer, MouseButton::Left, cx);
+            window.pointer_up(pointer, MouseButton::Left, cx);
+            let entry = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap();
+            assert_eq!(entry, format!("{START}{diagnostic}"));
+
+            window.press("ctrl-f", cx);
+            window.input("Other entry", cx);
+            window.render_frame(cx);
+            window.click("copy-all-logs", cx);
+            let filtered = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap();
+            assert_eq!(filtered, OTHER);
+        });
     }
 }
