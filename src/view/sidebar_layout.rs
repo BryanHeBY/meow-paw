@@ -32,19 +32,19 @@ impl SidebarLayout {
     }
 
     pub(super) fn shows_labels(self) -> bool {
-        self.width() >= px(180.)
+        self.width() >= px(192.)
     }
 
     pub(super) fn row_padding(self) -> Pixels {
-        px(if self == Self::Full { 6. } else { 2. })
+        px(if self == Self::Full { 4. } else { 2. })
     }
 
     pub(super) fn row_icon_gap(self) -> Pixels {
-        px(if self == Self::Full { 10. } else { 6. })
+        px(if self == Self::Full { 8. } else { 6. })
     }
 
     pub(super) fn padding(self) -> Pixels {
-        px(if self == Self::Full { 12. } else { 5. })
+        px(if self == Self::Full { 8. } else { 5. })
     }
 }
 
@@ -146,7 +146,8 @@ mod native_tests {
                 (800., 116., false),
                 (760., 76., false),
                 (840., 156., false),
-                (864., 180., true),
+                (864., 180., false),
+                (876., 192., true),
             ] {
                 ui.simulate_resize(size(px(viewport), px(738.)));
                 ui.update(|window, cx| {
