@@ -27,22 +27,22 @@ fn rule_row(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-fn policy_badge_colors(palette: Palette, proxy: &str) -> (u32, u32) {
+fn policy_text_color(palette: Palette, proxy: &str) -> u32 {
     let upper = proxy.trim().to_ascii_uppercase();
     if upper == "DIRECT" {
-        return (palette.good, palette.good_fill);
+        return palette.text;
     }
     if upper.starts_with("REJECT") {
-        return (palette.error, palette.error_fill);
+        return palette.error;
     }
     let hash = proxy.bytes().fold(0u32, |acc, b| {
         acc.wrapping_mul(31).wrapping_add(u32::from(b))
     });
     match hash % 4 {
-        0 => (palette.accent, palette.accent_fill),
-        1 => (palette.good, palette.good_fill),
-        2 => (palette.up, palette.warn_fill),
-        _ => (palette.text, palette.canvas),
+        0 => palette.accent,
+        1 => palette.good,
+        2 => palette.up,
+        _ => palette.body,
     }
 }
 
@@ -178,8 +178,6 @@ impl Paw {
                             .map(|slot| {
                                 let (line, index) = results[slot];
                                 let rule = &rules[index];
-                                let (policy_fg, policy_bg) =
-                                    policy_badge_colors(palette, &rule.proxy);
                                 let copy_text = if rule.payload.is_empty() {
                                     format!("{},{}", rule.kind, rule.proxy)
                                 } else {
@@ -218,8 +216,7 @@ impl Paw {
                                     .min_w_0()
                                     .truncate()
                                     .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(policy_fg))
+                                    .text_color(rgb(policy_text_color(palette, &rule.proxy)))
                                     .child(rule.proxy.clone());
                                 let row = if wide {
                                     rule_row(line, kind, payload, policy).h(px(34.))
@@ -251,7 +248,7 @@ impl Paw {
                                                                 .size(px(4.))
                                                                 .flex_shrink_0()
                                                                 .rounded_full()
-                                                                .bg(rgb(policy_bg)),
+                                                                .bg(rgb(palette.line)),
                                                         )
                                                         .child(policy.flex_1()),
                                                 ),
@@ -625,6 +622,20 @@ impl Paw {
                 }
                 break;
             }
+        }
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
+mod tests {
+    use super::{DARK, LIGHT, policy_text_color};
+
+    #[test]
+    fn builtin_policies_distinguish_direct_from_rejection_in_both_themes() {
+        for palette in [LIGHT, DARK] {
+            assert_eq!(policy_text_color(palette, " direct "), palette.text);
+            assert_eq!(policy_text_color(palette, "REJECT"), palette.error);
+            assert_eq!(policy_text_color(palette, "reject-drop"), palette.error);
         }
     }
 }
