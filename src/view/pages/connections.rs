@@ -1365,52 +1365,70 @@ impl Paw {
                                     .items_center()
                                     .border_b_1()
                                     .border_color(rgb(palette.divider))
-                                    .cursor_pointer()
                                     .hover(move |s| s.bg(rgb(palette.hover)))
-                                    .on_click(cx.listener(move |paw, _, window, cx| {
-                                        paw.open_connection_detail_modal(
-                                            row_for_modal.clone(),
-                                            closed,
-                                            window,
-                                            cx,
-                                        );
-                                    }))
-                                    .children(cols_for_list.iter().zip(widths_for_list.iter()).map(
-                                        |(&col, &w)| {
-                                            let (text, color_kind, right) = column_cell_text(
-                                                col,
-                                                &row.connection,
-                                                &row.destination,
-                                                &row.route,
-                                                row.rate,
-                                                locale,
+                                    .child(
+                                        controls::data_row_trigger(
+                                            palette,
+                                            ("connection-table-detail", row.index),
+                                            format!(
+                                                "{} · {}",
+                                                locale.message(Message::ConnectionDetails),
+                                                row.destination
+                                            ),
+                                        )
+                                        .h_full()
+                                        .flex_shrink_0()
+                                        .justify_start()
+                                        .on_click(cx.listener(move |paw, _, window, cx| {
+                                            paw.open_connection_detail_modal(
+                                                row_for_modal.clone(),
+                                                closed,
+                                                window,
+                                                cx,
                                             );
-                                            let color = match color_kind {
-                                                Some(0) => palette.down,
-                                                Some(1) => palette.up,
-                                                _ => palette.text,
-                                            };
-                                            let is_tabular = right
-                                                || matches!(
-                                                    col,
-                                                    ConnectionColumn::Source
-                                                        | ConnectionColumn::Destination
-                                                        | ConnectionColumn::Start
-                                                );
-                                            div()
-                                                .when(is_tabular, |d| {
-                                                    d.font_features(typography::tabular_nums())
-                                                })
-                                                .w(px(f32::from(w)))
-                                                .flex_shrink_0()
-                                                .pr_2()
-                                                .text_xs()
-                                                .text_color(rgb(color))
-                                                .when(right, |d| d.text_right())
-                                                .truncate()
-                                                .child(text)
-                                        },
-                                    ))
+                                        }))
+                                        .children(
+                                            cols_for_list.iter().zip(widths_for_list.iter()).map(
+                                                |(&col, &w)| {
+                                                    let (text, color_kind, right) =
+                                                        column_cell_text(
+                                                            col,
+                                                            &row.connection,
+                                                            &row.destination,
+                                                            &row.route,
+                                                            row.rate,
+                                                            locale,
+                                                        );
+                                                    let color = match color_kind {
+                                                        Some(0) => palette.down,
+                                                        Some(1) => palette.up,
+                                                        _ => palette.text,
+                                                    };
+                                                    let is_tabular = right
+                                                        || matches!(
+                                                            col,
+                                                            ConnectionColumn::Source
+                                                                | ConnectionColumn::Destination
+                                                                | ConnectionColumn::Start
+                                                        );
+                                                    div()
+                                                        .when(is_tabular, |d| {
+                                                            d.font_features(
+                                                                typography::tabular_nums(),
+                                                            )
+                                                        })
+                                                        .w(px(f32::from(w)))
+                                                        .flex_shrink_0()
+                                                        .pr_2()
+                                                        .text_xs()
+                                                        .text_color(rgb(color))
+                                                        .when(right, |d| d.text_right())
+                                                        .truncate()
+                                                        .child(text)
+                                                },
+                                            ),
+                                        ),
+                                    )
                                     .child(
                                         div().w(px(64.)).flex_shrink_0().flex().justify_end().when(
                                             !closed && !conn_id.is_empty(),
@@ -1574,69 +1592,70 @@ impl Paw {
                                 .border_color(rgb(palette.divider))
                                 .hover(move |style| style.bg(rgb(palette.hover)))
                                 .child(
-                                    SemanticButton::new(("connection-list-row", *index))
-                                        .accessibility_label(detail_label)
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h_full()
-                                        .flex()
-                                        .items_center()
-                                        .gap_3()
-                                        .cursor_pointer()
-                                        .focus_visible(move |style| {
-                                            style.bg(rgb(palette.accent_fill))
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .flex()
-                                                .flex_col()
-                                                .gap(px(2.))
-                                                .child(
-                                                    typography::list_value(
-                                                        palette,
-                                                        destination.clone(),
-                                                    )
-                                                    .id(("connection-destination", *index))
+                                    controls::data_row_trigger(
+                                        palette,
+                                        ("connection-list-row", *index),
+                                        detail_label,
+                                    )
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.))
+                                            .child(
+                                                typography::list_value(
+                                                    palette,
+                                                    destination.clone(),
+                                                )
+                                                .id(("connection-destination", *index))
+                                                .test_support()
+                                                .truncate(),
+                                            )
+                                            .child(
+                                                typography::list_caption(palette, context)
+                                                    .id(("connection-context", *index))
                                                     .test_support()
                                                     .truncate(),
-                                                )
-                                                .child(
-                                                    typography::list_caption(palette, context)
-                                                        .id(("connection-context", *index))
-                                                        .test_support()
-                                                        .truncate(),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .flex()
-                                                .flex_col()
-                                                .items_end()
-                                                .gap(px(2.))
-                                                .child(transfers(
-                                                    "↓",
-                                                    connection.download,
-                                                    rate.map(|r| r.download),
-                                                    palette.down,
-                                                ))
-                                                .child(transfers(
-                                                    "↑",
-                                                    connection.upload,
-                                                    rate.map(|r| r.upload),
-                                                    palette.up,
-                                                )),
-                                        )
-                                        .on_click(cx.listener(move |paw, _, window, cx| {
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .flex_col()
+                                            .items_end()
+                                            .gap(px(2.))
+                                            .child(transfers(
+                                                "↓",
+                                                connection.download,
+                                                rate.map(|r| r.download),
+                                                palette.down,
+                                            ))
+                                            .child(transfers(
+                                                "↑",
+                                                connection.upload,
+                                                rate.map(|r| r.upload),
+                                                palette.up,
+                                            )),
+                                    )
+                                    .on_click(cx.listener(
+                                        move |paw, _, window, cx| {
                                             paw.open_connection_detail_modal(
                                                 row.clone(),
                                                 closed,
                                                 window,
                                                 cx,
                                             );
-                                        })),
+                                        },
+                                    )),
                                 )
                                 .when(!closed && !id.is_empty(), |item| {
                                     let close_id = id.clone();

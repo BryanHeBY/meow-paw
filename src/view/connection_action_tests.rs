@@ -248,6 +248,22 @@ fn connection_sort_is_keyboard_accessible_and_details_leave_row_positions_intact
         window.render_frame(cx);
         assert_eq!(window.find(header).label(), Some("Host"));
         assert_eq!(paw.read(cx).connection_table_sort, None);
+        let detail = ("connection-table-detail", 0usize);
+        assert_eq!(window.find(detail).role(), Some(gpui_kit::Role::Button));
+        for _ in 0..ConnectionColumn::ALL.len() + 4 {
+            window.press("tab", cx);
+            if window.find(detail).focused() == Some(true) {
+                break;
+            }
+        }
+        assert_eq!(window.find(detail).focused(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(window.find("connection-detail-modal-close").visible());
+        window.press("escape", cx);
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find("connection-detail-modal-close").is_none());
     });
 }
 

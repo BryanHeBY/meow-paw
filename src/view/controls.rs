@@ -109,6 +109,26 @@ pub(super) fn header_action(
         })
 }
 
+/// A whole row or card can receive keyboard focus without changing its content bounds.
+pub(super) fn data_row_trigger(
+    palette: Palette,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> SemanticButton {
+    SemanticButton::new(id)
+        .accessibility_label(label)
+        .cursor_pointer()
+        .focus_visible(move |style| {
+            style.bg(rgb(palette.accent_fill)).shadow(vec![BoxShadow {
+                color: rgb(palette.focus).into(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(2.),
+                inset: true,
+            }])
+        })
+}
+
 pub(super) fn row_icon_action(
     palette: Palette,
     id: impl Into<ElementId>,
