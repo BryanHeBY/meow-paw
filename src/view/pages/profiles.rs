@@ -589,6 +589,9 @@ impl Paw {
         tools: &mut PageTools,
         cx: &mut Context<Self>,
     ) -> Div {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let can_stage_on_card =
+            (self.binary.is_none() || !self.desktop_available()) && !self.quit_pending();
         let palette = self.content_palette();
         let locale = self.locale;
         let available = self.preferences.subscription_dir().is_some();
@@ -827,9 +830,17 @@ impl Paw {
                 .into_any_element(),
         );
         let selected = self.profile.as_ref();
-        let ordered_paths = self
-            .preferences
-            .ordered_profiles(selected, &self.subscription_paths);
+        let extra_paths = self.subscription_paths.clone();
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let extra_paths = {
+            let mut paths = extra_paths;
+            if self.state().1.is_some() {
+                paths.extend(self.snapshot.profile.iter().cloned());
+            }
+            paths.extend(self.snapshot.applying_profile.iter().cloned());
+            paths
+        };
+        let ordered_paths = self.preferences.ordered_profiles(selected, &extra_paths);
         let mut page = div()
             .flex()
             .flex_col()
@@ -1333,7 +1344,7 @@ impl Paw {
                             cx.notify();
                         }))
                         .into_any_element()
-                    } else if !next && !unreadable && applying.is_none() {
+                    } else if can_stage_on_card && !next && !unreadable {
                         clickable(
                             action_id("profile-use"),
                             locale.profile_action_label(Message::UseOnNextStart, &name),

@@ -1170,8 +1170,7 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
                 .default_value(value)
         })
     };
-    let query = paw.read(cx).subscription_name.read(cx).value();
-    let subscription_name = cx.new(|cx| InputState::new(window, cx).default_value(query));
+    let subscription_name = cx.new(|cx| InputState::new(window, cx));
     let query = paw
         .read(cx)
         .subscription_url
@@ -1221,6 +1220,10 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
         state.subscription_window = window.window_handle();
         state._subscription_url_changes = subscribe_subscription_url(&subscription_url, cx);
         state.subscription_url = Some(subscription_url);
+        if state.subscription_rename.take().is_some() && !state.subscription_busy {
+            state.subscription_notice = None;
+        }
+        state.subscription_removal = None;
         state.subscription_name = subscription_name;
         state._log_filter_changes = subscribe_search(&log_filter, cx);
         state.log_filter = log_filter;
@@ -1886,6 +1889,11 @@ impl Paw {
         }
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
+            if self.page == Page::Profiles
+                && let Some(error) = self.error.as_ref().or(self.snapshot.action_error.as_ref())
+            {
+                return Some(error.clone());
+            }
             if self.snapshot.provider_error.is_some() {
                 return self.snapshot.provider_error.clone();
             }
@@ -1980,7 +1988,7 @@ impl Paw {
                 .rounded_md()
                 .bg(rgb(palette.error_fill))
                 .text_color(rgb(palette.error))
-                .child(issue)
+                .child(SharedString::from(issue.clone()).test_text(issue))
         })
     }
 
@@ -2824,10 +2832,17 @@ impl Paw {
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn apply_local_profile(&mut self, path: PathBuf, intent: ProfileApplyIntent) {
-        if self.page != Page::Profiles
-            || (self.profile.as_ref() != Some(&path)
-                && !self.preferences.profiles().contains(&path)
-                && !self.subscription_paths.contains(&path))
+        if self.page != Page::Profiles {
+            return;
+        }
+        let Some(desktop) = &self.desktop else {
+            return;
+        };
+        let snapshot = desktop.snapshot();
+        if self.profile.as_ref() != Some(&path)
+            && snapshot.profile.as_ref() != Some(&path)
+            && !self.preferences.profiles().contains(&path)
+            && !self.subscription_paths.contains(&path)
         {
             return;
         }
@@ -2839,10 +2854,6 @@ impl Paw {
         {
             return;
         }
-        let Some(desktop) = &self.desktop else {
-            return;
-        };
-        let snapshot = desktop.snapshot();
         if self.profile_apply_intent(&snapshot) != Some(intent) {
             return;
         }

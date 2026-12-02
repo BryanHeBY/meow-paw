@@ -45,7 +45,6 @@ fn staging_a_profile_does_not_change_the_running_profile(cx: &mut TestAppContext
     for locale in [Locale::En, Locale::ZhCn] {
         let mut preferences = Preferences::discover(false).0;
         preferences.remember(false, &next).unwrap();
-        preferences.remember(false, &current).unwrap();
         let holder = Rc::new(RefCell::new(None));
         let capture = holder.clone();
         let running_profile = current.clone();
@@ -195,6 +194,198 @@ fn local_path_dialog_leaves_grid_stable_and_uses_the_exact_profile(cx: &mut Test
         assert_eq!(paw.read(cx).snapshot.profile.as_ref(), Some(&left));
         assert_eq!(paw.read(cx).profile.as_ref(), Some(&right));
     });
+}
+
+#[gpui_kit::test]
+fn profile_apply_failure_keeps_current_and_next_session_and_surfaces_the_error(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::SharedString;
+    cx.update(gpui_kit::init);
+    let files = tempfile::tempdir().unwrap();
+    let current = files.path().join("Current.yaml");
+    let next = files.path().join("Next.yaml");
+    for path in [&current, &next] {
+        std::fs::write(path, "rules: []\n").unwrap();
+    }
+    let mut prefs = Preferences::open(files.path().join("preferences.json")).unwrap();
+    prefs.remember(false, &current).unwrap();
+    prefs.remember(false, &next).unwrap();
+    let active = current.clone();
+    let staged = next.clone();
+    let holder = Rc::new(RefCell::new(None));
+    let capture = holder.clone();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            Some("/fixture/render-only-meow".into()),
+            Some(staged),
+            (Page::Profiles, Locale::En),
+            false,
+            (prefs, None),
+            window,
+            cx,
+        );
+        paw.update(cx, |paw, _| {
+            paw.snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
+            paw.snapshot.profile = Some(active);
+            paw.snapshot.provider_error = Some("Previous provider error".into());
+            paw.snapshot.action_error = Some("Could not reload profile".into());
+        });
+        *capture.borrow_mut() = Some(paw.clone());
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    let paw = holder.borrow_mut().take().unwrap();
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        assert!(
+            gpui_kit::base::test_support::texts(window)
+                .iter()
+                .any(|text| { text.visible() && text.text() == "Could not reload profile" })
+        );
+        assert_eq!(paw.read(cx).snapshot.profile.as_ref(), Some(&current));
+        assert_eq!(paw.read(cx).profile.as_ref(), Some(&next));
+
+        paw.update(cx, |paw, cx| {
+            paw.pending_start_epoch = Some(paw.snapshot.probe_epoch);
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find(SharedString::from(format!("profile-use:{current:?}")))
+                .is_none()
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn subscription_confirmations_can_reopen_after_rebinding_the_window(cx: &mut TestAppContext) {
+    use gpui_kit::SharedString;
+    use meow_paw::{
+        subscription::Download,
+        subscription_store::{RefreshPolicy, SubscriptionStore},
+    };
+
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().unwrap();
+    let preference_path = temp.path().join("preferences.json");
+    let preferences = Preferences::open(preference_path.clone()).unwrap();
+    let mut store = SubscriptionStore::new(preferences.subscription_dir().unwrap());
+    let id = store
+        .import(
+            "https://example.invalid/rebind",
+            Download {
+                yaml: "proxies: [{name: Fixture, type: direct}]\n".into(),
+                suggested_interval_minutes: None,
+                user_info: None,
+                suggested_name: Some("Fixture".into()),
+                web_page_url: None,
+            },
+            RefreshPolicy::default(),
+        )
+        .unwrap();
+    let menu = SharedString::from(format!("profile-more:{:?}", store.record_path(id)));
+    for (message, panel) in [
+        (Message::RenameSubscription, "rename-editor"),
+        (Message::RemoveSubscription, "removal-confirmation"),
+    ] {
+        let holder = Rc::new(RefCell::new(None));
+        let capture = holder.clone();
+        let prefs = Preferences::open(preference_path.clone()).unwrap();
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                None,
+                None,
+                (Page::Profiles, Locale::En),
+                false,
+                (prefs, None),
+                window,
+                cx,
+            );
+            *capture.borrow_mut() = Some(paw.clone());
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        ui.run_until_parked();
+        ui.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            click_profile_menu(window, menu.clone(), Locale::En.message(message), cx);
+        });
+        ui.run_until_parked();
+        ui.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.find(panel).visible());
+            window.remove_window();
+        });
+        let paw = holder.borrow_mut().take().unwrap();
+        let rebound = paw.clone();
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            super::rebind_window(&rebound, window, cx);
+            gpui_kit::base::Root::new(rebound.clone(), window, cx)
+        });
+        ui.update(|window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            assert!(paw.read(cx).subscription_rename.is_none());
+            assert!(paw.read(cx).subscription_removal.is_none());
+            click_profile_menu(window, menu.clone(), Locale::En.message(message), cx);
+        });
+        ui.run_until_parked();
+        ui.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.find(panel).visible());
+            window.remove_window();
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn new_local_profile_registers_a_managed_yaml_copy(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("preferences.json");
+    let prefs = Preferences::open(path.clone()).unwrap();
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Profiles, Locale::En),
+            false,
+            (prefs, None),
+            window,
+            cx,
+        );
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        click_profile_menu(
+            window,
+            "profiles-new".into(),
+            Locale::En.message(Message::ProfileNewLocal),
+            cx,
+        );
+    });
+    ui.run_until_parked();
+    ui.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("new-local-profile-name", cx);
+        window.input("Fixture", cx);
+        window.click("create-local-profile", cx);
+    });
+    ui.run_until_parked();
+    let prefs = Preferences::open(path).unwrap();
+    let [created] = prefs.profiles() else {
+        panic!("expected exactly one created profile")
+    };
+    assert!(created.starts_with(temp.path().join("local-profiles")));
+    assert_eq!(
+        created.file_name().and_then(|name| name.to_str()),
+        Some("Fixture.yaml")
+    );
+    assert!(meow_paw::profile::Profile::parse(&std::fs::read_to_string(created).unwrap()).is_ok());
 }
 
 #[gpui_kit::test]
@@ -779,6 +970,28 @@ fn real_profile_apply_starts_and_reloads_owned_meow(cx: &mut TestAppContext) {
         window.click(apply.clone(), cx);
         wait_for(|| (proxy_status(proxy_port.get(), origin_port) == Some(502)).then_some(()));
         assert_eq!(owned_pid(&cli), Some(pid), "live apply must keep the owned child");
+        std::fs::write(&initial, "proxies: [").unwrap();
+        paw.update(cx, |paw, cx| {
+            paw.refresh();
+            cx.notify();
+        });
+        window.render_frame(cx);
+        window.click(apply, cx);
+        let error = paw.update(cx, |paw, cx| {
+            let desktop = paw.desktop.as_ref().unwrap();
+            let error = wait_for(|| desktop.snapshot().action_error.clone());
+            paw.refresh();
+            cx.notify();
+            error
+        });
+        window.render_frame(cx);
+        assert_eq!(paw.read(cx).snapshot.profile.as_ref(), Some(&initial));
+        assert_eq!(paw.read(cx).profile.as_ref(), Some(&initial));
+        assert!(gpui_kit::base::test_support::texts(window).iter().any(|text| {
+            text.visible() && text.text() == error.as_str()
+        }));
+        assert_eq!(proxy_status(proxy_port.get(), origin_port), Some(502));
+        assert_eq!(owned_pid(&cli), Some(pid), "rejected reload must keep the owned child");
         paw.update(cx, |paw, cx| paw.request_quit(cx));
         wait_for(|| owned_pid(&cli).is_none().then_some(()));
         assert!(proxy_status(proxy_port.get(), origin_port).is_none(), "owned listener survived quit");
