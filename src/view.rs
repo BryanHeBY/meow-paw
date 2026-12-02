@@ -4838,7 +4838,6 @@ fn route_delays<'a>(
     }
 }
 
-#[cfg(any(target_os = "linux", windows))]
 fn proxy_feedback_color(palette: Palette, measured_ms: Option<u32>) -> u32 {
     match measured_ms {
         Some(1..=249) => palette.good,
