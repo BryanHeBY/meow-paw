@@ -898,6 +898,23 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
+    fn restore_applies_backed_up_system_theme_and_preserves_local_webdav() {
+        let origin = tempfile::tempdir().unwrap();
+        let bundle = meow_paw::backup::build_bundle(origin.path()).unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let mut prefs = Preferences::open(target.path().join("preferences.json")).unwrap();
+        let connection = meow_paw::backup::WebDavConfig {
+            url: "https://target.example.test/".into(),
+            ..Default::default()
+        };
+        prefs.set_webdav(connection.clone()).unwrap();
+        prefs.set_theme_mode(ThemePreference::Dark).unwrap();
+        prefs.restore_from_bundle(target.path(), &bundle).unwrap();
+        assert_eq!(prefs.theme_mode(), ThemePreference::System);
+        assert_eq!(prefs.webdav(), &connection);
+    }
+
+    #[test]
     fn bad_backup_preferences_do_not_publish_subscriptions() {
         let dir = tempfile::tempdir().unwrap();
         let mut prefs = Preferences::open(dir.path().join("preferences.json")).unwrap();

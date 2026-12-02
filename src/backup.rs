@@ -210,22 +210,22 @@ fn read_local_profile_entries(
 
 pub fn build_bundle(config_dir: &Path) -> io::Result<BackupBundle> {
     let prefs_path = config_dir.join("preferences.json");
-    let preferences = if prefs_path.is_file() {
-        let raw = fs::read_to_string(&prefs_path)?;
-        let mut parsed: serde_json::Value =
-            serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
-        // Strip machine-specific absolute paths so restores work cleanly on a new machine.
-        if let Some(obj) = parsed.as_object_mut() {
-            obj.remove("engine");
-            obj.remove("profile");
-            obj.remove("profiles");
-            obj.remove("profile_order");
-            obj.remove("webdav");
-        }
-        parsed
-    } else {
-        serde_json::json!({})
+    let mut preferences: serde_json::Map<String, serde_json::Value> = match fs::read(&prefs_path) {
+        Ok(raw) => serde_json::from_slice(&raw).map_err(io::Error::other)?,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(err) => return Err(err),
     };
+    for key in ["engine", "profile", "profiles", "profile_order", "webdav"] {
+        preferences.remove(key);
+    }
+    // Paw omits these defaults from its preferences file. Record them explicitly
+    // so a new backup can restore them while older partial backups still merge.
+    for key in ["language", "theme_mode"] {
+        preferences.entry(key).or_insert_with(|| "system".into());
+    }
+    preferences
+        .entry("reduce_motion")
+        .or_insert_with(|| false.into());
     let subscriptions = read_dir_entries(&config_dir.join("subscriptions"), ".json");
     let mut local_profiles = Vec::new();
     read_local_profile_entries(
@@ -237,7 +237,7 @@ pub fn build_bundle(config_dir: &Path) -> io::Result<BackupBundle> {
     Ok(BackupBundle {
         schema_version: CURRENT_SCHEMA_VERSION,
         created_at: utc_stamp_iso(),
-        preferences,
+        preferences: serde_json::Value::Object(preferences),
         subscriptions,
         local_profiles,
     })
