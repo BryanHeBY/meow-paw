@@ -463,16 +463,14 @@ impl Paw {
         .test_support()
         .child(highlight_wrap(
             SettingTarget::TunMode,
-            form_row(
-                palette,
-                self.locale.message(Message::TunMode),
-                self.locale.message(Message::TunDescription),
-                chip(
+            SettingRow::new(palette, self.locale.message(Message::TunMode))
+                .describe(self.locale.message(Message::TunDescription))
+                .status(chip(
                     self.locale.message(Message::Unavailable),
                     palette.muted,
                     palette.canvas,
-                ),
-            ),
+                ))
+                .into_div(),
         ));
         #[cfg(any(
             target_os = "linux",
@@ -485,16 +483,14 @@ impl Paw {
         let system = system
             .child(highlight_wrap(
                 SettingTarget::LocalListener,
-                form_row(
-                    palette,
-                    self.locale.message(Message::LocalListener),
-                    self.locale.message(Message::ListenerDescription),
-                    chip(
+                SettingRow::new(palette, self.locale.message(Message::LocalListener))
+                    .describe(self.locale.message(Message::ListenerDescription))
+                    .status(chip(
                         self.locale.message(Message::Loopback),
                         palette.muted,
                         palette.canvas,
-                    ),
-                ),
+                    ))
+                    .into_div(),
             ))
             .child(highlight_wrap(
                 SettingTarget::CopyProxyEnv,
@@ -1145,78 +1141,69 @@ impl Paw {
         ))
         .child(highlight_wrap(
             SettingTarget::LogFiles,
-            form_row(
-                palette,
-                self.locale.message(Message::LifecycleLogFiles),
-                self.locale.message(Message::LifecycleLogFilesDescription),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        subscription_button(
-                            "settings-export-logs",
-                            self.locale.message(Message::LifecycleExportLogs),
-                            false,
-                            cx,
-                        )
-                        .disabled(!has_config_dir)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            let result = match this.preferences.config_dir() {
-                                Some(dir) => {
-                                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                                    let lines: Vec<String> = this
-                                        .snapshot
-                                        .logs
-                                        .as_ref()
-                                        .map(|h| {
-                                            h.recent()
-                                                .into_iter()
-                                                .map(|e| {
-                                                    format!(
-                                                        "[{}] [{}] {}",
-                                                        e.time, e.level, e.message
-                                                    )
-                                                })
-                                                .collect()
-                                        })
-                                        .unwrap_or_default();
-                                    #[cfg(not(any(
-                                        target_os = "linux",
-                                        target_os = "macos",
-                                        windows
-                                    )))]
-                                    let lines: Vec<String> = Vec::new();
-                                    match meow_paw::backup::export_log_lines(&dir, &lines) {
-                                        Ok(_) => Ok(Message::LifecycleLogsExported),
-                                        Err(_) => Err(Message::BackupFailed),
-                                    }
-                                }
-                                None => Err(Message::ConfigDirUnavailable),
-                            };
-                            notice::report("export-logs", this.locale, result, window, cx);
-                        })),
+            SettingRow::new(palette, self.locale.message(Message::LifecycleLogFiles))
+                .describe(self.locale.message(Message::LifecycleLogFilesDescription))
+                .action(
+                    subscription_button(
+                        "settings-export-logs",
+                        self.locale.message(Message::LifecycleExportLogs),
+                        false,
+                        cx,
                     )
-                    .child(
-                        subscription_button(
-                            "settings-clear-logs",
-                            self.locale.message(Message::LifecycleClearLogs),
-                            false,
-                            cx,
-                        )
-                        .disabled(!has_config_dir)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            let result = match this.preferences.config_dir() {
-                                Some(dir) => match meow_paw::backup::clear_log_files(&dir) {
-                                    Ok(_) => Ok(Message::LifecycleLogsCleared),
+                    .disabled(!has_config_dir)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let result = match this.preferences.config_dir() {
+                            Some(dir) => {
+                                #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                                let lines: Vec<String> = this
+                                    .snapshot
+                                    .logs
+                                    .as_ref()
+                                    .map(|h| {
+                                        h.recent()
+                                            .into_iter()
+                                            .map(|e| {
+                                                format!("[{}] [{}] {}", e.time, e.level, e.message)
+                                            })
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                #[cfg(not(any(
+                                    target_os = "linux",
+                                    target_os = "macos",
+                                    windows
+                                )))]
+                                let lines: Vec<String> = Vec::new();
+                                match meow_paw::backup::export_log_lines(&dir, &lines) {
+                                    Ok(_) => Ok(Message::LifecycleLogsExported),
                                     Err(_) => Err(Message::BackupFailed),
-                                },
-                                None => Err(Message::ConfigDirUnavailable),
-                            };
-                            notice::report("clear-logs", this.locale, result, window, cx);
-                        })),
-                    ),
-            ),
+                                }
+                            }
+                            None => Err(Message::ConfigDirUnavailable),
+                        };
+                        notice::report("export-logs", this.locale, result, window, cx);
+                    })),
+                )
+                .action(
+                    subscription_button(
+                        "settings-clear-logs",
+                        self.locale.message(Message::LifecycleClearLogs),
+                        false,
+                        cx,
+                    )
+                    .disabled(!has_config_dir)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let result = match this.preferences.config_dir() {
+                            Some(dir) => match meow_paw::backup::clear_log_files(&dir) {
+                                Ok(_) => Ok(Message::LifecycleLogsCleared),
+                                Err(_) => Err(Message::BackupFailed),
+                            },
+                            None => Err(Message::ConfigDirUnavailable),
+                        };
+                        notice::report("clear-logs", this.locale, result, window, cx);
+                    })),
+                )
+                .into_div(),
         ))
         .child(highlight_wrap(
             SettingTarget::TrayBehavior,

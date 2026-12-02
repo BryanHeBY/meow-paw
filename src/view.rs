@@ -64,6 +64,8 @@ mod route_controls;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod rule_provider_refresh;
 mod session_affordance;
+mod settings_row;
+use settings_row::SettingRow;
 mod settings_search;
 #[cfg(all(test, feature = "visual-test", target_os = "linux"))]
 mod settings_ui_tests;
@@ -2986,66 +2988,47 @@ impl Paw {
             _ => None,
         };
 
-        div()
-            .mx_3()
-            .py_2()
-            .border_t_1()
-            .border_color(rgb(palette.divider))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                controls::row()
-                    .flex_wrap()
-                    .justify_between()
-                    .child(
-                        controls::row().min_w_0().child(
-                            div()
-                                .id("settings-system-proxy-title")
-                                .test_support()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(self.locale.message(Message::SystemProxy)),
-                        )
-                        .when_some(badge, |row, (badge, text, background)| {
-                            row.child(compact_chip(self.locale.message(badge), text, background))
-                        }),
-                    )
-                    .when_some(action, |row, action| {
-                        row.child(
-                            subscription_button(
-                                "managed-system-proxy-action",
-                                self.locale.message(action.message()),
-                                false,
-                                cx,
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.dispatch_system_proxy(action, Page::Settings, cx);
-                            })),
-                        )
-                    }),
+        let help = div()
+            .id("settings-system-proxy-help")
+            .test_support()
+            .w_full()
+            .child(div().child(self.locale.message(Message::SystemProxyHelp)))
+            .child(div().child(self.locale.message(status)))
+            .when_some(
+                match state {
+                    ProxyState::On(port) => Some(port),
+                    _ => None,
+                },
+                |row, port| row.child(div().child(format!("127.0.0.1:{port}"))),
             )
-            .child(
-                div()
-                    .id("settings-system-proxy-help")
-                    .test_support()
-                    .w_full()
-                    .min_w_0()
-                    .text_xs()
-                    .text_color(rgb(palette.muted))
-                    .child(div().child(self.locale.message(Message::SystemProxyHelp)))
-                    .child(div().child(self.locale.message(status)))
-                    .when_some(
-                        match state {
-                            ProxyState::On(port) => Some(port),
-                            _ => None,
-                        },
-                        |row, port| row.child(div().child(format!("127.0.0.1:{port}"))),
-                    )
-                    .when_some(detail, |row, error| {
-                        row.child(div().text_color(rgb(palette.error)).child(error.to_owned()))
-                    }),
+            .when_some(detail, |row, error| {
+                row.child(div().text_color(rgb(palette.error)).child(error.to_owned()))
+            });
+        SettingRow::new(
+            palette,
+            div()
+                .id("settings-system-proxy-title")
+                .test_support()
+                .child(self.locale.message(Message::SystemProxy)),
+        )
+        .describe(help)
+        .when_some(badge, |row, (badge, text, background)| {
+            row.status(compact_chip(self.locale.message(badge), text, background))
+        })
+        .when_some(action, |row, action| {
+            row.action(
+                subscription_button(
+                    "managed-system-proxy-action",
+                    self.locale.message(action.message()),
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.dispatch_system_proxy(action, Page::Settings, cx);
+                })),
             )
+        })
+        .into_div()
     }
 
     fn can_change_binary(&self) -> bool {
@@ -3773,24 +3756,7 @@ fn settings_card(palette: Palette, title: &'static str, icon: &'static str) -> D
 }
 
 fn settings_value_row(palette: Palette, label: &'static str, value: impl IntoElement) -> Div {
-    div()
-        .mx_3()
-        .min_h(px(42.))
-        .py_2()
-        .border_t_1()
-        .border_color(rgb(palette.divider))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(
-            div()
-                .min_w_0()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .child(label),
-        )
-        .child(div().flex_shrink_0().child(value))
+    SettingRow::new(palette, label).action(value).into_div()
 }
 
 fn form_row(
@@ -3808,29 +3774,10 @@ fn form_row_with_detail(
     detail: impl IntoElement,
     control: impl IntoElement,
 ) -> Div {
-    div()
-        .mx_3()
-        .min_h(px(44.))
-        .py_1()
-        .border_t_1()
-        .border_color(rgb(palette.divider))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(palette.muted))
-                        .child(detail),
-                ),
-        )
-        .child(div().flex_shrink_0().child(control))
+    SettingRow::new(palette, title)
+        .describe(detail)
+        .action(control)
+        .into_div()
 }
 
 fn sidebar_rate(
