@@ -8,6 +8,8 @@ pub struct Proxy {
     #[serde(rename = "type", default)]
     pub kind: String,
     pub all: Option<Vec<String>>,
+    #[serde(skip)]
+    pub declared_sources: Option<GroupSources>,
     pub now: Option<String>,
     #[serde(default)]
     pub hidden: bool,
@@ -27,6 +29,46 @@ pub struct Proxy {
     pub test_url: Option<String>,
     #[serde(default)]
     pub history: Vec<DelaySample>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GroupSources {
+    pub local_names: std::collections::BTreeSet<String>,
+    pub providers: Vec<String>,
+    pub all_local: bool,
+    pub all_providers: bool,
+    pub test_url: Option<String>,
+}
+
+impl GroupSources {
+    fn read(group: &serde_json::Value) -> Self {
+        let strings = |key: &str| {
+            group[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        let all = group["include-all"].as_bool() == Some(true);
+        Self {
+            local_names: strings("proxies").into_iter().collect(),
+            providers: strings("use"),
+            all_local: all || group["include-all-proxies"].as_bool() == Some(true),
+            test_url: group["url"]
+                .as_str()
+                .or_else(|| group["testUrl"].as_str())
+                .map(str::to_owned),
+            all_providers: all || group["include-all-providers"].as_bool() == Some(true),
+        }
+    }
+
+    pub fn includes(&self, name: &str, origin: &Origin) -> bool {
+        match origin {
+            Origin::Local => self.all_local || self.local_names.contains(name),
+            Origin::Provider(provider) => self.all_providers || self.providers.contains(provider),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -60,6 +102,7 @@ pub struct Node {
 #[derive(Debug, Default, Clone)]
 pub struct Inventory {
     pub groups: BTreeMap<String, Proxy>,
+    pub group_order: Vec<String>,
     pub nodes: Vec<Node>,
     pub providers: BTreeMap<String, ProviderStatus>,
     /// A failed provider read leaves route data usable but ownership unknown.
@@ -283,6 +326,7 @@ impl std::error::Error for ControllerError {}
 pub struct Controller {
     address: Url,
     agent: ureq::Agent,
+    declared_groups: std::sync::Arc<std::sync::RwLock<Vec<(String, GroupSources)>>>,
     secret: String,
 }
 
@@ -349,6 +393,7 @@ impl Controller {
             address,
             secret,
             agent: config.into(),
+            declared_groups: Default::default(),
         })
     }
 
@@ -411,10 +456,25 @@ impl Controller {
         Ok(())
     }
 
+    pub(crate) fn set_group_declarations(&self, profile: &crate::profile::Profile) {
+        let groups = profile
+            .root()
+            .get("proxy-groups")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| Some((v.get("name")?.as_str()?.to_owned(), GroupSources::read(v))))
+            .collect();
+        *self
+            .declared_groups
+            .write()
+            .expect("group declarations poisoned") = groups;
+    }
+
     pub fn inventory(&self) -> Result<Inventory, ControllerError> {
         #[derive(Deserialize)]
         struct RouteTable {
-            proxies: BTreeMap<String, Proxy>,
+            proxies: serde_json::Map<String, serde_json::Value>,
         }
         #[derive(Deserialize)]
         struct Providers {
@@ -434,9 +494,25 @@ impl Controller {
         }
         let routes: RouteTable = self.get(self.endpoint(&["proxies"]))?;
         let mut inventory = Inventory::default();
-        for (name, proxy) in routes.proxies {
+        let mut seen = std::collections::BTreeSet::new();
+        let declarations = self
+            .declared_groups
+            .read()
+            .expect("group declarations poisoned")
+            .clone();
+        for (name, _) in &declarations {
+            if routes.proxies.contains_key(name) && seen.insert(name.clone()) {
+                inventory.group_order.push(name.clone());
+            }
+        }
+        for (name, raw) in routes.proxies {
+            let proxy: Proxy =
+                serde_json::from_value(raw).map_err(|_| ControllerError::InvalidResponse)?;
             if proxy.all.is_some() {
                 if !proxy.hidden {
+                    if seen.insert(name.clone()) {
+                        inventory.group_order.push(name.clone());
+                    }
                     inventory.groups.insert(name, proxy);
                 }
             } else {
@@ -445,6 +521,18 @@ impl Controller {
                     name,
                     proxy,
                 });
+            }
+        }
+        for (name, sources) in declarations {
+            if let Some(group) = inventory.groups.get_mut(&name) {
+                if group
+                    .test_url
+                    .as_deref()
+                    .is_none_or(|url| url.trim().is_empty())
+                {
+                    group.test_url = sources.test_url.clone();
+                }
+                group.declared_sources = Some(sources);
             }
         }
         let providers: Providers = match self.get(self.endpoint(&["providers", "proxies"])) {
@@ -1228,6 +1316,37 @@ mod tests {
             c.refresh_provider("A / #"),
             Err(ControllerError::Status(503))
         ));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn effective_profile_orders_groups_and_resolves_qualified_members() {
+        let (controller, worker) = fixture(vec![
+            (
+                "GET /proxies HTTP/",
+                r#"{"proxies":{"A":{"all":[]},"Y":{"all":[]},"X":{"all":[]},"Z":{"all":["dup","dup"]}}}"#,
+            ),
+            (
+                "GET /providers/proxies HTTP/",
+                r#"{"providers":{"A":{"proxies":[{"name":"dup"}]},"B":{"proxies":[{"name":"dup"}]}}}"#,
+            ),
+        ]);
+        let profile = crate::profile::Profile::parse(
+            "proxy-groups: [{name: Z, use: [B, A], url: 'https://example.test/204'}, {name: A}]",
+        )
+        .unwrap();
+        controller.set_group_declarations(&profile);
+        let inventory = controller.inventory().unwrap();
+        assert_eq!(inventory.group_order, ["Z", "A", "Y", "X"]);
+        assert_eq!(
+            inventory.groups["Z"].test_url.as_deref(),
+            Some("https://example.test/204")
+        );
+        let rows = crate::app::MemberIndex::new(&inventory).members(&inventory.groups["Z"]);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.ambiguous));
+        assert_eq!(rows[0].origin, Some(&Origin::Provider("B".into())));
+        assert_eq!(rows[1].origin, Some(&Origin::Provider("A".into())));
         worker.join().unwrap();
     }
 

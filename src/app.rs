@@ -201,7 +201,7 @@ impl ConnectionHistory {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ProxyProbeTarget {
     pub name: String,
     pub origin: Origin,
@@ -247,9 +247,7 @@ impl ProxyProbeResults {
             .map(|(_, status, _)| status.clone())
     }
 
-    /// Compare the two independently stored results only for the exact target.
-    /// The caller must supply only a completed, authoritative comparison that
-    /// is being used for the rendered rows. Group and single work is exclusive.
+    /// Prefer the current comparison unless this exact target has a newer single result.
     pub fn display_status(
         &self,
         url: &url::Url,
@@ -266,10 +264,7 @@ impl ProxyProbeResults {
             .and_then(|_| self.settled.iter().find(|(key, _, _)| key == target));
         if let Some(comparison) = comparison.filter(|comparison| comparison.url() == url)
             && !single.is_some_and(|(_, _, run)| *run == comparison.run_id)
-            && let Some((
-                _,
-                Some(status @ (ProxyProbeStatus::Measured(_) | ProxyProbeStatus::Unavailable)),
-            )) = comparison.rows().iter().find(|(key, _)| key == target)
+            && let Some(status) = comparison.status(target)
         {
             return Some((ProxyProbeSource::Comparison, status.clone()));
         }
@@ -325,23 +320,107 @@ pub fn unique_proxy(inventory: &Inventory, name: &str) -> Option<Origin> {
     candidates.next().is_none().then(|| first.origin.clone())
 }
 
-/// Limits both preparation work and the number of requests a future caller can schedule.
-pub const GROUP_PROBE_TARGET_LIMIT: usize = 128;
-const GROUP_PROBE_INVENTORY_LIMIT: usize = 4096;
-const GROUP_PROBE_MEMBER_LIMIT: usize = 4096;
+pub const GROUP_PROBE_CONCURRENCY: usize = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GroupProbePreparationError {
     ProviderUnavailable,
     MissingGroup,
-    InventoryTooLarge,
-    MembershipTooLarge,
-    TooManyTargets,
 }
 
-/// Resolve nested membership in first-seen order. Unknown and ambiguous names are
-/// omitted; a group/node name collision is never followed or measured. Limits
-/// fail the whole preparation instead of silently returning an incomplete set.
+#[derive(Clone, Copy)]
+pub struct GroupMember<'a> {
+    pub name: &'a str,
+    pub origin: Option<&'a Origin>,
+    pub proxy: Option<&'a crate::engine::controller::Proxy>,
+    pub ambiguous: bool,
+}
+
+/// The controller's selector write takes only a name. Health checks also have
+/// provider-qualified endpoints, so confirmed sources can be tested independently.
+pub struct MemberIndex<'a> {
+    by_name: BTreeMap<&'a str, Vec<(&'a Origin, &'a crate::engine::controller::Proxy)>>,
+}
+
+impl<'a> MemberIndex<'a> {
+    pub fn new(inventory: &'a Inventory) -> Self {
+        let mut by_name = BTreeMap::<_, Vec<_>>::new();
+        for (name, proxy) in &inventory.groups {
+            by_name
+                .entry(name.as_str())
+                .or_default()
+                .push((&Origin::Local, proxy));
+        }
+        for node in &inventory.nodes {
+            by_name
+                .entry(node.name.as_str())
+                .or_default()
+                .push((&node.origin, &node.proxy));
+        }
+        Self { by_name }
+    }
+
+    pub fn members(&self, group: &'a crate::engine::controller::Proxy) -> Vec<GroupMember<'a>> {
+        let mut members = Vec::new();
+        let mut seen = BTreeSet::new();
+        for name in group.all.iter().flatten().filter(|name| seen.insert(*name)) {
+            let candidates = self
+                .by_name
+                .get(name.as_str())
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let mut sources: Vec<_> = candidates
+                .iter()
+                .copied()
+                .filter(|(origin, _)| {
+                    candidates.len() == 1
+                        || group
+                            .declared_sources
+                            .as_ref()
+                            .is_some_and(|declared| declared.includes(name, origin))
+                })
+                .collect();
+            if candidates.len() > 1 {
+                sources.retain(|(origin, _)| {
+                    candidates
+                        .iter()
+                        .filter(|(other, _)| other == origin)
+                        .count()
+                        == 1
+                });
+                if let Some(declared) = &group.declared_sources {
+                    sources.sort_by_key(|(origin, _)| match origin {
+                        Origin::Local => 0,
+                        Origin::Provider(provider) => declared
+                            .providers
+                            .iter()
+                            .position(|p| p == provider)
+                            .map_or(usize::MAX, |i| i + 1),
+                    });
+                }
+            }
+            if sources.is_empty() {
+                members.push(GroupMember {
+                    name,
+                    origin: None,
+                    proxy: None,
+                    ambiguous: candidates.len() > 1,
+                });
+            } else {
+                let ambiguous = sources.len() > 1;
+                members.extend(sources.into_iter().map(|(origin, proxy)| GroupMember {
+                    name,
+                    origin: Some(origin),
+                    proxy: Some(proxy),
+                    ambiguous,
+                }));
+            }
+        }
+        members
+    }
+}
+
+/// A nested group is a direct controller route and gets one request.
 pub fn group_probe_targets(
     inventory: &Inventory,
     group: &str,
@@ -349,55 +428,44 @@ pub fn group_probe_targets(
     if inventory.provider_error.is_some() {
         return Err(GroupProbePreparationError::ProviderUnavailable);
     }
-    if !inventory.groups.contains_key(group) {
-        return Err(GroupProbePreparationError::MissingGroup);
+    let group = inventory
+        .groups
+        .get(group)
+        .ok_or(GroupProbePreparationError::MissingGroup)?;
+    Ok(MemberIndex::new(inventory)
+        .members(group)
+        .into_iter()
+        .filter_map(|member| {
+            Some(ProxyProbeTarget {
+                name: member.name.into(),
+                origin: member.origin?.clone(),
+            })
+        })
+        .collect())
+}
+
+fn qualified_target_exists(inventory: &Inventory, target: &ProxyProbeTarget) -> bool {
+    inventory.provider_error.is_none()
+        && (inventory
+            .nodes
+            .iter()
+            .filter(|n| n.name == target.name && n.origin == target.origin)
+            .count()
+            + usize::from(
+                target.origin == Origin::Local && inventory.groups.contains_key(&target.name),
+            )
+            == 1)
+}
+
+/// Group routes use the local controller endpoint. A name collision with a
+/// provider never grants authority to guess which member the group references.
+pub fn unique_probe_origin(inventory: &Inventory, name: &str) -> Option<Origin> {
+    if inventory.groups.contains_key(name) {
+        return (inventory.provider_error.is_none()
+            && inventory.nodes.iter().all(|node| node.name != name))
+        .then_some(Origin::Local);
     }
-    if inventory.nodes.len() > GROUP_PROBE_INVENTORY_LIMIT {
-        return Err(GroupProbePreparationError::InventoryTooLarge);
-    }
-    let mut nodes = BTreeMap::new();
-    for node in &inventory.nodes {
-        nodes
-            .entry(node.name.as_str())
-            .and_modify(|origin| *origin = None)
-            .or_insert(Some(&node.origin));
-    }
-    let mut visited = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let mut pending = vec![group];
-    let mut examined = 0;
-    let mut targets = Vec::new();
-    while let Some(name) = pending.pop() {
-        if !inventory.groups.contains_key(name) {
-            if let Some(Some(origin)) = nodes.get(name)
-                && seen.insert(name)
-            {
-                if targets.len() == GROUP_PROBE_TARGET_LIMIT {
-                    return Err(GroupProbePreparationError::TooManyTargets);
-                }
-                targets.push(ProxyProbeTarget {
-                    name: name.to_owned(),
-                    origin: (*origin).clone(),
-                });
-            }
-            continue;
-        }
-        if nodes.contains_key(name) || !visited.insert(name) {
-            continue;
-        }
-        let Some(members) = inventory.groups.get(name).and_then(|g| g.all.as_ref()) else {
-            continue;
-        };
-        examined += members.len();
-        if examined > GROUP_PROBE_MEMBER_LIMIT {
-            return Err(GroupProbePreparationError::MembershipTooLarge);
-        }
-        // Reversed stack preserves the controller's member order, including nested groups.
-        for member in members.iter().rev() {
-            pending.push(member);
-        }
-    }
-    Ok(targets)
+    unique_proxy(inventory, name)
 }
 
 /// Local comparison state only. The caller owns scheduling and must use a new
@@ -408,7 +476,10 @@ pub struct GroupProbeResults {
     epoch: u64,
     run_id: u64,
     url: url::Url,
-    rows: Vec<(ProxyProbeTarget, Option<ProxyProbeStatus>)>,
+    rows: Arc<Vec<(ProxyProbeTarget, Option<ProxyProbeStatus>)>>,
+    indices: Arc<BTreeMap<ProxyProbeTarget, usize>>,
+    next: usize,
+    settled: usize,
 }
 
 impl GroupProbeResults {
@@ -418,21 +489,37 @@ impl GroupProbeResults {
         url: url::Url,
         targets: Vec<ProxyProbeTarget>,
     ) -> Option<Self> {
-        if targets.len() > GROUP_PROBE_TARGET_LIMIT
-            || parse_probe_url(url.as_str()).as_ref() != Some(&url)
-        {
+        if parse_probe_url(url.as_str()).as_ref() != Some(&url) {
             return None;
         }
-        let mut seen = BTreeSet::new();
-        if targets.iter().any(|target| !seen.insert(&target.name)) {
+        let indices: BTreeMap<_, _> = targets
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(index, target)| (target, index))
+            .collect();
+        if indices.len() != targets.len() {
             return None;
         }
         Some(Self {
             epoch,
             run_id,
             url,
-            rows: targets.into_iter().map(|target| (target, None)).collect(),
+            indices: Arc::new(indices),
+            rows: Arc::new(targets.into_iter().map(|target| (target, None)).collect()),
+            next: 0,
+            settled: 0,
         })
+    }
+
+    pub fn status(&self, target: &ProxyProbeTarget) -> Option<&ProxyProbeStatus> {
+        self.rows[*self.indices.get(target)?].1.as_ref()
+    }
+
+    pub fn waiting(&self, target: &ProxyProbeTarget) -> bool {
+        self.indices
+            .get(target)
+            .is_some_and(|index| self.rows[*index].1.is_none())
     }
 
     pub fn rows(&self) -> &[(ProxyProbeTarget, Option<ProxyProbeStatus>)] {
@@ -443,19 +530,15 @@ impl GroupProbeResults {
         &self.url
     }
 
-    /// Only one target may be in flight; completed entries cannot be restarted.
     pub fn begin(&mut self, index: usize) -> bool {
-        if self
-            .rows
-            .iter()
-            .any(|(_, status)| *status == Some(ProxyProbeStatus::Running))
-        {
+        if index != self.next || self.next - self.settled >= GROUP_PROBE_CONCURRENCY {
             return false;
         }
-        let Some((_, status @ None)) = self.rows.get_mut(index) else {
+        let Some((_, status @ None)) = Arc::make_mut(&mut self.rows).get_mut(index) else {
             return false;
         };
         *status = Some(ProxyProbeStatus::Running);
+        self.next += 1;
         true
     }
 
@@ -470,13 +553,14 @@ impl GroupProbeResults {
         if epoch != self.epoch || run_id != self.run_id || status == ProxyProbeStatus::Running {
             return false;
         }
-        let Some((expected, current)) = self.rows.get_mut(index) else {
+        let Some((expected, current)) = Arc::make_mut(&mut self.rows).get_mut(index) else {
             return false;
         };
         if expected != target || *current != Some(ProxyProbeStatus::Running) {
             return false;
         }
         *current = Some(status);
+        self.settled += 1;
         true
     }
 }
@@ -721,6 +805,15 @@ impl GroupComparison {
         }
     }
 
+    pub fn is_current(&self, snapshot: &Snapshot, group: &str, url: Option<&url::Url>) -> bool {
+        self.group == group
+            && url == Some(self.results.url())
+            && !self.interrupted
+            && self.results.epoch == snapshot.probe_epoch
+            && self.results.run_id == snapshot.group_run_id
+            && self.mode == snapshot.mode
+    }
+
     /// Whether this completed comparison still belongs to the current snapshot.
     pub fn is_current_completed(
         &self,
@@ -755,11 +848,20 @@ impl GroupComparison {
                 .rows
                 .get(index)
                 .is_some_and(|(t, _)| t == target)
-            && snapshot
-                .inventory
-                .as_ref()
-                .and_then(|i| unique_proxy(i, &target.name))
-                == Some(target.origin.clone())
+            && snapshot.inventory.as_ref().is_some_and(|i| {
+                qualified_target_exists(i, target)
+                    && i.groups.get(&self.group).is_some_and(|group| {
+                        group
+                            .all
+                            .as_ref()
+                            .is_some_and(|members| members.contains(&target.name))
+                            && (unique_probe_origin(i, &target.name).as_ref()
+                                == Some(&target.origin)
+                                || group.declared_sources.as_ref().is_some_and(|sources| {
+                                    sources.includes(&target.name, &target.origin)
+                                }))
+                    })
+            })
     }
 }
 
@@ -1251,7 +1353,7 @@ impl Desktop {
         self.send(Command::ProbeProxy { epoch, target, url })
     }
 
-    /// Starts only an explicit comparison; the worker dispatches one request at a time.
+    /// Starts an explicit bounded comparison of the current group members.
     pub fn compare_group(&self, epoch: u64, group: &str, value: &str) -> io::Result<()> {
         let url = parse_probe_url(value)
             .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "Enter a valid HTTPS test URL"))?;
@@ -1260,7 +1362,9 @@ impl Desktop {
             || self.quit.load(Ordering::Acquire)
             || s.probe_epoch != epoch
             || !matches!(s.engine, EngineStatus::Running { .. })
-            || s.probe_busy
+            || s.probes.is_running()
+            || s.apply_pending()
+            || !matches!(s.mode, Some(RoutingMode::Global | RoutingMode::Rule))
             || s.inventory_stale
             || s.group_probe.as_ref().is_some_and(|g| g.active)
         {
@@ -2255,11 +2359,11 @@ fn run(
                     let resolved = s
                         .inventory
                         .as_ref()
-                        .and_then(|inventory| unique_proxy(inventory, &target.name));
+                        .is_some_and(|inventory| qualified_target_exists(inventory, &target));
                     if s.group_probe.as_ref().is_some_and(|g| g.active)
                         || cancelled()
                         || s.inventory_stale
-                        || resolved != Some(target.origin.clone())
+                        || !resolved
                     {
                         continue;
                     }
@@ -2487,8 +2591,7 @@ fn run(
 
         // The lock is held through the dispatch decision and thread creation. URL,
         // mode and session invalidation use the same lock and prevent later dispatches.
-        // Keep one controller delay request in flight at a time per contract.
-        const GROUP_PROBE_CONCURRENCY: usize = 1;
+        // Count workers across runs, including late replies after cancellation.
         if let Some(active) = &session
             && probe_inflight < GROUP_PROBE_CONCURRENCY
             && !cancelled()
@@ -2496,11 +2599,11 @@ fn run(
             let mut s = snapshot.lock().expect("snapshot poisoned");
             while probe_inflight < GROUP_PROBE_CONCURRENCY && !cancelled() {
                 let next = s.group_probe.as_ref().filter(|g| g.active).and_then(|g| {
+                    let index = g.results.next;
                     g.results
                         .rows
-                        .iter()
-                        .position(|(_, status)| status.is_none())
-                        .map(|index| (index, g.results.rows[index].0.clone()))
+                        .get(index)
+                        .map(|(target, _)| (index, target.clone()))
                 });
                 let Some((index, target)) = next else {
                     break;
@@ -2939,16 +3042,12 @@ fn finish_group_probe(
     if valid {
         let g = s.group_probe.as_mut().unwrap();
         if g.results.finish(epoch, run_id, index, target, status)
-            && g.results.rows.iter().all(|(_, status)| {
-                matches!(
-                    status,
-                    Some(ProxyProbeStatus::Measured(_) | ProxyProbeStatus::Unavailable)
-                )
-            })
+            && g.results.settled == g.results.rows.len()
         {
             g.active = false;
         }
     } else if let Some(g) = &mut s.group_probe
+        && g.results.epoch == epoch
         && g.results.run_id == run_id
         && g.active
     {
@@ -4271,6 +4370,10 @@ mod tests {
                     origin: Origin::Local
                 },
                 ProxyProbeTarget {
+                    name: "nested".into(),
+                    origin: Origin::Local
+                },
+                ProxyProbeTarget {
                     name: "b".into(),
                     origin: Origin::Provider("P".into())
                 },
@@ -4283,12 +4386,10 @@ mod tests {
     }
 
     #[test]
-    fn group_target_limits_fail_without_returning_partial_results() {
+    fn large_groups_dispatch_all_direct_members_in_bounded_waves() {
         use crate::engine::controller::{Node, Proxy};
         let mut inventory = Inventory::default();
-        let names: Vec<_> = (0..=GROUP_PROBE_TARGET_LIMIT)
-            .map(|i| format!("n{i}"))
-            .collect();
+        let names: Vec<_> = (0..300).map(|i| format!("n{i}")).collect();
         inventory.groups.insert(
             "root".into(),
             Proxy {
@@ -4304,27 +4405,21 @@ mod tests {
                 proxy: Proxy::default(),
             })
             .collect();
-        assert_eq!(
-            group_probe_targets(&inventory, "root"),
-            Err(GroupProbePreparationError::TooManyTargets)
-        );
-        inventory.groups.get_mut("root").unwrap().all =
-            Some(vec!["unknown".into(); GROUP_PROBE_MEMBER_LIMIT + 1]);
-        assert_eq!(
-            group_probe_targets(&inventory, "root"),
-            Err(GroupProbePreparationError::MembershipTooLarge)
-        );
-        inventory
-            .nodes
-            .resize_with(GROUP_PROBE_INVENTORY_LIMIT + 1, || Node {
-                name: "x".into(),
-                origin: Origin::Local,
-                proxy: Proxy::default(),
-            });
-        assert_eq!(
-            group_probe_targets(&inventory, "root"),
-            Err(GroupProbePreparationError::InventoryTooLarge)
-        );
+        let targets = group_probe_targets(&inventory, "root").unwrap();
+        assert_eq!(targets.len(), 300);
+        let mut results = GroupProbeResults::new(
+            1,
+            1,
+            parse_probe_url("https://example.test/").unwrap(),
+            targets.clone(),
+        )
+        .unwrap();
+        for i in 0..GROUP_PROBE_CONCURRENCY {
+            assert!(results.begin(i));
+        }
+        assert!(!results.begin(GROUP_PROBE_CONCURRENCY));
+        assert!(results.finish(1, 1, 3, &targets[3], ProxyProbeStatus::Measured(1)));
+        assert!(results.begin(GROUP_PROBE_CONCURRENCY));
     }
 
     #[test]
@@ -4345,14 +4440,14 @@ mod tests {
         let mut results =
             GroupProbeResults::new(4, 2, url.clone(), vec![target.clone(), other.clone()]).unwrap();
         assert!(results.begin(0));
-        assert!(!results.begin(1));
+        assert!(results.begin(1));
         assert!(!results.finish(3, 2, 0, &target, ProxyProbeStatus::Measured(10)));
         assert!(!results.finish(4, 1, 0, &target, ProxyProbeStatus::Measured(10)));
         assert!(!results.finish(4, 2, 0, &other, ProxyProbeStatus::Measured(10)));
         assert!(!results.finish(4, 2, 0, &target, ProxyProbeStatus::Running));
         assert!(results.finish(4, 2, 0, &target, ProxyProbeStatus::Measured(10)));
         assert!(!results.begin(0));
-        assert!(results.begin(1));
+        assert!(!results.begin(1));
         assert!(results.finish(4, 2, 1, &other, ProxyProbeStatus::Unavailable));
         assert_eq!(results.url, url);
         assert_eq!(results.rows()[0].1, Some(ProxyProbeStatus::Measured(10)));
@@ -4372,6 +4467,13 @@ mod tests {
         };
         let url = parse_probe_url("https://example.invalid/check").unwrap();
         let mut inventory = Inventory::default();
+        inventory.groups.insert(
+            "group".into(),
+            Proxy {
+                all: Some(vec!["a".into(), "b".into()]),
+                ..Default::default()
+            },
+        );
         for target in [&a, &b] {
             inventory.nodes.push(Node {
                 name: target.name.clone(),

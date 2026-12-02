@@ -2,7 +2,7 @@
 
 use meow_paw::{
     app::{
-        Desktop, EngineStatus, GROUP_PROBE_TARGET_LIMIT, ProviderRefreshOutcome, ProxyProbeStatus,
+        Desktop, EngineStatus, GROUP_PROBE_CONCURRENCY, ProviderRefreshOutcome, ProxyProbeStatus,
         Snapshot,
     },
     engine::controller::Origin,
@@ -477,27 +477,62 @@ fn explicit_group_comparison_uses_bounded_unambiguous_requests_and_ignores_stale
     });
     let epoch = started.probe_epoch;
 
-    // Preparation rejects the whole oversized group before any delay is dispatched.
-    let error = desktop
-        .compare_group(epoch, "Large", PROBE_URL)
-        .unwrap_err();
-    assert!(error.to_string().contains("TooManyTargets"), "{error}");
-    assert!(
-        !requests(dir.path())
+    // Hold every request at the controller. A serial worker cannot fill this
+    // window and an unbounded worker would send the remaining 140 requests.
+    desktop.compare_group(epoch, "Large", STALE_URL).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while requests(dir.path())
+        .iter()
+        .filter(|line| line.contains("%2Fstale"))
+        .count()
+        < GROUP_PROBE_CONCURRENCY
+    {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let held = desktop.snapshot();
+    let comparison = held.group_probe.unwrap();
+    assert_eq!(comparison.results.rows().len(), 150);
+    assert_eq!(
+        comparison
+            .results
+            .rows()
             .iter()
-            .any(|line| line.contains("/delay?") || line.contains("/healthcheck?"))
+            .filter(|(_, status)| *status == Some(ProxyProbeStatus::Running))
+            .count(),
+        GROUP_PROBE_CONCURRENCY
     );
-
+    desktop.edit_group_probe(
+        comparison.receipt(),
+        meow_paw::app::GroupProbeAction::Cancel,
+    );
+    assert!(desktop.snapshot().group_probe.unwrap().interrupted);
     desktop.compare_group(epoch, "Root", PROBE_URL).unwrap();
+    let replacement = desktop.snapshot().group_probe.unwrap().receipt();
+    assert_ne!(replacement, comparison.receipt());
+    desktop.edit_group_probe(
+        comparison.receipt(),
+        meow_paw::app::GroupProbeAction::Cancel,
+    );
+    assert!(desktop.snapshot().group_probe.unwrap().active);
+    fs::write(dir.path().join("release"), "go").unwrap();
+    assert_eq!(
+        requests(dir.path())
+            .iter()
+            .filter(|line| line.contains("%2Fstale"))
+            .count(),
+        GROUP_PROBE_CONCURRENCY
+    );
     let completed = wait_for(&desktop, |s| {
         s.group_probe.as_ref().is_some_and(|g| !g.active)
     });
     let comparison = completed.group_probe.unwrap();
     assert!(!comparison.interrupted);
-    let rows = comparison.results.rows();
-    assert_eq!(rows.len(), 4);
     assert_eq!(
-        rows.iter()
+        comparison
+            .results
+            .rows()
+            .iter()
             .map(|(target, status)| (target.name.as_str(), &target.origin, status.clone()))
             .collect::<Vec<_>>(),
         vec![
@@ -507,78 +542,26 @@ fn explicit_group_comparison_uses_bounded_unambiguous_requests_and_ignores_stale
                 Some(ProxyProbeStatus::Measured(17))
             ),
             (
-                "Provider Only",
-                &Origin::Provider("Feed".into()),
-                Some(ProxyProbeStatus::Measured(29))
-            ),
-            (
-                "Failure",
+                "Nested",
                 &Origin::Local,
                 Some(ProxyProbeStatus::Unavailable)
             ),
-            ("Zero", &Origin::Local, Some(ProxyProbeStatus::Unavailable)),
         ]
     );
-
-    // Hold the first request, invalidate its run, then deliver its late response.
-    desktop.compare_group(epoch, "Root", STALE_URL).unwrap();
-    wait_for_request(dir.path(), "example.invalid%2Fstale");
-    // Give the worker time to dispatch another request if it violates the
-    // one-in-flight bound, while the controller still holds the first reply.
-    thread::sleep(Duration::from_millis(350));
-    let held = desktop.snapshot();
-    let held_rows = held.group_probe.as_ref().unwrap().results.rows();
-    assert_eq!(held_rows[0].1, Some(ProxyProbeStatus::Running));
-    assert!(held_rows[1..].iter().all(|(_, status)| status.is_none()));
-    assert_eq!(
-        requests(dir.path())
-            .iter()
-            .filter(|line| line.contains("/delay?") || line.contains("/healthcheck?"))
-            .count(),
-        5
-    );
-    desktop.invalidate_group_probe();
-    fs::write(dir.path().join("release"), "go").unwrap();
-    let after_stale = wait_for(&desktop, |s| !s.probe_busy && s.group_probe.is_none());
-    assert_eq!(after_stale.probe_epoch, epoch);
-    desktop.compare_group(epoch, "Root", PROBE_URL).unwrap();
-    let again = wait_for(&desktop, |s| {
+    desktop.compare_group(epoch, "Nested", PROBE_URL).unwrap();
+    let nested = wait_for(&desktop, |s| {
         s.group_probe.as_ref().is_some_and(|g| !g.active)
     });
     assert_eq!(
-        again.group_probe.unwrap().results.rows()[0].1,
-        Some(ProxyProbeStatus::Measured(17))
+        nested.group_probe.unwrap().results.rows()[0].1,
+        Some(ProxyProbeStatus::Measured(29))
     );
-    drop(desktop);
-
     let lines = requests(dir.path());
-    let delay: Vec<_> = lines
-        .iter()
-        .filter(|line| line.contains("/delay?") || line.contains("/healthcheck?"))
-        .collect();
-    assert_eq!(delay.len(), 9, "{delay:?}");
-    let paths: Vec<_> = delay
-        .iter()
-        .map(|line| line.split_whitespace().nth(1).unwrap())
-        .collect();
-    for chunk in [&paths[..4], &paths[5..]] {
-        assert!(chunk[0].starts_with("/proxies/Alpha/delay?"), "{chunk:?}");
-        assert!(
-            chunk[1].starts_with("/providers/proxies/Feed/Provider%20Only/healthcheck?"),
-            "{chunk:?}"
-        );
-        assert!(chunk[2].starts_with("/proxies/Failure/delay?"), "{chunk:?}");
-        assert!(chunk[3].starts_with("/proxies/Zero/delay?"), "{chunk:?}");
-    }
-    assert!(paths[4].starts_with("/proxies/Alpha/delay?"));
-    for (index, path) in paths.iter().enumerate() {
-        let url = url::Url::parse(&format!("http://127.0.0.1{path}")).unwrap();
-        let query: Vec<_> = url.query_pairs().collect();
-        assert_eq!(query.len(), 2);
-        assert!(query.iter().any(|(k, v)| k == "timeout" && v == "2000"));
-        let expected_url = if index == 4 { STALE_URL } else { PROBE_URL };
-        assert!(query.iter().any(|(k, v)| k == "url" && v == expected_url));
-    }
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("/providers/proxies/Feed/Provider%20Only/healthcheck?"))
+    );
     assert!(
         lines.iter().all(|line| !line.starts_with("PUT ")
             && !line.starts_with("PATCH ")
@@ -715,9 +698,7 @@ fn serve(mut stream: TcpStream, secret: &str, dir: &Path) {
             "Collision".into(),
             serde_json::json!({"type":"Selector", "all":["Alpha"]}),
         );
-        let names: Vec<_> = (0..=GROUP_PROBE_TARGET_LIMIT)
-            .map(|i| format!("Large{i}"))
-            .collect();
+        let names: Vec<_> = (0..150).map(|i| format!("Large{i}")).collect();
         for name in &names {
             routes.insert(name.clone(), serde_json::json!({"type":"Direct"}));
         }
@@ -786,13 +767,13 @@ fn serve(mut stream: TcpStream, secret: &str, dir: &Path) {
         ("200 OK", serde_json::json!({"up":0,"down":0}))
     } else if path.starts_with("/logs?") {
         ("404 Not Found", serde_json::json!({}))
-    } else if path.starts_with("/proxies/Alpha/delay?") {
-        if path.contains("example.invalid%2Fstale") {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !dir.join("release").exists() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(10));
-            }
+    } else if path.starts_with("/proxies/Large") && path.contains("example.invalid%2Fstale") {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !dir.join("release").exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
         }
+        ("200 OK", serde_json::json!({"delay":45}))
+    } else if path.starts_with("/proxies/Alpha/delay?") {
         ("200 OK", serde_json::json!({"delay":17}))
     } else if path.starts_with("/providers/proxies/Feed/Provider%20Only/healthcheck?") {
         ("200 OK", serde_json::json!({"delay":29}))

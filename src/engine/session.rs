@@ -166,6 +166,7 @@ impl Session {
         let mut process = OwnedChild::spawn(&binary, directory.path(), &args)?;
         let controller =
             Controller::new(controller_addr.into(), secret.clone()).map_err(Error::other)?;
+        controller.set_group_declarations(profile);
         let started = Instant::now();
         wait_for_listeners(
             budget,
@@ -258,7 +259,9 @@ impl Session {
             .map_err(ApplyError::Prepare)?;
         self.controller
             .reload_config(staging.path())
-            .map_err(ApplyError::Reload)
+            .map_err(ApplyError::Reload)?;
+        self.controller.set_group_declarations(profile);
+        Ok(())
     }
 
     /// Fail closed before exporting the mixed port to an operating-system proxy.
