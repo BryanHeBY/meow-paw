@@ -431,6 +431,7 @@ pub enum Message {
     SystemProxyOff,
     SystemProxyOn,
     SystemProxyActive,
+    SystemProxyInactive,
     SystemProxyRecovery,
     SystemProxyBlocked,
     SystemProxyEnable,
@@ -1263,6 +1264,7 @@ fn english(key: Message) -> &'static str {
         }
         Message::SystemProxyOn => "On for this Paw session.",
         Message::SystemProxyActive => "On",
+        Message::SystemProxyInactive => "Off",
         Message::SystemProxyRecovery => {
             "A recovery record is present. Paw will restore it only if the desktop settings still match."
         }
@@ -2044,6 +2046,7 @@ fn chinese(key: Message) -> &'static str {
         Message::SystemProxyOff => "Paw 未接管；其他桌面代理设置可能仍在生效。",
         Message::SystemProxyOn => "已为当前 Paw 会话启用。",
         Message::SystemProxyActive => "已启用",
+        Message::SystemProxyInactive => "未启用",
         Message::SystemProxyRecovery => "发现恢复记录。仅在系统设置仍匹配时才会恢复。",
         Message::SystemProxyBlocked => "无法确认桌面代理归属。",
         Message::SystemProxyEnable => "启用系统代理",

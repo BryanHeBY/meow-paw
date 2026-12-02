@@ -68,24 +68,11 @@ fn settings_choice<T: Copy + Eq + 'static>(
         .iter()
         .find(|(value, _)| *value == selected)
         .map_or(choices[0].1, |(_, title)| *title);
-    let palette = paw.content_palette();
     let locale = paw.locale;
     let owner = cx.weak_entity();
-    Button::new(id)
-        .small()
-        .w(px(130.))
-        .h(px(30.))
+    controls::menu_button(id, selected_label)
+        .w(px(140.))
         .accessibility_label(format!("{label}: {selected_label}"))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .w_full()
-                .gap_2()
-                .child(selected_label)
-                .child(line_icon("icons/chevron-down.svg", palette.muted, 13.)),
-        )
         .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
             choices.iter().fold(menu, |menu, &(value, title)| {
                 let owner = owner.clone();
@@ -514,10 +501,7 @@ impl Paw {
                 settings_value_row(
                     palette,
                     self.locale.message(Message::ProxyEnvironment),
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
+                    controls::row()
                         .child(settings_choice(
                             "proxy-env-shell",
                             self.locale.message(Message::ProxyEnvironment),
@@ -528,14 +512,15 @@ impl Paw {
                             cx,
                         ))
                         .child(
-                            Button::new("copy-proxy-env")
-                                .small()
-                                .w(px(30.))
-                                .h(px(30.))
-                                .child(line_icon("icons/copy.svg", palette.text, 15.))
-                                .accessibility_label(self.locale.message(Message::CopyProxyEnv))
-                                .tooltip(self.locale.message(Message::CopyProxyEnv))
-                                .on_click(cx.listener(|this, _, window, cx| {
+                            controls::icon_button(
+                                palette,
+                                "copy-proxy-env",
+                                "icons/copy.svg",
+                                self.locale.message(Message::CopyProxyEnv),
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
                                     notice::copy(
                                         this.proxy_env_command(),
                                         this.locale,
@@ -543,7 +528,8 @@ impl Paw {
                                         window,
                                         cx,
                                     );
-                                })),
+                                },
+                            )),
                         ),
                 ),
             ))

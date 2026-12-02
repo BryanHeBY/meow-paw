@@ -56,7 +56,7 @@ fn shell_select_and_tray_copy_use_the_same_live_port(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let selector = window.find("proxy-env-shell").bounds();
         let copy = window.find("copy-proxy-env").bounds();
-        assert_eq!(selector.size.height, px(30.));
+        assert_eq!(selector.size.height, px(32.));
         assert_eq!(copy.size.height, selector.size.height);
         assert_eq!(copy.center().y, selector.center().y);
         select_option(window, "proxy-env-shell", "Fish", cx);
@@ -171,4 +171,75 @@ fn search_scrolls_to_the_setting_and_focuses_dns_and_timeout_editors(cx: &mut Te
                 .is_focused(window)
         );
     });
+}
+
+#[gpui_kit::test]
+fn system_proxy_controls_leave_usable_text_width_in_every_state(cx: &mut TestAppContext) {
+    use meow_paw::app::ProxyState;
+    use std::num::NonZeroU16;
+
+    cx.update(gpui_kit::init);
+    for locale in [Locale::En, Locale::ZhCn] {
+        let holder = Rc::new(RefCell::new(None));
+        let capture = holder.clone();
+        let (_, ui) = cx.add_window_view(move |window, cx| {
+            let paw = open(
+                Some("/fixture/render-only-meow".into()),
+                None,
+                (Page::Settings, locale),
+                false,
+                (Preferences::discover(false).0, None),
+                window,
+                cx,
+            );
+            *capture.borrow_mut() = Some(paw.clone());
+            gpui_kit::base::Root::new(paw, window, cx)
+        });
+        let paw = holder.borrow_mut().take().unwrap();
+        for width in [520., 1120.] {
+            ui.simulate_resize(size(px(width), px(600.)));
+            ui.update(|window, cx| {
+                window.activate_window();
+                for (state, action) in [
+                    (ProxyState::Unavailable, None),
+                    (ProxyState::Off, Some(Message::SystemProxyEnable)),
+                    (
+                        ProxyState::On(NonZeroU16::new(17893).unwrap()),
+                        Some(Message::SystemProxyDisable),
+                    ),
+                    (ProxyState::Recovery, Some(Message::SystemProxyRestore)),
+                ] {
+                    paw.update(cx, |paw, cx| {
+                        paw.snapshot.engine = EngineStatus::Running { mixed_port: 17893 };
+                        paw.snapshot.system_proxy = state;
+                        cx.notify();
+                    });
+                    window.render_frame(cx);
+                    let row = window.find("settings-system-proxy").bounds();
+                    let title = window.find("settings-system-proxy-title").bounds();
+                    let help = window.find("settings-system-proxy-help").bounds();
+                    assert!(
+                        title.size.width >= px(if locale == Locale::ZhCn { 30. } else { 70. }),
+                        "{locale:?} {width}px {state:?} {title:?}"
+                    );
+                    assert!(
+                        title.size.height <= px(25.),
+                        "{locale:?} {width}px {state:?} {title:?}"
+                    );
+                    assert!(
+                        help.size.width > px(290.) && row.size.height <= px(145.),
+                        "{locale:?} {width}px {state:?} {row:?}"
+                    );
+                    if let Some(action) = action {
+                        let button = window.find("managed-system-proxy-action");
+                        assert_eq!(button.label(), Some(locale.message(action)));
+                        assert!(button.visible() && button.bounds().right() <= row.right());
+                        assert_eq!(button.bounds().size.height, px(32.));
+                    } else {
+                        assert!(window.try_find("managed-system-proxy-action").is_none());
+                    }
+                }
+            });
+        }
+    }
 }

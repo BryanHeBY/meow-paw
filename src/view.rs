@@ -2951,61 +2951,73 @@ impl Paw {
         };
         let action = self.settings_proxy_action();
         let detail = actionable_proxy_error(state, self.snapshot.system_proxy_error.as_deref());
-        let compact_status = match state {
-            ProxyState::Unavailable => Message::Unavailable,
-            _ => status,
+        let badge = match state {
+            ProxyState::On(_) => Some((Message::SystemProxyActive, palette.good, palette.good_fill)),
+            ProxyState::Off => Some((Message::SystemProxyInactive, palette.muted, palette.canvas)),
+            ProxyState::Unavailable => Some((Message::Unavailable, palette.muted, palette.canvas)),
+            _ => None,
         };
-        let control = div()
+
+        div()
+            .mx_3()
+            .py_2()
+            .border_t_1()
+            .border_color(rgb(palette.divider))
             .flex()
-            .items_center()
-            .gap_2()
-            .child(compact_chip(
-                self.locale.message(compact_status),
-                if matches!(state, ProxyState::On(_)) {
-                    palette.good
-                } else {
-                    palette.muted
-                },
-                if matches!(state, ProxyState::On(_)) {
-                    palette.good_fill
-                } else {
-                    palette.canvas
-                },
-            ))
-            .when_some(action, |row, action| {
-                row.child(
-                    subscription_button(
-                        "managed-system-proxy-action",
-                        self.locale.message(action.message()),
-                        false,
-                        cx,
+            .flex_col()
+            .gap_1()
+            .child(
+                controls::row()
+                    .flex_wrap()
+                    .justify_between()
+                    .child(
+                        controls::row().min_w_0().child(
+                            div()
+                                .id("settings-system-proxy-title")
+                                .test_support()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(self.locale.message(Message::SystemProxy)),
+                        )
+                        .when_some(badge, |row, (badge, text, background)| {
+                            row.child(compact_chip(self.locale.message(badge), text, background))
+                        }),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.dispatch_system_proxy(action, Page::Settings, cx);
-                    })),
-                )
-            });
-        let help = div()
-            .child(self.locale.message(Message::SystemProxyHelp))
-            .when(compact_status != status, |row| {
-                row.child(div().child(self.locale.message(status)))
-            })
-            .when_some(
-                match state {
-                    ProxyState::On(port) => Some(port),
-                    _ => None,
-                },
-                |row, port| row.child(div().child(format!("127.0.0.1:{port}"))),
+                    .when_some(action, |row, action| {
+                        row.child(
+                            subscription_button(
+                                "managed-system-proxy-action",
+                                self.locale.message(action.message()),
+                                false,
+                                cx,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.dispatch_system_proxy(action, Page::Settings, cx);
+                            })),
+                        )
+                    }),
             )
-            .when_some(detail, |row, error| {
-                row.child(div().text_color(rgb(palette.error)).child(error.to_owned()))
-            });
-        form_row_with_detail(
-            palette,
-            self.locale.message(Message::SystemProxy),
-            help,
-            control,
-        )
+            .child(
+                div()
+                    .id("settings-system-proxy-help")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(rgb(palette.muted))
+                    .child(div().child(self.locale.message(Message::SystemProxyHelp)))
+                    .child(div().child(self.locale.message(status)))
+                    .when_some(
+                        match state {
+                            ProxyState::On(port) => Some(port),
+                            _ => None,
+                        },
+                        |row, port| row.child(div().child(format!("127.0.0.1:{port}"))),
+                    )
+                    .when_some(detail, |row, error| {
+                        row.child(div().text_color(rgb(palette.error)).child(error.to_owned()))
+                    }),
+            )
     }
 
     fn can_change_binary(&self) -> bool {
