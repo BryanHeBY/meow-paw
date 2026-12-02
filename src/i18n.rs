@@ -230,7 +230,7 @@ pub enum Message {
     NetAdvTabBypassPac,
     NetAdvTabServiceTun,
     NetAdvAllowLan,
-    NetAdvAllowLanWarn,
+    NetAdvLiveReadOnly,
     NetAdvIpv6,
     NetAdvUnifiedDelay,
     NetAdvTcpConcurrent,
@@ -1102,7 +1102,9 @@ fn english(key: Message) -> &'static str {
         Message::NetAdvTabBypassPac => "Bypass & PAC",
         Message::NetAdvTabServiceTun => "Service & TUN",
         Message::NetAdvAllowLan => "Allow LAN",
-        Message::NetAdvAllowLanWarn => "Exposes local proxy ports to your LAN when enabled.",
+        Message::NetAdvLiveReadOnly => {
+            "The managed Meow does not support changing this while running."
+        }
         Message::NetAdvIpv6 => "IPv6 routing",
         Message::NetAdvUnifiedDelay => "Unified delay",
         Message::NetAdvTcpConcurrent => "TCP concurrent",
@@ -1869,7 +1871,7 @@ fn chinese(key: Message) -> &'static str {
         Message::NetAdvTabBypassPac => "绕过与 PAC",
         Message::NetAdvTabServiceTun => "特权服务与 TUN",
         Message::NetAdvAllowLan => "允许局域网连接",
-        Message::NetAdvAllowLanWarn => "开启后将向局域网暴露本地代理端口。",
+        Message::NetAdvLiveReadOnly => "托管的 Meow 不支持在运行时修改此项。",
         Message::NetAdvIpv6 => "启用 IPv6",
         Message::NetAdvUnifiedDelay => "统一延迟",
         Message::NetAdvTcpConcurrent => "TCP 并发",

@@ -52,7 +52,10 @@ impl NetworkAdvancedPanel {
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             if let Some(desktop) = &paw.desktop {
                 let epoch = paw.snapshot.probe_epoch;
-                let _ = desktop.patch_runtime_config(epoch, patch);
+                paw.error = desktop
+                    .patch_runtime_config(epoch, patch)
+                    .err()
+                    .map(|err| err.to_string());
                 cx.notify();
             }
             #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -106,6 +109,10 @@ impl Render for NetworkAdvancedPanel {
         });
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         let live_cfg = paw.snapshot.runtime_config.clone();
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let live_error = paw.snapshot.action_error.clone();
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        let live_error: Option<String> = None;
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let live_cfg: Option<meow_paw::engine::controller::RuntimeConfig> = None;
 
@@ -164,77 +171,72 @@ impl Render for NetworkAdvancedPanel {
                     type ToggleCb = Box<
                         dyn Fn(&mut NetworkAdvancedPanel, bool, &mut Context<NetworkAdvancedPanel>),
                     >;
-                    let toggle_row = |id: &'static str,
-                                      title: &'static str,
-                                      subtitle: Option<&'static str>,
-                                      checked: bool,
-                                      first: bool,
-                                      on_change: ToggleCb| {
-                        div()
-                            .py_2()
-                            .when(!first, |row| {
-                                row.border_t_1().border_color(rgb(palette.divider))
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(title),
-                                    )
-                                    .when_some(subtitle, |el, s| {
-                                        el.child(
-                                            div().text_xs().text_color(rgb(palette.muted)).child(s),
+                    let toggle_row =
+                        |id: &'static str,
+                         title: &'static str,
+                         subtitle: Option<&'static str>,
+                         checked: bool,
+                         first: bool,
+                         on_change: Option<ToggleCb>| {
+                            let switch = Switch::new(id)
+                                .checked(checked)
+                                .disabled(on_change.is_none());
+                            let switch = match on_change {
+                                Some(on_change) => switch.on_change(cx.listener(
+                                    move |this, next: &bool, _, cx| {
+                                        on_change(this, *next, cx);
+                                    },
+                                )),
+                                None => switch,
+                            };
+                            div()
+                                .py_2()
+                                .when(!first, |row| {
+                                    row.border_t_1().border_color(rgb(palette.divider))
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(title),
                                         )
-                                    }),
-                            )
-                            .child(Switch::new(id).checked(checked).on_change(cx.listener(
-                                move |this, next: &bool, _, cx| {
-                                    on_change(this, *next, cx);
-                                },
-                            )))
-                    };
+                                        .when_some(subtitle, |el, s| {
+                                            el.child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(palette.muted))
+                                                    .child(s),
+                                            )
+                                        }),
+                                )
+                                .child(switch)
+                        };
                     div()
                         .flex()
                         .flex_col()
                         .child(toggle_row(
                             "rt-ipv6",
                             locale.message(Message::NetAdvIpv6),
-                            None,
+                            Some(locale.message(Message::NetAdvLiveReadOnly)),
                             cfg.ipv6,
                             true,
-                            Box::new(|this, next, cx| {
-                                this.patch_runtime(
-                                    RuntimeConfigPatch {
-                                        ipv6: Some(next),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                );
-                            }),
+                            None,
                         ))
                         .child(toggle_row(
                             "rt-unified-delay",
                             locale.message(Message::NetAdvUnifiedDelay),
-                            None,
+                            Some(locale.message(Message::NetAdvLiveReadOnly)),
                             cfg.unified_delay,
                             false,
-                            Box::new(|this, next, cx| {
-                                this.patch_runtime(
-                                    RuntimeConfigPatch {
-                                        unified_delay: Some(next),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                );
-                            }),
+                            None,
                         ))
                         .child(toggle_row(
                             "rt-tcp-concurrent",
@@ -242,7 +244,7 @@ impl Render for NetworkAdvancedPanel {
                             None,
                             cfg.tcp_concurrent,
                             false,
-                            Box::new(|this, next, cx| {
+                            Some(Box::new(|this, next, cx| {
                                 this.patch_runtime(
                                     RuntimeConfigPatch {
                                         tcp_concurrent: Some(next),
@@ -250,23 +252,15 @@ impl Render for NetworkAdvancedPanel {
                                     },
                                     cx,
                                 );
-                            }),
+                            })),
                         ))
                         .child(toggle_row(
                             "rt-allow-lan",
                             locale.message(Message::NetAdvAllowLan),
-                            Some(locale.message(Message::NetAdvAllowLanWarn)),
+                            Some(locale.message(Message::NetAdvLiveReadOnly)),
                             cfg.allow_lan,
                             false,
-                            Box::new(|this, next, cx| {
-                                this.patch_runtime(
-                                    RuntimeConfigPatch {
-                                        allow_lan: Some(next),
-                                        ..Default::default()
-                                    },
-                                    cx,
-                                );
-                            }),
+                            None,
                         ))
                         .child(
                             div()
@@ -359,6 +353,9 @@ impl Render for NetworkAdvancedPanel {
                                     ),
                                 )),
                         )
+                        .when_some(live_error, |panel, error| {
+                            panel.child(div().text_sm().text_color(rgb(palette.error)).child(error))
+                        })
                         .into_any_element()
                 } else {
                     div()

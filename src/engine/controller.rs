@@ -310,20 +310,27 @@ pub struct RuntimeConfig {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RuntimeConfigPatch {
-    #[serde(rename = "allow-lan", skip_serializing_if = "Option::is_none")]
-    pub allow_lan: Option<bool>,
-    #[serde(rename = "bind-address", skip_serializing_if = "Option::is_none")]
-    pub bind_address: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ipv6: Option<bool>,
     #[serde(rename = "log-level", skip_serializing_if = "Option::is_none")]
     pub log_level: Option<String>,
-    #[serde(rename = "unified-delay", skip_serializing_if = "Option::is_none")]
-    pub unified_delay: Option<bool>,
     #[serde(rename = "tcp-concurrent", skip_serializing_if = "Option::is_none")]
     pub tcp_concurrent: Option<bool>,
     #[serde(rename = "find-process-mode", skip_serializing_if = "Option::is_none")]
     pub find_process_mode: Option<String>,
+}
+
+impl RuntimeConfigPatch {
+    pub(crate) fn matches(&self, config: &RuntimeConfig) -> bool {
+        self.log_level
+            .as_ref()
+            .is_none_or(|level| config.log_level.eq_ignore_ascii_case(level))
+            && self
+                .tcp_concurrent
+                .is_none_or(|value| config.tcp_concurrent == value)
+            && self
+                .find_process_mode
+                .as_ref()
+                .is_none_or(|mode| config.find_process_mode.eq_ignore_ascii_case(mode))
+    }
 }
 
 impl Controller {
@@ -678,8 +685,9 @@ impl Controller {
     fn sample_ndjson_frame<T: DeserializeOwned>(
         &self,
         parts: &[&str],
+        is_sample: impl Fn(&T) -> bool,
     ) -> Result<T, ControllerError> {
-        // Streaming telemetry endpoints stay open; read only the first frame.
+        // Bound each streamed sample by the controller timeout and the response budget.
         let url = self.endpoint(parts);
         let mut request = self.agent.get(url.as_str());
         if !self.secret.is_empty() {
@@ -691,18 +699,32 @@ impl Controller {
         }
         let mut reader = BufReader::new(response.body_mut().as_reader().take(4096));
         let mut frame = Vec::new();
-        reader
-            .read_until(b'\n', &mut frame)
-            .map_err(|_| ControllerError::Unreachable)?;
-        serde_json::from_slice(&frame).map_err(|_| ControllerError::InvalidResponse)
+        loop {
+            frame.clear();
+            if reader
+                .read_until(b'\n', &mut frame)
+                .map_err(|_| ControllerError::Unreachable)?
+                == 0
+            {
+                return Err(ControllerError::InvalidResponse);
+            }
+            let sample =
+                serde_json::from_slice(&frame).map_err(|_| ControllerError::InvalidResponse)?;
+            if is_sample(&sample) {
+                return Ok(sample);
+            }
+        }
     }
 
     pub fn traffic(&self) -> Result<Traffic, ControllerError> {
-        self.sample_ndjson_frame(&["traffic"])
+        self.sample_ndjson_frame(&["traffic"], |_| true)
     }
 
     pub fn memory(&self) -> Result<MemoryUsage, ControllerError> {
-        self.sample_ndjson_frame(&["memory"])
+        // Meow sends an all-zero bootstrap frame before publishing process memory.
+        self.sample_ndjson_frame(&["memory"], |sample: &MemoryUsage| {
+            sample.inuse != 0 || sample.oslimit != 0
+        })
     }
 
     pub fn version(&self) -> Result<CoreVersion, ControllerError> {
@@ -1244,9 +1266,31 @@ mod tests {
     }
 
     #[test]
+    fn runtime_patch_requires_matching_confirmed_values() {
+        let patch = RuntimeConfigPatch {
+            log_level: Some("warning".into()),
+            tcp_concurrent: Some(true),
+            find_process_mode: Some("strict".into()),
+        };
+        let mut confirmed = RuntimeConfig {
+            log_level: "warning".into(),
+            tcp_concurrent: true,
+            find_process_mode: "Strict".into(),
+            ..RuntimeConfig::default()
+        };
+        assert!(patch.matches(&confirmed));
+        confirmed.tcp_concurrent = false;
+        assert!(!patch.matches(&confirmed));
+    }
+
+    #[test]
     fn reads_memory_frame_and_sanitized_core_version() {
         let (c, worker) = fixture(vec![
-            ("GET /memory HTTP/", "{\"inuse\":12582912,\"oslimit\":0}\n"),
+            (
+                "GET /memory HTTP/",
+                "{\"inuse\":0,\"oslimit\":0}\n{\"inuse\":12582912,\"oslimit\":0}\n",
+            ),
+            ("GET /memory HTTP/", "{\"inuse\":0,\"oslimit\":0}\n"),
             (
                 "GET /version HTTP/",
                 r#"{"version":" meow 0.29.1 ","meta":true}"#,
@@ -1263,6 +1307,7 @@ mod tests {
                 oslimit: 0,
             }
         );
+        assert!(matches!(c.memory(), Err(ControllerError::InvalidResponse)));
         assert_eq!(
             c.version().unwrap(),
             CoreVersion {

@@ -1851,35 +1851,31 @@ fn run(
                     );
                 }
             }
-            Ok(Command::PatchRuntimeConfig { epoch, mut patch }) => {
+            Ok(Command::PatchRuntimeConfig { epoch, patch }) => {
                 if epoch == generation
                     && !cancelled()
                     && let Some(active) = session.as_ref()
                 {
-                    if let Some(allow_lan) = patch.allow_lan
-                        && patch.bind_address.is_none()
-                    {
-                        patch.bind_address = Some(if allow_lan { "*" } else { "127.0.0.1" }.into());
-                    }
-                    match active.controller.patch_runtime_config(&patch) {
-                        Ok(()) => {
-                            let updated = active.controller.runtime_config().ok();
-                            change(snapshot, |s| {
-                                if s.probe_epoch == epoch {
-                                    s.runtime_config = updated;
-                                    s.action_error = None;
-                                }
-                            });
+                    let result = active.controller.patch_runtime_config(&patch);
+                    // A request can time out after Meow applied it. Always
+                    // read back the live settings before rendering the result.
+                    let updated = active.controller.runtime_config().ok();
+                    let confirmed = updated.as_ref().is_some_and(|cfg| patch.matches(cfg));
+                    let error = if confirmed {
+                        None
+                    } else if result.is_err() {
+                        Some("Could not apply runtime configuration patch.".into())
+                    } else {
+                        Some("The running Meow did not confirm the requested configuration.".into())
+                    };
+                    change(snapshot, |s| {
+                        if s.probe_epoch == epoch {
+                            if updated.is_some() {
+                                s.runtime_config = updated;
+                            }
+                            s.action_error = error;
                         }
-                        Err(_) => {
-                            change(snapshot, |s| {
-                                if s.probe_epoch == epoch {
-                                    s.action_error =
-                                        Some("Could not apply runtime configuration patch.".into());
-                                }
-                            });
-                        }
-                    }
+                    });
                 }
             }
             Ok(Command::SystemProxy(action)) => {
