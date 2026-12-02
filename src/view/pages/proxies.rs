@@ -66,49 +66,44 @@ impl Paw {
         {
             use meow_paw::engine::controller::RoutingMode;
             if let Some(receipt @ (_, _, active)) = home_dashboard::mode_receipt(&self.snapshot) {
-                return segmented_trough(palette)
-                    .children(
-                        RoutingMode::ALL
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, mode)| {
-                                let selected = mode == active;
-                                let label = self.locale.message(match mode {
-                                    RoutingMode::Rule => Message::ModeRule,
-                                    RoutingMode::Global => Message::ModeGlobal,
-                                    RoutingMode::Direct => Message::ModeDirect,
-                                });
-                                let accessible_label = if selected {
-                                    format!(
-                                        "{} · {}",
-                                        label,
-                                        self.locale.message(Message::ActiveTab)
-                                    )
-                                } else {
-                                    label.to_owned()
-                                };
-                                segmented_item(palette, ("routing-mode", index), label, selected, false)
-                                    .accessibility_label(accessible_label)
-                                    .px_2()
-                                    .on_click(cx.listener(move |this, event, _, cx| {
-                                        if matches!(event, ClickEvent::Keyboard(_)) {
-                                            cx.stop_propagation();
-                                        }
-                                        if active != mode
-                                            && !this.quit_pending()
-                                            && let Some(desktop) = &this.desktop
-                                            && home_dashboard::mode_receipt(&desktop.snapshot())
-                                                == Some(receipt)
-                                        {
-                                            this.error = desktop
-                                                .set_owned_mode(receipt.0, receipt.1, mode)
-                                                .err()
-                                                .map(|e| e.to_string());
-                                            cx.notify();
-                                        }
-                                    }))
-                            }),
-                    );
+                return segmented_trough(palette).children(
+                    RoutingMode::ALL
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, mode)| {
+                            let selected = mode == active;
+                            let label = self.locale.message(match mode {
+                                RoutingMode::Rule => Message::ModeRule,
+                                RoutingMode::Global => Message::ModeGlobal,
+                                RoutingMode::Direct => Message::ModeDirect,
+                            });
+                            let accessible_label = if selected {
+                                format!("{} · {}", label, self.locale.message(Message::ActiveTab))
+                            } else {
+                                label.to_owned()
+                            };
+                            segmented_item(palette, ("routing-mode", index), label, selected, false)
+                                .accessibility_label(accessible_label)
+                                .px_2()
+                                .on_click(cx.listener(move |this, event, _, cx| {
+                                    if matches!(event, ClickEvent::Keyboard(_)) {
+                                        cx.stop_propagation();
+                                    }
+                                    if active != mode
+                                        && !this.quit_pending()
+                                        && let Some(desktop) = &this.desktop
+                                        && home_dashboard::mode_receipt(&desktop.snapshot())
+                                            == Some(receipt)
+                                    {
+                                        this.error = desktop
+                                            .set_owned_mode(receipt.0, receipt.1, mode)
+                                            .err()
+                                            .map(|e| e.to_string());
+                                        cx.notify();
+                                    }
+                                }))
+                        }),
+                );
             }
         }
         self.session_header_status()

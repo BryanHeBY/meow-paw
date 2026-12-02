@@ -439,12 +439,17 @@ impl Preferences {
             None => None,
             Some(raw) => Some(
                 meow_paw::app::parse_probe_url(raw)
-                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid probe URL"))?
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "Invalid probe URL")
+                    })?
                     .to_string(),
             ),
         };
         if !(500..=15_000).contains(&timeout_ms) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid probe timeout"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Invalid probe timeout",
+            ));
         }
         self.persist(|next| {
             next.default_probe_url = url;

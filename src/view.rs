@@ -23,9 +23,8 @@ mod appearance;
 mod backup_dialog;
 mod controls;
 use controls::{
-    danger_button, secondary as semantic_secondary_button,
-    secondary as themed_secondary_button, secondary_state as semantic_secondary_button_state,
-    segmented_item, segmented_trough,
+    danger_button, secondary as semantic_secondary_button, secondary as themed_secondary_button,
+    secondary_state as semantic_secondary_button_state, segmented_item, segmented_trough,
 };
 mod dialog;
 mod theme;
@@ -41,8 +40,8 @@ mod group_view_preferences;
 mod home_dashboard;
 mod home_info;
 mod home_network_cards;
-mod home_sites_editor;
 mod home_routes;
+mod home_sites_editor;
 mod home_traffic;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use crate::preferences::ProxyOrder;
@@ -87,9 +86,7 @@ mod connection_close_review;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod connection_order;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-use connection_order::{
-    ConnectionOrder, ConnectionProtocol, matching_connections,
-};
+use connection_order::{ConnectionOrder, ConnectionProtocol, matching_connections};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -1040,7 +1037,9 @@ fn register_page_filter_shortcut(
 pub fn seed_proxy_fixture(paw: &Entity<Paw>, cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
-        use meow_paw::engine::controller::{Inventory, Node, Origin, ProviderStatus, Proxy, RoutingMode};
+        use meow_paw::engine::controller::{
+            Inventory, Node, Origin, ProviderStatus, Proxy, RoutingMode,
+        };
         let group = |kind: &str, selected: &str, members: &[&str]| Proxy {
             kind: kind.into(),
             now: Some(selected.into()),
@@ -1083,12 +1082,17 @@ pub fn seed_proxy_fixture(paw: &Entity<Paw>, cx: &mut App) {
                 (hk, "Shadowsocks", true, 98),
                 ("Singapore East", "Socks5", true, 650),
                 ("DIRECT", "Direct", false, 0),
-            ].into_iter().map(|(name, kind, udp, delay)| Node {
-                name: name.into(), origin: Origin::Local,
+            ]
+            .into_iter()
+            .map(|(name, kind, udp, delay)| Node {
+                name: name.into(),
+                origin: Origin::Local,
                 proxy: serde_json::from_value(serde_json::json!({
                     "type": kind, "udp": udp, "history": [{"delay": delay}]
-                })).expect("valid proxy fixture"),
-            }).collect(),
+                }))
+                .expect("valid proxy fixture"),
+            })
+            .collect(),
             providers: [(
                 provider.into(),
                 ProviderStatus {
@@ -2475,27 +2479,29 @@ impl Paw {
                 .spawn(async move { store.rename(id, &name) })
                 .await;
             let succeeded = result.is_ok();
-            let close = weak.update(cx, |paw, cx| {
-                let close = succeeded && paw.subscription_rename.as_ref() == Some(&path);
-                paw.subscription_busy = false;
-                match result {
-                    Ok(metadata) => {
-                        paw.subscription_metadata.insert(path, Some(metadata));
-                        paw.subscription_rename = None;
-                    }
-                    Err(error) => {
-                        if paw.page != Page::Profiles {
+            let close = weak
+                .update(cx, |paw, cx| {
+                    let close = succeeded && paw.subscription_rename.as_ref() == Some(&path);
+                    paw.subscription_busy = false;
+                    match result {
+                        Ok(metadata) => {
+                            paw.subscription_metadata.insert(path, Some(metadata));
                             paw.subscription_rename = None;
                         }
-                        paw.subscription_notice = Some(subscription_write_feedback(
-                            error,
-                            Message::SubscriptionNameSaveFailed,
-                        ));
+                        Err(error) => {
+                            if paw.page != Page::Profiles {
+                                paw.subscription_rename = None;
+                            }
+                            paw.subscription_notice = Some(subscription_write_feedback(
+                                error,
+                                Message::SubscriptionNameSaveFailed,
+                            ));
+                        }
                     }
-                }
-                cx.notify();
-                close
-            }).unwrap_or(false);
+                    cx.notify();
+                    close
+                })
+                .unwrap_or(false);
             if close {
                 let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));
             }
@@ -2983,7 +2989,9 @@ impl Paw {
         let action = self.settings_proxy_action();
         let detail = actionable_proxy_error(state, self.snapshot.system_proxy_error.as_deref());
         let badge = match state {
-            ProxyState::On(_) => Some((Message::SystemProxyActive, palette.good, palette.good_fill)),
+            ProxyState::On(_) => {
+                Some((Message::SystemProxyActive, palette.good, palette.good_fill))
+            }
             ProxyState::Off => Some((Message::SystemProxyInactive, palette.muted, palette.canvas)),
             ProxyState::Unavailable => Some((Message::Unavailable, palette.muted, palette.canvas)),
             _ => None,
@@ -3575,13 +3583,18 @@ impl Render for Paw {
             .child(
                 div()
                     .id("paw-workspace")
-                    .when(self.page == Page::Profiles && self.profiles_drop_available(), |workspace| {
-                        workspace
-                            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(rgb(content.accent)).border_1())
-                            .on_drop(cx.listener(|paw, drop: &ExternalPaths, _, cx| {
-                                paw.import_yaml_copies(drop.paths().to_vec(), cx);
-                            }))
-                    })
+                    .when(
+                        self.page == Page::Profiles && self.profiles_drop_available(),
+                        |workspace| {
+                            workspace
+                                .drag_over::<ExternalPaths>(move |style, _, _, _| {
+                                    style.border_color(rgb(content.accent)).border_1()
+                                })
+                                .on_drop(cx.listener(|paw, drop: &ExternalPaths, _, cx| {
+                                    paw.import_yaml_copies(drop.paths().to_vec(), cx);
+                                }))
+                        },
+                    )
                     .flex_1()
                     .h_full()
                     .min_w_0()
@@ -3831,7 +3844,14 @@ fn ghost_icon_button(
     label: impl Into<SharedString>,
     disabled: bool,
 ) -> SemanticButton {
-    controls::icon(palette, id, icon, label, controls::Density::Compact, disabled)
+    controls::icon(
+        palette,
+        id,
+        icon,
+        label,
+        controls::Density::Compact,
+        disabled,
+    )
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -4046,7 +4066,10 @@ fn mode_groups(
     use meow_paw::engine::controller::RoutingMode;
     let global = inventory.groups.get_key_value("GLOBAL");
     let mut seen = std::collections::HashSet::new();
-    let mut visible: Vec<_> = inventory.group_order.iter().chain(inventory.groups.keys())
+    let mut visible: Vec<_> = inventory
+        .group_order
+        .iter()
+        .chain(inventory.groups.keys())
         .filter(|name| name.as_str() != "GLOBAL" && seen.insert(name.as_str()))
         .filter_map(|name| inventory.groups.get_key_value(name))
         .filter(|(_, group)| !group.hidden)
@@ -4438,28 +4461,31 @@ fn unambiguous_route_details(
                 .map(|node| (node.name.as_str(), &node.proxy)),
         )
     {
-        kinds.entry(name).and_modify(|kind| *kind = None).or_insert_with(|| details_for_proxy(proxy));
+        kinds
+            .entry(name)
+            .and_modify(|kind| *kind = None)
+            .or_insert_with(|| details_for_proxy(proxy));
     }
     kinds
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn details_for_proxy(proxy: &meow_paw::engine::controller::Proxy) -> Option<RouteDetails<'_>> {
-        let kind = proxy.kind.trim();
-        let valid = !kind.is_empty()
-            && kind.len() <= 24
-            && kind
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_+".contains(&b));
-        valid.then_some(RouteDetails {
-                kind,
-                udp: proxy.udp == Some(true),
-                tfo: proxy.tfo,
-                xudp: proxy.xudp,
-                mptcp: proxy.mptcp,
-                smux: proxy.smux,
-                current: proxy.now.as_deref().filter(|name| !name.trim().is_empty()),
-            })
+    let kind = proxy.kind.trim();
+    let valid = !kind.is_empty()
+        && kind.len() <= 24
+        && kind
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_+".contains(&b));
+    valid.then_some(RouteDetails {
+        kind,
+        udp: proxy.udp == Some(true),
+        tfo: proxy.tfo,
+        xudp: proxy.xudp,
+        mptcp: proxy.mptcp,
+        smux: proxy.smux,
+        current: proxy.now.as_deref().filter(|name| !name.trim().is_empty()),
+    })
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -4493,9 +4519,21 @@ fn route_delays<'a>(
         // A comparison shares one URL and run; don't mix unrelated history.
         let mut delays = std::collections::HashMap::new();
         let mut origins = HashMap::new();
-        for (name, origin) in inventory.groups.keys().map(|name| (name.as_str(), &meow_paw::engine::controller::Origin::Local))
-            .chain(inventory.nodes.iter().map(|node| (node.name.as_str(), &node.origin))) {
-            origins.entry(name).and_modify(|origin| *origin = None).or_insert(Some(origin));
+        for (name, origin) in inventory
+            .groups
+            .keys()
+            .map(|name| (name.as_str(), &meow_paw::engine::controller::Origin::Local))
+            .chain(
+                inventory
+                    .nodes
+                    .iter()
+                    .map(|node| (node.name.as_str(), &node.origin)),
+            )
+        {
+            origins
+                .entry(name)
+                .and_modify(|origin| *origin = None)
+                .or_insert(Some(origin));
         }
         for (target, status) in comparison.rows() {
             if origins.get(target.name.as_str()).copied().flatten() == Some(&target.origin)
@@ -4969,8 +5007,7 @@ mod tests {
     fn profile_filter_uses_only_displayed_names_and_preserves_editors() {
         use super::{
             Locale, ProfileListState, SubscriptionMetadata, local_profile_display_name,
-            page_search::Pattern, profile_list_state,
-            subscription_display_name,
+            page_search::Pattern, profile_list_state, subscription_display_name,
         };
         use std::path::Path;
 
@@ -5743,8 +5780,8 @@ mod tests {
     fn connection_filter_matches_destination_route_rule_and_transport_for_any_pane() {
         use super::page_search::Pattern;
         use super::{
-            ConnectionOrder, ConnectionProtocol, matching_connections,
-            connection_order::matches_connection,
+            ConnectionOrder, ConnectionProtocol, connection_order::matches_connection,
+            matching_connections,
         };
         use meow_paw::engine::controller::{Connection, Metadata};
         use serde_json::json;
@@ -5817,7 +5854,6 @@ mod tests {
         );
         assert_eq!(connection_transport(None, "Unknown"), "Unknown");
     }
-
 
     #[test]
     #[cfg(any(target_os = "linux", windows))]

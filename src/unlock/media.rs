@@ -993,7 +993,11 @@ pub fn probe_site_url(port: u16, target: &str) -> SiteStatus {
         return SiteStatus::Failed;
     };
     let started = Instant::now();
-    match agent.get(url.as_str()).header("User-Agent", USER_AGENT).call() {
+    match agent
+        .get(url.as_str())
+        .header("User-Agent", USER_AGENT)
+        .call()
+    {
         Ok(response) => {
             let status = response.status().as_u16();
             let ms = started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;

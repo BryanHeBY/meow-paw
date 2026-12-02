@@ -973,7 +973,9 @@ fn english(key: Message) -> &'static str {
         Message::CopyProxyEnv => "Copy proxy env",
         Message::ProxyEnvironment => "Proxy environment",
         Message::SettingsDns => "DNS overrides",
-        Message::SettingsDnsHint => "Enter the DNS settings as a YAML mapping, such as enable or nameserver. Per-profile overrides take precedence.",
+        Message::SettingsDnsHint => {
+            "Enter the DNS settings as a YAML mapping, such as enable or nameserver. Per-profile overrides take precedence."
+        }
         Message::CopyProxyEnvDescription => {
             "Copy terminal export commands for the local mixed proxy."
         }
@@ -1022,7 +1024,9 @@ fn english(key: Message) -> &'static str {
         Message::HomeSiteTestAll => "Test all",
         Message::HomeSitesEdit => "Edit sites",
         Message::HomeSiteRemove => "Remove site",
-        Message::HomeSitesInvalid => "Enter a name and a unique HTTPS address for each site (up to 64).",
+        Message::HomeSitesInvalid => {
+            "Enter a name and a unique HTTPS address for each site (up to 64)."
+        }
         Message::HomeSitesAdd => "Add site",
         Message::HomeSiteName => "Site name",
         Message::HomeTrafficStyle => "Smooth curve",
@@ -1777,7 +1781,9 @@ fn chinese(key: Message) -> &'static str {
         Message::CopyProxyEnv => "复制代理环境变量",
         Message::ProxyEnvironment => "代理环境变量",
         Message::SettingsDns => "DNS 覆盖",
-        Message::SettingsDnsHint => "输入 YAML 格式的 DNS 设置，例如 enable 或 nameserver。单个配置的覆盖项优先。",
+        Message::SettingsDnsHint => {
+            "输入 YAML 格式的 DNS 设置，例如 enable 或 nameserver。单个配置的覆盖项优先。"
+        }
         Message::CopyProxyEnvDescription => "复制本地混合代理的终端环境变量命令。",
         Message::ProxyEnvCopied => "已复制代理环境变量命令。",
         Message::OpenConfigDir => "打开配置目录",
@@ -1800,9 +1806,7 @@ fn chinese(key: Message) -> &'static str {
         Message::SettingsJumpHint => "支持 ↑/↓ 选择并按 Enter 直达设置字段。",
         Message::UnlockTabMedia => "流媒体与 AI 解锁",
         Message::UnlockTabRoutes => "节点 204 诊断",
-        Message::UnlockMediaDescription => {
-            "通过当前运行中的本地代理检测服务可用性与出口地区。"
-        }
+        Message::UnlockMediaDescription => "通过当前运行中的本地代理检测服务可用性与出口地区。",
         Message::UnlockCheckAll => "全部检测",
         Message::UnlockClearResults => "清空结果",
         Message::UnlockRetry => "重试",

@@ -23,11 +23,7 @@ pub(super) fn profile_card(palette: Palette, marker: u32) -> Div {
         .flex_col()
 }
 
-pub(super) fn metadata_row(
-    palette: Palette,
-    icon: UiIcon,
-    label: impl Into<SharedString>,
-) -> Div {
+pub(super) fn metadata_row(palette: Palette, icon: UiIcon, label: impl Into<SharedString>) -> Div {
     div()
         .min_w_0()
         .flex()

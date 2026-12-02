@@ -303,13 +303,7 @@ impl Paw {
                         palette.chrome
                     }))
                     .text_color(rgb(palette.text))
-                    .hover(move |s| {
-                        s.bg(rgb(if on {
-                            palette.selection
-                        } else {
-                            palette.hover
-                        }))
-                    })
+                    .hover(move |s| s.bg(rgb(if on { palette.selection } else { palette.hover })))
                     .when(on && labelled, |row| {
                         row.child(
                             div()

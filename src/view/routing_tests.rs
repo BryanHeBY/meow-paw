@@ -639,11 +639,19 @@ fn profile_forget_has_context_and_leaves_the_original_file(cx: &mut TestAppConte
         window.render_frame(cx);
         use gpui_kit::test::{TestEventExt, TestQueryExt};
         let more = gpui_kit::SharedString::from(format!("profile-more:{path:?}"));
-        assert_eq!(window.find(more.clone()).label(), Some(
-            Locale::En.profile_action_label(Message::ProfileMoreActions, "example.yaml").as_str()
-        ));
+        assert_eq!(
+            window.find(more.clone()).label(),
+            Some(
+                Locale::En
+                    .profile_action_label(Message::ProfileMoreActions, "example.yaml")
+                    .as_str()
+            )
+        );
         window.click(more, cx);
-        let cursor = window.find_by_label(Locale::En.message(Message::Forget)).bounds().center();
+        let cursor = window
+            .find_by_label(Locale::En.message(Message::Forget))
+            .bounds()
+            .center();
         window.pointer_down(cursor, gpui_kit::MouseButton::Left, cx);
         window.pointer_up(cursor, gpui_kit::MouseButton::Left, cx);
         assert!(paw.read(cx).preferences.profiles().is_empty());
@@ -749,7 +757,12 @@ fn proxy_cards_keep_equal_tracks_and_expose_selected_protocol(cx: &mut TestAppCo
                 assert_eq!(selection_mark, tile);
                 let test_button = window.find("probe:Fixture:0");
                 assert_eq!(test_button.role(), Some(gpui_kit::Role::Button));
-                assert!(test_button.label().unwrap().contains(&format!("{}: Selected", locale.message(Message::Test))));
+                assert!(
+                    test_button
+                        .label()
+                        .unwrap()
+                        .contains(&format!("{}: Selected", locale.message(Message::Test)))
+                );
                 assert!(feedback_bounds.origin.x >= test_button.bounds().origin.x);
                 assert!(feedback_bounds.right() <= test_button.bounds().right());
                 assert!(
@@ -811,9 +824,13 @@ fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestA
             };
             paw.snapshot.mode = Some(RoutingMode::Rule);
             paw.snapshot.inventory = Some(Arc::new(Inventory {
-                nodes: (0..2500).map(|i| Node {
-                    name: format!("Node {i}"), origin: Origin::Local, proxy: Proxy::default(),
-                }).collect(),
+                nodes: (0..2500)
+                    .map(|i| Node {
+                        name: format!("Node {i}"),
+                        origin: Origin::Local,
+                        proxy: Proxy::default(),
+                    })
+                    .collect(),
                 groups: [
                     ("Daily".into(), large.clone()),
                     ("Weekend".into(), large),
@@ -822,7 +839,8 @@ fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestA
                 .into(),
                 ..Inventory::default()
             }));
-            paw.expanded_groups.extend(["Daily".into(), "Weekend".into()]);
+            paw.expanded_groups
+                .extend(["Daily".into(), "Weekend".into()]);
         });
         *result.borrow_mut() = Some(paw.clone());
         gpui_kit::base::Root::new(paw, window, cx)
@@ -854,7 +872,10 @@ fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestA
             frame_times.push(start.elapsed());
         }
         frame_times.sort();
-        eprintln!("5,000 visible-group entries, 12 scroll frames: median {:?}, max {:?}", frame_times[6], frame_times[11]);
+        eprintln!(
+            "5,000 visible-group entries, 12 scroll frames: median {:?}, max {:?}",
+            frame_times[6], frame_times[11]
+        );
         scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
         paw.update(cx, |_, cx| cx.notify());
         window.render_frame(cx);
@@ -873,7 +894,10 @@ fn jump_navigation_stays_reachable_and_scrolls_only_on_activation(cx: &mut TestA
         window.simulate_next_frame(cx);
         window.render_frame(cx);
         assert!(scroll.offset().y < px(-200.));
-        eprintln!("5,000-member group navigation and rendered frame: {:?}", frame_start.elapsed());
+        eprintln!(
+            "5,000-member group navigation and rendered frame: {:?}",
+            frame_start.elapsed()
+        );
         assert!(window.try_find("proxy:Daily:0").is_none());
         assert!(
             window.find("jump-group:Work").visible(),
@@ -1669,7 +1693,10 @@ fn serve(
         };
         ("200 OK", body)
     } else if path == "/rules" {
-        ("200 OK", r#"{"rules":[{"type":"Match","payload":"","proxy":"DIRECT"}]}"#.to_owned())
+        (
+            "200 OK",
+            r#"{"rules":[{"type":"Match","payload":"","proxy":"DIRECT"}]}"#.to_owned(),
+        )
     } else if path == "/providers/rules" {
         ("200 OK", r#"{"providers":{}}"#.to_owned())
     } else if path == "/providers/proxies" {
@@ -1986,7 +2013,8 @@ fn selected_log_body_copies_original_whitespace_and_literal_markup(cx: &mut Test
                 total_pushed: 1,
                 clear_generation: 0,
             });
-            paw.log_filter.update(cx, |input, cx| input.set_value("word", window, cx));
+            paw.log_filter
+                .update(cx, |input, cx| input.set_value("word", window, cx));
         });
         gpui_kit::base::Root::new(paw, window, cx)
     });
@@ -2003,7 +2031,9 @@ fn selected_log_body_copies_original_whitespace_and_literal_markup(cx: &mut Test
         window.drag(start, end, cx);
         window.press("ctrl-c", cx);
         assert_eq!(
-            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
             Some(message),
         );
     });
@@ -2646,7 +2676,10 @@ fn compact_proxy_toolbar_search_opens_clears_and_restores_focus(cx: &mut TestApp
         );
         super::seed_proxy_fixture(&paw, cx);
         let sample = paw.read(cx);
-        assert!(matches!(sample.snapshot.engine, EngineStatus::Running { .. }));
+        assert!(matches!(
+            sample.snapshot.engine,
+            EngineStatus::Running { .. }
+        ));
         assert_eq!(sample.snapshot.mode, Some(RoutingMode::Rule));
         assert!(sample.desktop.is_none());
         *holder2.borrow_mut() = Some(paw.clone());
@@ -2656,11 +2689,23 @@ fn compact_proxy_toolbar_search_opens_clears_and_restores_focus(cx: &mut TestApp
     ui.simulate_resize(gpui_kit::size(gpui_kit::px(520.), gpui_kit::px(520.)));
     ui.update(|window, cx| {
         window.render_frame(cx);
-        for id in ["proxy-search-toggle", "proxy-probe-settings-toggle", "proxy-providers-toggle",
-            "proxy-chain", "proxy-columns-menu", "proxy-jump-menu", "group-expand:Daily Proxy"] {
+        for id in [
+            "proxy-search-toggle",
+            "proxy-probe-settings-toggle",
+            "proxy-providers-toggle",
+            "proxy-chain",
+            "proxy-columns-menu",
+            "proxy-jump-menu",
+            "group-expand:Daily Proxy",
+        ] {
             let control = window.find(id);
             assert!(control.visible(), "{id}");
-            assert!(control.bounds().left() >= gpui_kit::px(0.) && control.bounds().right() <= gpui_kit::px(520.), "{id}: {:?}", control.bounds());
+            assert!(
+                control.bounds().left() >= gpui_kit::px(0.)
+                    && control.bounds().right() <= gpui_kit::px(520.),
+                "{id}: {:?}",
+                control.bounds()
+            );
         }
     });
     ui.simulate_resize(gpui_kit::size(gpui_kit::px(760.), gpui_kit::px(540.)));
