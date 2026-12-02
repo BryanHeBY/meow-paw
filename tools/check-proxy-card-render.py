@@ -4,6 +4,7 @@
 import argparse
 from itertools import groupby
 import os
+import shutil
 import struct
 import tempfile
 import time
@@ -11,13 +12,18 @@ import subprocess
 from pathlib import Path
 
 
-def verify(image, dark):
+def verify(image, dark, expected_size):
     with image.open("rb") as stream:
         header = stream.read(24)
     if header[:8] != b"\x89PNG\r\n\x1a\n":
         raise ValueError(f"{image} is not a PNG")
     width, height = struct.unpack(">II", header[16:24])
-    rgb = subprocess.check_output(["magick", str(image), "-depth", "8", "rgb:-"])
+    if (width, height) != expected_size:
+        raise ValueError(f"{image}: expected {expected_size}, got {(width, height)}")
+    converter = shutil.which("magick") or shutil.which("convert")
+    if converter is None:
+        raise RuntimeError("ImageMagick is required for pixel sampling")
+    rgb = subprocess.check_output([converter, str(image), "-depth", "8", "rgb:-"])
 
     def pixel(x, y):
         offset = 3 * (y * width + x)
@@ -82,20 +88,23 @@ def capture(binary, image, width, height, dark):
             wid = ids[0]
             subprocess.run(["xdotool", "windowsize", "--sync", wid, str(width), str(height)], check=True)
             native = home / "native.png"
+            last_error = "the window did not paint"
             while app.poll() is None and time.monotonic() < deadline:
                 result = subprocess.run(["import", "-silent", "-window", wid, str(native)])
                 if result.returncode == 0:
                     try:
-                        verify(native, dark)
-                    except (ValueError, AssertionError):
-                        pass  # A resize can expose an empty or partially painted frame.
+                        verify(native, dark, (width, height))
+                    except (ValueError, AssertionError) as error:
+                        last_error = str(error)  # A resize may expose a partial frame.
                     else:
                         image.write_bytes(native.read_bytes())
                         # The X11 compositor has supplied the window image.
                         app.terminate()
                         return
                 time.sleep(.07)
-            raise RuntimeError(f"{image.name}: no settled frame matched the card geometry")
+            if native.exists():
+                image.write_bytes(native.read_bytes())
+            raise RuntimeError(f"{image.name}: {last_error}")
 
 
 if __name__ == "__main__":
@@ -109,7 +118,7 @@ if __name__ == "__main__":
     for theme in ["light", "dark"]:
         for dimensions in ["520x520", "1120x738"]:
             image = args.directory / f"proxy-cards-{theme}-{dimensions}.png"
+            width, height = map(int, dimensions.split("x"))
             if args.capture:
-                width, height = map(int, dimensions.split("x"))
                 capture(args.capture, image, width, height, theme == "dark")
-            verify(image, theme == "dark")
+            verify(image, theme == "dark", (width, height))
