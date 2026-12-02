@@ -3862,14 +3862,6 @@ fn provider_refresh_button(
     .accessibility_label(format!("{label}: {name}"))
 }
 
-fn secondary_button(
-    palette: Palette,
-    id: impl Into<ElementId>,
-    label: &'static str,
-) -> SemanticButton {
-    semantic_secondary_button(palette, id, label).h(px(32.))
-}
-
 fn section_label(palette: Palette, label: impl Into<SharedString>) -> Div {
     div()
         .text_xs()

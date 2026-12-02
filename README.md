@@ -187,5 +187,35 @@ graph shows recent upload and download samples while the engine is running.
 Search stays visible while you scroll through profiles, rules, connections, and
 logs. Use Ctrl+F (Command+F on macOS) to focus the current page's search when
 available. Open the search options to match case, match whole words, or use a
-regular expression. On Linux and Windows these options also apply to the global
-proxy search.
+regular expression. These options also apply to the global proxy search.
+
+### Developing desktop views
+
+Page modules provide their actions and filters to `PageTools`. The shell owns
+the fixed header and scrollable workspace. Use `controls::row()` with the
+shared text, icon and menu controls so neighbouring actions share a hit height
+and keyboard focus treatment. Standard controls are 32 logical pixels high.
+Compact actions inside data rows are 26 logical pixels high.
+
+Use `SettingRow::new(palette, title)` for settings with a status, actions or
+help text. Add status and actions with `.status(...)` and `.action(...)`,
+and put the explanation in `.describe(...)` so it can wrap across the full row.
+Use the typography helpers for body values and captions, and the active
+palette for text, surfaces and focus. Select application icons through
+`UiIcon`. Its declaration registers the same glyph with Paw's asset source.
+
+The Linux visual suite opens pages in English and Chinese at 520, 640, 760 and
+1120 logical pixels, checks the fixed controls against their painted bounds and
+exercises populated and empty sessions in both themes. Page-specific tests
+cover cases such as an enabled system proxy, long labels and failed probes.
+Run the suite locally with
+
+```sh
+xvfb-run -a cargo test --locked --features visual-test --bin meow-paw -- --test-threads=1
+```
+
+For the proxy card pixel fixture, build `meow-paw` with the same feature and run
+
+```sh
+xvfb-run -a -s '-screen 0 1300x1024x24' python3 tools/check-proxy-card-render.py target/proxy-card-check --capture target/debug/meow-paw
+```

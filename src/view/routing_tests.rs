@@ -1824,7 +1824,7 @@ impl Render for SecondaryAction {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let activations = self.0.clone();
         div().size_full().tab_group().child(
-            super::secondary_button(crate::view::LIGHT, "secondary-action", "本地操作")
+            super::semantic_secondary_button(crate::view::LIGHT, "secondary-action", "本地操作")
                 .on_click(move |_, _, _| *activations.borrow_mut() += 1),
         )
     }
