@@ -26,13 +26,7 @@ struct Editor {
 }
 
 impl Paw {
-    pub(super) fn edit_local_profile_action(
-        &self,
-        path: &Path,
-        name: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        let palette = self.content_palette();
+    pub(super) fn local_profile_edit_directory(&self, path: &Path) -> Option<PathBuf> {
         if self.profile_editor.opening
             || self.profile_editor.editor.is_some()
             || !self
@@ -47,25 +41,7 @@ impl Paw {
             .preferences
             .subscription_dir()?
             .with_file_name("local-profiles");
-        if !is_imported_copy(&directory, path) {
-            return None;
-        }
-        let id = SharedString::from(format!("edit-imported-yaml:{path:?}"));
-        let path = path.to_owned();
-        Some(
-            profile_action_button(
-                palette,
-                id,
-                self.locale.message(Message::EditLocalProfile),
-                name,
-            )
-            .on_click(cx.listener(move |paw, event, _, cx| {
-                if matches!(event, ClickEvent::Keyboard(_)) {
-                    cx.stop_propagation();
-                }
-                paw.open_local_profile_editor(directory.clone(), path.clone(), cx);
-            })),
-        )
+        is_imported_copy(&directory, path).then_some(directory)
     }
 
     pub(super) fn local_profile_editor_panel(
@@ -151,7 +127,7 @@ impl Paw {
         )
     }
 
-    fn open_local_profile_editor(
+    pub(super) fn open_local_profile_editor(
         &mut self,
         directory: PathBuf,
         path: PathBuf,

@@ -1,6 +1,9 @@
 use super::{Page, open};
 use crate::preferences::Preferences;
-use gpui_kit::{Focusable, TestAppContext, test::TestWindowExt};
+use gpui_kit::{
+    Focusable, TestAppContext,
+    test::{TestEventExt, TestQueryExt, TestWindowExt},
+};
 use meow_paw::{
     app::EngineStatus,
     i18n::{Locale, Message},
@@ -8,6 +11,26 @@ use meow_paw::{
 use std::{cell::RefCell, rc::Rc};
 
 extern crate gpui_kit as gpui;
+
+fn click_profile_menu(
+    window: &mut gpui_kit::Window,
+    trigger: gpui_kit::SharedString,
+    item: &str,
+    cx: &mut gpui_kit::App,
+) {
+    let card = trigger
+        .strip_prefix("profile-more:")
+        .map(|suffix| gpui_kit::SharedString::from(format!("profile-card:{suffix}")));
+    window.click(trigger, cx);
+    let cursor = if let Some(card) = card {
+        window.within(card).find_by_label(item).bounds().center()
+    } else {
+        window.find_by_label(item).bounds().center()
+    };
+    window.pointer_down(cursor, gpui_kit::MouseButton::Left, cx);
+    window.pointer_up(cursor, gpui_kit::MouseButton::Left, cx);
+    window.render_frame(cx);
+}
 
 #[gpui_kit::test]
 fn staging_a_profile_does_not_change_the_running_profile(cx: &mut TestAppContext) {
@@ -44,7 +67,7 @@ fn staging_a_profile_does_not_change_the_running_profile(cx: &mut TestAppContext
             gpui_kit::base::Root::new(paw, window, cx)
         });
         let paw = holder.borrow_mut().take().expect("test-owned Profiles");
-        let stage = format!("profile-use:{next:?}");
+        let more = gpui_kit::SharedString::from(format!("profile-more:{next:?}"));
         let apply = format!("profile-apply:{next:?}");
         let reload = format!("profile-apply:{current:?}");
         ui.update(|window, cx| {
@@ -60,16 +83,15 @@ fn staging_a_profile_does_not_change_the_running_profile(cx: &mut TestAppContext
                     );
                 };
             }
-            check_label!(stage, Message::UseOnNextStart, "Next.yaml");
             check_label!(apply, Message::ApplyLive, "Next.yaml");
             check_label!(reload, Message::Reload, "Current.yaml");
-            window.click(gpui_kit::SharedString::from(stage.clone()), cx);
-            window.render_frame(cx);
-            assert!(
-                window
-                    .try_find(gpui_kit::SharedString::from(stage.clone()))
-                    .is_none()
+            click_profile_menu(
+                window,
+                more.clone(),
+                locale.message(Message::UseOnNextStart),
+                cx,
             );
+            window.render_frame(cx);
             assert_eq!(paw.read(cx).profile.as_ref(), Some(&next));
             assert_eq!(paw.read(cx).snapshot.profile.as_ref(), Some(&current));
             assert!(paw.read(cx).snapshot.applying_profile.is_none());
@@ -80,7 +102,7 @@ fn staging_a_profile_does_not_change_the_running_profile(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-fn local_path_disclosure_is_compact_reversible_and_owned_by_exact_profile(cx: &mut TestAppContext) {
+fn local_path_dialog_leaves_grid_stable_and_uses_the_exact_profile(cx: &mut TestAppContext) {
     use gpui_kit::{SharedString, px, size};
 
     cx.update(gpui_kit::init);
@@ -123,114 +145,147 @@ fn local_path_disclosure_is_compact_reversible_and_owned_by_exact_profile(cx: &m
     });
     let paw = holder.borrow_mut().take().expect("test-owned Profiles");
     ui.simulate_resize(size(px(1120.), px(738.)));
-    ui.update(|window, cx| {
+    let id = |prefix, path: &std::path::Path| SharedString::from(format!("{prefix}:{path:?}"));
+    let left_card = id("profile-card", &left);
+    let right_card = id("profile-card", &right);
+    let path_painted = |window: &gpui_kit::Window, path: &std::path::Path| {
+        gpui_kit::base::test_support::texts(window)
+            .iter()
+            .any(|text| text.visible() && text.text() == path.to_string_lossy())
+    };
+    let collapsed = ui.update(|window, cx| {
         window.activate_window();
         window.render_frame(cx);
-        let id = |prefix, path: &std::path::Path| SharedString::from(format!("{prefix}:{path:?}"));
-        let left_card = id("profile-card", &left);
-        let right_card = id("profile-card", &right);
-        let left_toggle = id("profile-path-toggle", &left);
-        let right_toggle = id("profile-path-toggle", &right);
-        let left_panel = id("profile-path-details", &left);
-        let right_panel = id("profile-path-details", &right);
-        let show = Locale::En.profile_action_label(Message::ShowProfilePath, "Same.yaml");
-        let hide = Locale::En.profile_action_label(Message::HideProfilePath, "Same.yaml");
-
-        let path_painted = |window: &gpui_kit::Window, path: &std::path::Path| {
-            gpui_kit::base::test_support::texts(window)
-                .iter()
-                .any(|text| text.visible() && text.text() == path.to_string_lossy())
-        };
-        for (path, toggle, panel) in [
-            (&left, &left_toggle, &left_panel),
-            (&right, &right_toggle, &right_panel),
-        ] {
-            assert_eq!(window.find(toggle.clone()).label(), Some(show.as_str()));
-            assert!(window.try_find(panel.clone()).is_none());
-            assert!(!path_painted(window, path));
-        }
-        let collapsed = window.find(left_card.clone()).bounds().size.height;
-        assert!(window.try_find("profiles-selected-label").is_none());
-        assert!(
-            gpui_kit::base::test_support::texts(window)
-                .iter()
-                .any(|text| text.visible() && text.text() == "Same.yaml")
-        );
-
-        let reload = id("profile-apply", &left);
-        let apply = id("profile-apply", &right);
-        assert_eq!(
-            window.find(reload.clone()).label(),
-            Some(
-                Locale::En
-                    .profile_action_label(Message::Reload, "Same.yaml")
-                    .as_str()
-            )
-        );
-        assert_eq!(
-            window.find(apply.clone()).label(),
-            Some(
-                Locale::En
-                    .profile_action_label(Message::ApplyLive, "Same.yaml")
-                    .as_str()
-            )
-        );
-        assert!(window.try_find(id("profile-use", &right)).is_none());
-
-        window.click(left_toggle.clone(), cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.find(left_toggle.clone()).label(),
-            Some(hide.as_str())
-        );
-        assert!(window.find(left_panel.clone()).visible());
-        assert!(window.try_find(right_panel.clone()).is_none());
-        assert!(path_painted(window, &left) && !path_painted(window, &right));
-        assert!(window.find(left_card.clone()).bounds().size.height > collapsed);
-
-        window.click(right_toggle.clone(), cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.find(right_toggle.clone()).label(),
-            Some(hide.as_str())
-        );
-        assert!(window.try_find(left_panel.clone()).is_none());
-        assert!(window.find(right_panel.clone()).visible());
-        assert!(!path_painted(window, &left) && path_painted(window, &right));
-
-        window.click("copy-path", cx);
-        assert_eq!(
-            gpui_kit::component::WindowExt::notifications(window, cx).len(),
-            1
-        );
-        assert_eq!(
-            cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .as_deref(),
-            right.to_str()
-        );
-        window.click(right_toggle.clone(), cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.find(right_toggle.clone()).label(),
-            Some(show.as_str())
-        );
-        assert!(window.try_find(right_panel.clone()).is_none());
-        assert!(!path_painted(window, &right));
-        assert_eq!(window.find(left_card).bounds().size.height, collapsed);
-
-        window.click(right_toggle, cx);
-        paw.update(cx, |paw, cx| {
-            paw.navigate_to(Page::Overview);
-            paw.navigate_to(Page::Profiles);
-            cx.notify();
+        assert!(window.try_find(id("profile-path-toggle", &left)).is_none());
+        assert!(window.try_find("profile-path-details").is_none());
+        assert!(!path_painted(window, &left) && !path_painted(window, &right));
+        window.find(left_card.clone()).bounds()
+    });
+    for (path, other) in [(&left, &right), (&right, &left)] {
+        ui.update(|window, cx| {
+            click_profile_menu(
+                window,
+                id("profile-more", path),
+                Locale::En.message(Message::ShowProfilePath),
+                cx,
+            );
         });
+        ui.run_until_parked();
+        ui.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("profile-path-details").visible());
+            assert!(path_painted(window, path) && !path_painted(window, other));
+            assert_eq!(window.find(left_card.clone()).bounds(), collapsed);
+            window.click("copy-path", cx);
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                path.to_str()
+            );
+            window.press("escape", cx);
+        });
+        ui.run_until_parked();
+    }
+    ui.update(|window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find(right_panel).is_none());
+        assert!(window.try_find("profile-path-details").is_none());
+        assert_eq!(window.find(left_card).bounds(), collapsed);
         assert!(window.find(right_card).visible());
-        assert!(window.find(reload).visible() && window.find(apply).visible());
         assert_eq!(paw.read(cx).snapshot.profile.as_ref(), Some(&left));
         assert_eq!(paw.read(cx).profile.as_ref(), Some(&right));
+    });
+}
+
+#[gpui_kit::test]
+fn subscription_rename_and_removal_do_not_expand_the_card(cx: &mut TestAppContext) {
+    use gpui_kit::SharedString;
+    use meow_paw::{
+        subscription::Download,
+        subscription_store::{RefreshPolicy, SubscriptionStore},
+    };
+
+    cx.update(gpui_kit::init);
+    let temp = tempfile::tempdir().unwrap();
+    let preferences = Preferences::open(temp.path().join("profiles.json")).unwrap();
+    let mut store = SubscriptionStore::new(preferences.subscription_dir().unwrap());
+    let id = store
+        .import(
+            "https://example.invalid/profiles",
+            Download {
+                yaml: "mode: rule\nrules: ['MATCH,DIRECT']\n".into(),
+                suggested_interval_minutes: None,
+                user_info: None,
+                suggested_name: Some("Original".into()),
+                web_page_url: None,
+            },
+            RefreshPolicy::default(),
+        )
+        .unwrap();
+    let path = store.record_path(id);
+    let card = SharedString::from(format!("profile-card:{path:?}"));
+    let menu = SharedString::from(format!("profile-more:{path:?}"));
+    let (_, ui) = cx.add_window_view(move |window, cx| {
+        let paw = open(
+            None,
+            None,
+            (Page::Profiles, Locale::En),
+            false,
+            (preferences, None),
+            window,
+            cx,
+        );
+        gpui_kit::base::Root::new(paw, window, cx)
+    });
+    ui.run_until_parked();
+    let height = ui.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        let height = window.find(card.clone()).bounds().size.height;
+        click_profile_menu(
+            window,
+            menu.clone(),
+            Locale::En.message(Message::RenameSubscription),
+            cx,
+        );
+        height
+    });
+    ui.run_until_parked();
+    ui.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        assert!(window.find("rename-editor").visible());
+        assert_eq!(window.find(card.clone()).bounds().size.height, height);
+        window.click("rename-profile-input", cx);
+        window.press("ctrl-a", cx);
+        window.input("Renamed", cx);
+        window.click("rename-profile-save", cx);
+    });
+    ui.run_until_parked();
+    assert_eq!(store.metadata(id).unwrap().name.as_deref(), Some("Renamed"));
+    ui.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("rename-editor").is_none());
+        click_profile_menu(
+            window,
+            menu,
+            Locale::En.message(Message::RemoveSubscription),
+            cx,
+        );
+    });
+    ui.run_until_parked();
+    ui.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("removal-confirmation").visible());
+        assert_eq!(window.find(card.clone()).bounds().size.height, height);
+        window.click("confirm-profile-removal", cx);
+    });
+    ui.run_until_parked();
+    assert!(!path.exists());
+    ui.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(card).is_none());
+        assert!(window.try_find("removal-confirmation").is_none());
     });
 }
 
@@ -370,10 +425,9 @@ fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mu
             gpui_kit::base::Root::new(paw, window, cx)
         });
         for (width, height, columns) in [
-            (640., 1080., 1),
-            (709., 1080., 1),
-            (710., 1080., 1),
-            (747., 1080., 1),
+            (600., 1080., 1),
+            (640., 1080., 2),
+            (710., 1080., 2),
             (748., 1080., 2),
             (760., 1080., 2),
             (820., 1080., 2),
@@ -426,17 +480,16 @@ fn profile_toolbar_and_odd_card_grid_follow_the_viewport_in_both_locales(cx: &mu
 }
 
 #[gpui_kit::test]
-fn profiles_first_viewport_keeps_drop_receiver_and_first_card_visible(cx: &mut TestAppContext) {
-    use gpui_kit::{SharedString, px, size};
-
+fn profiles_toolbar_is_permanent_and_first_card_is_compact(cx: &mut TestAppContext) {
+    use gpui_kit::{ClipboardItem, SharedString, px, size};
     cx.update(gpui_kit::init);
-    let files = tempfile::tempdir().unwrap();
-    let path = files.path().join("First.yaml");
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture
+        .path()
+        .join("示例-Work-Profile-With-A-Long-Name.yaml");
     std::fs::write(&path, "rules: []\n").unwrap();
-    let card_id = SharedString::from(format!("profile-card:{path:?}"));
-
     for locale in [Locale::En, Locale::ZhCn] {
-        let mut preferences = Preferences::discover(false).0;
+        let mut preferences = Preferences::open(fixture.path().join("prefs.json")).unwrap();
         preferences.remember(false, &path).unwrap();
         let selected = path.clone();
         let holder = Rc::new(RefCell::new(None));
@@ -452,76 +505,56 @@ fn profiles_first_viewport_keeps_drop_receiver_and_first_card_visible(cx: &mut T
                 cx,
             );
             paw.update(cx, |paw, _| {
-                // Expose the same receiver without touching the user's preferences file.
-                paw.local_yaml_import = super::local_yaml_import::State::TestAvailable;
                 paw.snapshot.engine = EngineStatus::Running { mixed_port: 17890 };
                 paw.snapshot.profile = Some(selected);
             });
             *capture.borrow_mut() = Some(paw.clone());
             gpui_kit::base::Root::new(paw, window, cx)
         });
-        let paw = holder.borrow_mut().take().expect("test-owned Profiles");
-        for width in [1120., 760.] {
-            ui.simulate_resize(size(px(width), px(738.)));
+        let paw = holder.borrow_mut().take().unwrap();
+        for width in [520., 640., 760., 1120.] {
+            ui.simulate_resize(size(px(width), px(520.)));
             ui.update(|window, cx| {
                 window.activate_window();
                 window.render_frame(cx);
-                let toolbar = window.find("profiles-toolbar").bounds();
-                let receiver = window.find("profiles-yaml-drop-receiver").bounds();
-                let card = window.find(card_id.clone()).bounds();
-                assert!(window.find("profiles-yaml-drop-receiver").visible());
-                assert!(window.find(card_id.clone()).visible());
-                assert!(receiver.size.width >= px(200.));
-                assert!(receiver.size.height >= px(40.));
-                assert!(receiver.origin.x >= toolbar.origin.x);
-                assert!(
-                    receiver.origin.x + receiver.size.width
-                        <= toolbar.origin.x + toolbar.size.width
-                );
-                assert!(
-                    receiver.origin.y + receiver.size.height
-                        <= toolbar.origin.y + toolbar.size.height
-                );
-                assert!(card.origin.y >= toolbar.origin.y + toolbar.size.height);
-                assert!(card.origin.y < px(if width == 1120. { 325. } else { 400. }), "{locale:?} {width}px: toolbar {toolbar:?}, receiver {receiver:?}, card {card:?}");
-                assert!(card.origin.y + card.size.height <= px(738.));
-                // The notice may wrap differently across fonts/locales. Test
-                // the visible element itself and its position next to a live
-                // action rather than matching whole painted strings.
-                let notice = window.find(SharedString::from(format!(
-                    "profiles-live-apply-warning:{path:?}"
-                )));
-                assert!(notice.visible(), "{locale:?} at {width}");
-                let notice = notice.bounds();
-                let reload = window
+                let card = window
+                    .find(SharedString::from(format!("profile-card:{path:?}")))
+                    .bounds();
+                let apply = window
                     .find(SharedString::from(format!("profile-apply:{path:?}")))
                     .bounds();
-                assert!(notice.size.height > px(0.));
-                let source = window
-                    .find(SharedString::from(format!("profile-source:{path:?}")))
-                    .bounds();
-                let status = window
-                    .find(SharedString::from(format!("profile-status:{path:?}")))
-                    .bounds();
-                assert!(source.origin.y >= card.origin.y);
-                assert!(source.origin.y + source.size.height <= status.origin.y);
-                assert!(status.origin.y + status.size.height <= notice.origin.y);
-                assert!(notice.origin.y + notice.size.height <= reload.origin.y);
+                let row = window.find("profiles-source-actions").bounds();
+                for control in [
+                    "subscription-entry",
+                    "paste-subscription-url",
+                    "confirm-subscription",
+                    "profiles-new",
+                ] {
+                    let bounds = window.find(control).bounds();
+                    assert_eq!(bounds.size.height, px(32.), "{width}px {control}");
+                    assert_eq!(bounds.center().y, row.center().y, "{width}px {control}");
+                }
+                assert!(window.try_find("profiles-yaml-drop-receiver").is_none());
+                assert!(
+                    card.top() < px(230.) && card.size.height <= px(95.),
+                    "{card:?}"
+                );
+                assert!(apply.size.width >= card.size.width - px(6.));
+                let status = SharedString::from(format!("profile-status:{path:?}"));
+                assert!(window.find(status).visible());
             });
         }
         ui.update(|window, cx| {
-            paw.update(cx, |paw, _| {
-                paw.snapshot.engine = EngineStatus::Stopped;
-                paw.snapshot.profile = None;
-            });
-            window.render_frame(cx);
-            assert!(
-                window
-                    .try_find(SharedString::from(format!(
-                        "profiles-live-apply-warning:{path:?}"
-                    )))
-                    .is_none()
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                "  https://example.invalid/subscription  ".into(),
+            ));
+            window.click("paste-subscription-url", cx);
+            let input = paw.read(cx).subscription_url.as_ref().unwrap();
+            assert_eq!(
+                input.read(cx).value().as_ref(),
+                "https://example.invalid/subscription"
             );
+            assert!(input.focus_handle(cx).is_focused(window));
         });
     }
 }

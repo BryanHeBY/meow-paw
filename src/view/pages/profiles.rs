@@ -23,12 +23,14 @@ impl Render for DraggedProfile {
     }
 }
 
+#[derive(Clone)]
 struct ProfileMenuTarget {
     profile: PathBuf,
     all_order: Vec<PathBuf>,
     subscription: Option<SubscriptionId>,
     web_page_url: Option<String>,
     can_remove: bool,
+    display_name: String,
     next: bool,
     unreadable: bool,
 }
@@ -47,9 +49,26 @@ impl Paw {
             subscription,
             web_page_url,
             can_remove,
+            display_name,
             next,
             unreadable,
         } = target;
+        let metadata = self
+            .subscription_metadata
+            .get(&profile)
+            .and_then(Option::as_ref);
+        let can_manage = !self.subscription_busy
+            && self.subscription_rename.is_none()
+            && self.subscription_removal.is_none();
+        let rename = metadata.map(|item| item.name.clone().unwrap_or_default());
+        let auto_enabled = metadata.map(|item| item.automatic_refresh_due_at.is_some());
+        let can_detach = subscription.is_some()
+            && self.preferences.profiles().contains(&profile)
+            && !self.subscription_detach_blocked(&profile);
+        let edit_dir = subscription
+            .is_none()
+            .then(|| self.local_profile_edit_directory(&profile))
+            .flatten();
         let idx = all_order.iter().position(|p| p == &profile);
         let prev = idx
             .and_then(|i| i.checked_sub(1))
@@ -71,7 +90,7 @@ impl Paw {
                     ),
                 );
             }
-            if let Some(id) = subscription {
+            if let Some(id) = subscription.filter(|_| can_manage) {
                 let paw = paw.clone();
                 let label = locale.message(if unreadable {
                     Message::CheckSavedSubscription
@@ -87,6 +106,54 @@ impl Paw {
                         }
                     });
                 }));
+            }
+            if let (Some(id), Some(enable)) = (subscription, auto_enabled.filter(|_| can_manage)) {
+                let paw = paw.clone();
+                let message = if enable {
+                    Message::SubscriptionDisableAuto
+                } else {
+                    Message::SubscriptionEnableAuto
+                };
+                menu = menu.item(PopupMenuItem::new(locale.message(message)).on_click(
+                    move |_, _, cx| {
+                        let _ =
+                            paw.update(cx, |paw, cx| paw.set_subscription_auto(id, !enable, cx));
+                    },
+                ));
+            }
+            if let Some(saved_name) = rename.as_ref().filter(|_| can_manage) {
+                let paw = paw.clone();
+                let path = profile.clone();
+                let saved_name = saved_name.clone();
+                let display_name = display_name.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(locale.message(Message::RenameSubscription)).on_click(
+                        move |_, window, cx| {
+                            let _ = paw.update(cx, |paw, cx| {
+                                paw.open_profile_rename(
+                                    path.clone(),
+                                    &display_name,
+                                    saved_name.clone(),
+                                    window,
+                                    cx,
+                                )
+                            });
+                        },
+                    ),
+                );
+            }
+            if let Some(directory) = edit_dir.clone() {
+                let paw = paw.clone();
+                let path = profile.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(locale.message(Message::EditLocalProfile)).on_click(
+                        move |_, _, cx| {
+                            let _ = paw.update(cx, |paw, cx| {
+                                paw.open_local_profile_editor(directory.clone(), path.clone(), cx)
+                            });
+                        },
+                    ),
+                );
             }
             if let Some(url) = web_page_url
                 .as_ref()
@@ -104,11 +171,7 @@ impl Paw {
             if !unreadable {
                 let paw = paw.clone();
                 let key = profile.to_string_lossy().into_owned();
-                let display_name = profile
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("Profile")
-                    .to_owned();
+                let display_name = display_name.clone();
                 menu = menu.item(
                     PopupMenuItem::new(locale.message(Message::EnhanceProfileMerge)).on_click(
                         move |_, window, cx| {
@@ -155,22 +218,54 @@ impl Paw {
                 );
             }
             if subscription.is_none() {
-                let path_str = profile.to_string_lossy().into_owned();
+                let paw = paw.clone();
+                let path = profile.clone();
+                let name = display_name.clone();
                 menu = menu.separator().item(
-                    PopupMenuItem::new(locale.message(Message::CopyProfilePath)).on_click(
+                    PopupMenuItem::new(locale.message(Message::ShowProfilePath)).on_click(
                         move |_, window, cx| {
-                            notice::copy(
-                                path_str.clone(),
-                                locale,
-                                Message::ProfilePathCopied,
-                                window,
-                                cx,
-                            );
+                            let (paw, path, name) = (paw.clone(), path.clone(), name.clone());
+                            window.defer(cx, move |window, cx| {
+                                let _ = paw.update(cx, |paw, cx| {
+                                    paw.open_profile_path(&path, &name, window, cx)
+                                });
+                            });
                         },
                     ),
                 );
             }
-            if can_remove {
+            if can_detach && can_manage {
+                let paw = paw.clone();
+                let path = profile.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(locale.message(Message::DetachSubscription)).on_click(
+                        move |_, _, cx| {
+                            let _ = paw.update(cx, |paw, cx| {
+                                paw.subscription_notice =
+                                    Some(if paw.subscription_detach_blocked(&path) {
+                                        Message::SubscriptionRemoveBlocked
+                                    } else {
+                                        match paw.preferences.detach_inactive_profile(&path) {
+                                            Ok(()) => Message::SubscriptionDetached,
+                                            Err(error)
+                                                if error.kind()
+                                                    == std::io::ErrorKind::AlreadyExists =>
+                                            {
+                                                Message::SubscriptionRemoveBlocked
+                                            }
+                                            Err(error) => subscription_write_feedback(
+                                                error,
+                                                Message::SubscriptionRemoveFailed,
+                                            ),
+                                        }
+                                    });
+                                cx.notify();
+                            });
+                        },
+                    ),
+                );
+            }
+            if can_remove && (subscription.is_none() || can_manage) {
                 let paw = paw.clone();
                 let path = profile.clone();
                 let label = locale.message(if subscription.is_some() {
@@ -182,13 +277,16 @@ impl Paw {
                     move |_, window, cx| {
                         let _ = paw.update(cx, |paw, cx| {
                             if subscription.is_some() {
-                                paw.prepare_subscription_removal(path.clone(), window, cx);
+                                let path = path.clone();
+                                let owner = cx.weak_entity();
+                                window.defer(cx, move |window, cx| {
+                                    let _ = owner.update(cx, |paw, cx| {
+                                        paw.open_profile_removal(path, window, cx)
+                                    });
+                                });
                             } else {
                                 match paw.preferences.forget_profile(&path) {
                                     Ok(()) => {
-                                        if paw.revealed_local_profile_path.as_ref() == Some(&path) {
-                                            paw.revealed_local_profile_path = None;
-                                        }
                                         if paw.profile.as_ref() == Some(&path) {
                                             paw.profile = None;
                                             #[cfg(any(target_os = "linux", windows))]
@@ -253,9 +351,6 @@ impl Paw {
                     skipped += 1;
                 }
             } else if self.preferences.forget_profile(&path).is_ok() {
-                if self.revealed_local_profile_path.as_ref() == Some(&path) {
-                    self.revealed_local_profile_path = None;
-                }
                 if self.profile.as_ref() == Some(&path) {
                     self.profile = None;
                 }
@@ -285,99 +380,197 @@ impl Paw {
         local_profile_display_name(path)
     }
 
-    fn local_profile_path_toggle(
+    fn open_profile_path(
         &self,
-        profile: &std::path::Path,
+        path: &Path,
         name: &str,
-        expanded: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> SemanticButton {
+    ) {
         let palette = self.content_palette();
-        let action = if expanded {
-            Message::HideProfilePath
-        } else {
-            Message::ShowProfilePath
-        };
-        let path = profile.to_owned();
-        semantic_secondary_button(
-            palette,
-            SharedString::from(format!("profile-path-toggle:{profile:?}")),
-            self.locale.message(action),
-        )
-        .accessibility_label(self.locale.profile_action_label(action, name))
-        .aria_expanded(expanded)
-        .flex_shrink_0()
-        .text_xs()
-        .px_2()
-        .on_click(cx.listener(move |paw, event, _, cx| {
-            if matches!(event, ClickEvent::Keyboard(_)) {
-                cx.stop_propagation();
-            }
-            paw.revealed_local_profile_path =
-                (paw.revealed_local_profile_path.as_ref() != Some(&path)).then(|| path.clone());
-            cx.notify();
-        }))
-    }
-
-    fn local_profile_path_details(
-        &self,
-        profile: &std::path::Path,
-        name: &str,
-    ) -> impl IntoElement {
-        let palette = self.content_palette();
-        use gpui_kit::base::TestTextExt;
-
-        let display: SharedString = profile.to_string_lossy().into_owned().into();
-        let clipboard = display.clone();
         let locale = self.locale;
-        div()
-            .id(SharedString::from(format!(
-                "profile-path-details:{profile:?}"
-            )))
-            .test_support()
-            .rounded_md()
-            .bg(rgb(palette.canvas))
-            .p_2()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .min_w_0()
-            .child(
-                div()
-                    .id("path-scroll")
-                    .overflow_x_scroll()
-                    .whitespace_nowrap()
-                    .text_xs()
-                    .text_color(rgb(palette.muted))
-                    .child(display.clone().test_text(display)),
-            )
-            .child(
-                div().child(
+        let title = locale.profile_action_label(Message::ShowProfilePath, name);
+        let path = path.display().to_string();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let clipboard = path.clone();
+            dialog::themed(dialog, title.clone(), px(520.), palette)
+                .child(
+                    div()
+                        .id("profile-path-details")
+                        .test_support()
+                        .min_w_0()
+                        .overflow_x_scroll()
+                        .whitespace_nowrap()
+                        .text_sm()
+                        .child(path.clone().test_text(path.clone())),
+                )
+                .footer(
                     semantic_secondary_button(
                         palette,
                         "copy-path",
-                        self.locale.message(Message::CopyProfilePath),
+                        locale.message(Message::CopyProfilePath),
                     )
-                    .accessibility_label(
-                        self.locale
-                            .profile_action_label(Message::CopyProfilePath, name),
-                    )
-                    .text_xs()
-                    .px_2()
-                    .on_click(move |event, window, cx| {
-                        if matches!(event, ClickEvent::Keyboard(_)) {
-                            cx.stop_propagation();
-                        }
+                    .on_click(move |_, window, cx| {
                         notice::copy(
-                            clipboard.to_string(),
+                            clipboard.clone(),
                             locale,
                             Message::ProfilePathCopied,
                             window,
                             cx,
-                        );
+                        )
                     }),
-                ),
-            )
+                )
+        });
+    }
+
+    fn open_profile_rename(
+        &mut self,
+        path: PathBuf,
+        name: &str,
+        saved_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.subscription_busy
+            || self.subscription_rename.is_some()
+            || self.subscription_removal.is_some()
+        {
+            return;
+        }
+        self.subscription_rename = Some(path);
+        self.subscription_notice = None;
+        let input = self.subscription_name.clone();
+        input.update(cx, |state, cx| state.set_value(saved_name, window, cx));
+        let focus = input.focus_handle(cx);
+        let palette = self.content_palette();
+        let locale = self.locale;
+        let title = locale.profile_action_label(Message::RenameSubscription, name);
+        let owner = cx.entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let busy = owner.read(cx).subscription_busy;
+            let status = owner.read(cx).subscription_notice;
+            let save = owner.clone();
+            let confirm = owner.clone();
+            let cancel = owner.clone();
+            let close = owner.clone();
+            dialog::themed(dialog, title.clone(), px(460.), palette)
+                .on_ok(move |_, _, cx| {
+                    confirm.update(cx, |paw, cx| paw.save_rename(cx));
+                    false
+                })
+                .on_cancel(move |_, _, cx| !cancel.read(cx).subscription_busy)
+                .on_close(move |_, window, cx| {
+                    close.update(cx, |paw, cx| paw.cancel_rename(window, cx))
+                })
+                .overlay_closable(false)
+                .close_button(!busy)
+                .child(
+                    div()
+                        .id("rename-editor")
+                        .test_support()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(locale.message(Message::SubscriptionName))
+                        .child(
+                            Input::new(&input)
+                                .id("rename-profile-input")
+                                .cleanable(true)
+                                .disabled(busy),
+                        )
+                        .when_some(status, |form, message| {
+                            form.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(palette.error))
+                                    .child(locale.message(message)),
+                            )
+                        }),
+                )
+                .footer(
+                    semantic_secondary_button(
+                        palette,
+                        "rename-profile-save",
+                        locale.message(Message::SaveSubscriptionName),
+                    )
+                    .disabled(busy)
+                    .on_click(move |_, _, cx| save.update(cx, |paw, cx| paw.save_rename(cx))),
+                )
+        });
+        window.on_next_frame(move |window, cx| focus.focus(window, cx));
+        cx.notify();
+    }
+
+    fn open_profile_removal(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.prepare_subscription_removal(path.clone(), window, cx);
+        if self
+            .subscription_removal
+            .as_ref()
+            .is_none_or(|(target, _)| target != &path)
+        {
+            return;
+        }
+        let palette = self.content_palette();
+        let locale = self.locale;
+        let title = locale.profile_action_label(
+            Message::RemoveSubscription,
+            &self.profiles_display_name(&path),
+        );
+        let owner = cx.entity();
+        let cancel_focus = self.subscription_removal_focus.clone();
+        let focus = cancel_focus.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let confirm = owner.clone();
+            let cancel = owner.clone();
+            let dismiss = owner.clone();
+            dialog::themed(dialog, title.clone(), px(480.), palette)
+                .overlay_closable(false)
+                .on_ok(|_, _, _| false)
+                .on_close(move |_, _, cx| {
+                    cancel.update(cx, |paw, cx| {
+                        paw.subscription_removal = None;
+                        cx.notify();
+                    })
+                })
+                .child(
+                    div()
+                        .id("removal-confirmation")
+                        .test_support()
+                        .child(locale.message(Message::RemoveSubscriptionDetail)),
+                )
+                .footer(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            semantic_secondary_button(
+                                palette,
+                                "cancel-profile-removal",
+                                locale.message(Message::CancelSubscription),
+                            )
+                            .track_focus(&cancel_focus)
+                            .on_click(move |_, window, cx| {
+                                dismiss.update(cx, |paw, cx| {
+                                    paw.subscription_removal = None;
+                                    cx.notify();
+                                });
+                                window.close_dialog(cx);
+                            }),
+                        )
+                        .child(
+                            danger_button(
+                                palette,
+                                "confirm-profile-removal",
+                                locale.message(Message::ConfirmRemoveSubscription),
+                            )
+                            .on_click(move |_, window, cx| {
+                                confirm.update(cx, |paw, cx| paw.confirm_subscription_removal(cx));
+                                window.close_dialog(cx);
+                            }),
+                        ),
+                )
+        });
+        window.on_next_frame(move |window, cx| focus.focus(window, cx));
     }
 
     fn profiles_display_name(&self, path: &std::path::Path) -> String {
@@ -397,132 +590,149 @@ impl Paw {
         cx: &mut Context<Self>,
     ) -> Div {
         let palette = self.content_palette();
-        let browse = secondary_button(
-            palette,
-            "select-profile",
-            self.file_picker_caption(file_picker::Kind::Profile, Message::AttachLocalYaml),
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.choose_file(file_picker::Kind::Profile, cx)));
-        let subscription_available = self.preferences.subscription_dir().is_some();
-        #[cfg(all(test, feature = "visual-test", target_os = "linux"))]
-        let subscription_available = subscription_available
-            || matches!(
-                self.local_yaml_import,
-                local_yaml_import::State::TestAvailable
-            );
-        let can_add_subscription = subscription_available
-            && !self.subscription_entry_open
-            && !self.subscription_busy
-            && self.subscription_rename.is_none();
-        let add_subscription = can_add_subscription.then(|| {
-            subscription_button(
-                "import-subscription",
-                self.locale.message(Message::AddSubscription),
-                false,
-                cx,
-            )
-            .track_focus(&self.subscription_add_focus)
-            .on_click(cx.listener(|paw, _, window, cx| {
-                paw.subscription_entry_open = true;
-                paw.subscription_notice = None;
-                paw.subscription_url
-                    .as_ref()
-                    .unwrap()
-                    .focus_handle(cx)
-                    .focus(window, cx);
-                cx.notify();
-            }))
-        });
-        let source_actions = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
+        let locale = self.locale;
+        let available = self.preferences.subscription_dir().is_some();
+        let busy = self.subscription_busy
+            || self.subscription_rename.is_some()
+            || self.subscription_removal.is_some();
+        let owner = cx.weak_entity();
+        let attach_label =
+            self.file_picker_caption(file_picker::Kind::Profile, Message::AttachLocalYaml);
+        let sources = controls::menu_button("profiles-new", locale.message(Message::ProfileNew))
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                let create = owner.clone();
+                let attach = owner.clone();
+                let import = owner.clone();
+                menu.item(
+                    PopupMenuItem::new(locale.message(Message::ProfileNewLocal))
+                        .disabled(!available)
+                        .on_click(move |_, window, cx| {
+                            let create = create.clone();
+                            window.defer(cx, move |window, cx| {
+                                let _ = create
+                                    .update(cx, |paw, cx| paw.open_new_local_profile(window, cx));
+                            });
+                        }),
+                )
+                .item(PopupMenuItem::new(attach_label).on_click(move |_, _, cx| {
+                    let _ = attach.update(cx, |paw, cx| {
+                        paw.choose_file(file_picker::Kind::Profile, cx)
+                    });
+                }))
+                .item(
+                    PopupMenuItem::new(locale.message(Message::ImportYamlCopies))
+                        .disabled(!available)
+                        .on_click(move |_, _, cx| {
+                            let _ = import.update(cx, |paw, cx| paw.choose_yaml_copies(cx));
+                        }),
+                )
+            });
+        let input = self.subscription_url.as_ref();
+        let has_url = input.is_some_and(|input| !input.read(cx).value().trim().is_empty());
+        let source_actions = controls::row()
             .id("profiles-source-actions")
             .test_support()
-            .children(add_subscription)
-            .child(browse)
-            .children(self.subscription_batch_action(cx));
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        let source_actions = source_actions.children(self.runtime_settings_toggle(cx));
+            .min_w_0()
+            .when_some(input, |row, input| {
+                row.child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(input)
+                            .id("subscription-entry")
+                            .h(px(32.))
+                            .aria_label(locale.message(Message::SubscriptionUrl))
+                            .cleanable(true)
+                            .disabled(!available),
+                    ),
+                )
+                .child(
+                    controls::icon_button(
+                        palette,
+                        "paste-subscription-url",
+                        "icons/clipboard-paste.svg",
+                        locale.message(Message::ProfilePasteUrl),
+                        busy || !available,
+                    )
+                    .on_click(cx.listener(|paw, _, window, cx| {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+                            && let Some(input) = &paw.subscription_url
+                        {
+                            input.update(cx, |input, cx| input.set_value(text.trim(), window, cx));
+                            input.focus_handle(cx).focus(window, cx);
+                        }
+                    })),
+                )
+                .child(
+                    subscription_button(
+                        "confirm-subscription",
+                        locale.message(Message::ProfileImport),
+                        true,
+                        cx,
+                    )
+                    .accessibility_label(locale.message(Message::ImportSubscription))
+                    .h(px(32.))
+                    .disabled(!has_url || busy || !available)
+                    .on_click(cx.listener(|paw, _, _, cx| paw.import_subscription(cx))),
+                )
+            })
+            .child(sources);
         let filter = div()
-            .flex_basis(px(200.))
-            .flex_grow(1.)
+            .flex_1()
             .min_w_0()
             .flex()
             .items_center()
-            .gap_3()
-            .child(section_label(
-                palette,
-                self.locale.message(Message::ProfileNameFilter),
-            ))
+            .gap_2()
             .child(
-                div().flex_1().min_w_0().child(
+                div().max_w(px(290.)).flex_1().min_w_0().child(
                     Input::new(&self.profile_filter)
                         .id("profiles-filter-field")
+                        .aria_label(locale.message(Message::ProfileNameFilter))
                         .cleanable(true),
                 ),
             )
             .child(page_search::options_menu(self, Page::Profiles, cx));
         let pattern = self.search_pattern(Page::Profiles, &self.profile_filter.read(cx).value());
-        let toolbar = profiles_layout::toolbar()
-            .id("profiles-toolbar")
-            .test_support()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_3()
-                    .child(source_actions)
-                    .child(filter),
-            )
-            .when(
-                matches!(pattern, page_search::Pattern::Invalid),
-                |toolbar| toolbar.child(page_search::invalid_message(self.locale, palette)),
-            )
-            .children(self.local_yaml_import_panel(cx));
-        tools.toolbar = Some(toolbar.into_any_element());
-        let chrome = self.chrome_palette();
-        let use_proxy = self.preferences.subscription_use_proxy();
-        let proxy_toggle = SemanticButton::new("profiles-proxy-update")
-            .accessibility_label(self.locale.message(Message::ProfileUpdateViaProxy))
-            .aria_toggled(if use_proxy {
-                gpui_kit::accesskit::Toggled::True
-            } else {
-                gpui_kit::accesskit::Toggled::False
-            })
-            .h(px(30.))
-            .px_3()
+        let options = div()
             .flex()
             .items_center()
-            .justify_center()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(if use_proxy {
-                chrome.accent
-            } else {
-                chrome.line
-            }))
-            .bg(rgb(if use_proxy {
-                chrome.accent_fill
-            } else {
-                chrome.surface
-            }))
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(rgb(if use_proxy {
-                chrome.accent
-            } else {
-                chrome.text
-            }))
-            .cursor_pointer()
-            .hover(move |s| s.bg(rgb(chrome.hover)))
-            .child(self.locale.message(Message::ProfileUpdateViaProxy))
-            .on_click(cx.listener(move |paw, _, _, cx| {
-                let _ = paw.preferences.set_subscription_use_proxy(!use_proxy);
-                cx.notify();
-            }));
+            .gap_2()
+            .child(filter)
+            .children(self.subscription_batch_action(cx));
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let options = options.children(self.runtime_settings_toggle(cx));
+        tools.toolbar = Some(
+            profiles_layout::toolbar()
+                .id("profiles-toolbar")
+                .test_support()
+                .child(source_actions)
+                .child(options)
+                .when(
+                    matches!(pattern, page_search::Pattern::Invalid),
+                    |toolbar| toolbar.child(page_search::invalid_message(self.locale, palette)),
+                )
+                .into_any_element(),
+        );
+        let chrome = self.chrome_palette();
+        let use_proxy = self.preferences.subscription_use_proxy();
+        let proxy_toggle = semantic_secondary_button(
+            chrome,
+            "profiles-proxy-update",
+            self.locale.message(Message::ProfileUpdateViaProxy),
+        )
+        .aria_toggled(if use_proxy {
+            accesskit::Toggled::True
+        } else {
+            accesskit::Toggled::False
+        })
+        .when(use_proxy, |button| {
+            button
+                .border_color(rgb(chrome.accent))
+                .bg(rgb(chrome.accent_fill))
+                .text_color(rgb(chrome.accent))
+        })
+        .on_click(cx.listener(move |paw, _, _, cx| {
+            let _ = paw.preferences.set_subscription_use_proxy(!use_proxy);
+            cx.notify();
+        }));
         let select_label = self.locale.message(if self.profile_select_mode {
             Message::ProfileSelectDone
         } else {
@@ -541,75 +751,70 @@ impl Paw {
                 }
                 cx.notify();
             }));
-        let enhance_menu_btn =
-            {
-                use gpui_kit::component::Sizable;
-                let paw_entity = cx.weak_entity();
-                let locale = self.locale;
-                Button::new("profiles-enhance-menu")
-                    .small()
-                    .h(px(30.))
-                    .px_3()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .accessibility_label(locale.message(Message::ProfileEnhanceTools))
-                    .label(format!(
-                        "{} ▾",
-                        locale.message(Message::ProfileEnhanceTools)
-                    ))
-                    .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
-                        let p1 = paw_entity.clone();
-                        let p2 = paw_entity.clone();
-                        let p3 = paw_entity.clone();
-                        let p4 = paw_entity.clone();
-                        let p5 = paw_entity.clone();
-                        menu.item(
-                            PopupMenuItem::new(locale.message(Message::EnhanceGlobalMerge))
-                                .on_click(move |_, window, cx| {
-                                    let _ = p1.update(cx, |paw, cx| {
-                                        paw.open_merge_editor_dialog(None, window, cx);
-                                    });
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(locale.message(Message::EnhanceRulesEditor))
-                                .on_click(move |_, window, cx| {
-                                    let _ = p2.update(cx, |paw, cx| {
-                                        paw.open_rules_editor_dialog(
-                                            Vec::new(),
-                                            Message::EnhanceRulesEditor,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(locale.message(Message::EnhanceProxiesGroupsEditor))
-                                .on_click(move |_, window, cx| {
-                                    let _ = p3.update(cx, |paw, cx| {
-                                        paw.open_proxies_groups_editor_dialog(window, cx);
-                                    });
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(locale.message(Message::EnhanceProxyChain))
-                                .on_click(move |_, window, cx| {
-                                    let _ = p4.update(cx, |paw, cx| {
-                                        paw.open_proxy_chain_dialog(window, cx);
-                                    });
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(locale.message(Message::EnhanceScriptEditor))
-                                .on_click(move |_, window, cx| {
-                                    let _ = p5.update(cx, |paw, cx| {
-                                        paw.open_script_editor_dialog(window, cx);
-                                    });
-                                }),
-                        )
-                    })
-            };
+        let enhance_menu_btn = {
+            let paw_entity = cx.weak_entity();
+            let locale = self.locale;
+            controls::menu_button(
+                "profiles-enhance-menu",
+                locale.message(Message::ProfileEnhanceTools),
+            )
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                let p1 = paw_entity.clone();
+                let p2 = paw_entity.clone();
+                let p3 = paw_entity.clone();
+                let p4 = paw_entity.clone();
+                let p5 = paw_entity.clone();
+                menu.item(
+                    PopupMenuItem::new(locale.message(Message::EnhanceGlobalMerge)).on_click(
+                        move |_, window, cx| {
+                            let _ = p1.update(cx, |paw, cx| {
+                                paw.open_merge_editor_dialog(None, window, cx);
+                            });
+                        },
+                    ),
+                )
+                .item(
+                    PopupMenuItem::new(locale.message(Message::EnhanceRulesEditor)).on_click(
+                        move |_, window, cx| {
+                            let _ = p2.update(cx, |paw, cx| {
+                                paw.open_rules_editor_dialog(
+                                    Vec::new(),
+                                    Message::EnhanceRulesEditor,
+                                    window,
+                                    cx,
+                                );
+                            });
+                        },
+                    ),
+                )
+                .item(
+                    PopupMenuItem::new(locale.message(Message::EnhanceProxiesGroupsEditor))
+                        .on_click(move |_, window, cx| {
+                            let _ = p3.update(cx, |paw, cx| {
+                                paw.open_proxies_groups_editor_dialog(window, cx);
+                            });
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new(locale.message(Message::EnhanceProxyChain)).on_click(
+                        move |_, window, cx| {
+                            let _ = p4.update(cx, |paw, cx| {
+                                paw.open_proxy_chain_dialog(window, cx);
+                            });
+                        },
+                    ),
+                )
+                .item(
+                    PopupMenuItem::new(locale.message(Message::EnhanceScriptEditor)).on_click(
+                        move |_, window, cx| {
+                            let _ = p5.update(cx, |paw, cx| {
+                                paw.open_script_editor_dialog(window, cx);
+                            });
+                        },
+                    ),
+                )
+            })
+        };
         tools.actions = Some(
             div()
                 .flex()
@@ -629,18 +834,7 @@ impl Paw {
             .flex()
             .flex_col()
             .gap_3()
-            .when(self.preferences.has_persistent_file(), |el| {
-                el.drag_over::<ExternalPaths>(move |style, _, _, _| {
-                    style
-                        .rounded_lg()
-                        .border_2()
-                        .border_color(rgb(palette.accent))
-                        .bg(rgb(palette.accent_fill))
-                })
-                .on_drop(cx.listener(|this, drop: &ExternalPaths, _, cx| {
-                    this.import_yaml_copies(drop.paths().to_vec(), cx);
-                }))
-            })
+            .children(self.local_yaml_import_status())
             .children(self.file_picker_status(file_picker::Kind::Profile))
             .children(self.local_profile_editor_panel(cx))
             .children(self.subscription_batch_summary(cx));
@@ -761,155 +955,43 @@ impl Paw {
         {
             page = page.children(self.runtime_settings_panel(cx));
         }
-        if self.preferences.subscription_dir().is_some() && self.subscription_entry_open {
-            page = page.child(
-                themed_card(palette)
-                    .id("subscription-entry")
-                    .on_key_down(cx.listener(|paw, event: &KeyDownEvent, window, cx| {
-                        // Leave input keystrokes to the input's IME and editing handlers.
-                        if event.keystroke.key == "escape"
-                            && !paw.subscription_busy
-                            && !event.keystroke.modifiers.modified()
-                            && !paw
-                                .subscription_url
-                                .as_ref()
-                                .unwrap()
-                                .focus_handle(cx)
-                                .is_focused(window)
-                        {
-                            paw.cancel_subscription(window, cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(section_label(
-                        palette,
-                        self.locale.message(Message::SubscriptionUrl),
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(div().flex_basis(px(260.)).flex_grow(1.).min_w_0().child(
-                                Input::new(self.subscription_url.as_ref().unwrap()).cleanable(true),
-                            ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_shrink_0()
-                                    .gap_2()
-                                    .child(
-                                        subscription_button(
-                                            "paste-subscription-url",
-                                            self.locale.message(Message::ProfilePasteUrl),
-                                            false,
-                                            cx,
-                                        )
-                                        .disabled(self.subscription_busy)
-                                        .on_click(
-                                            cx.listener(|paw, _, window, cx| {
-                                                if let Some(text) = cx
-                                                    .read_from_clipboard()
-                                                    .and_then(|item| item.text())
-                                                    && let Some(input) =
-                                                        paw.subscription_url.as_ref()
-                                                {
-                                                    input.update(cx, |state, cx| {
-                                                        state.set_value(
-                                                            text.trim().to_owned(),
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    });
-                                                }
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        subscription_button(
-                                            "confirm-subscription",
-                                            self.locale.message(Message::ImportSubscription),
-                                            true,
-                                            cx,
-                                        )
-                                        .disabled(self.subscription_busy)
-                                        .on_click(
-                                            cx.listener(|paw, _, _, cx| {
-                                                paw.import_subscription(cx)
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        subscription_button(
-                                            "cancel-subscription",
-                                            self.locale.message(Message::CancelSubscription),
-                                            false,
-                                            cx,
-                                        )
-                                        .disabled(self.subscription_busy)
-                                        .on_click(
-                                            cx.listener(|paw, _, window, cx| {
-                                                paw.cancel_subscription(window, cx)
-                                            }),
-                                        ),
-                                    ),
-                            ),
-                    )
-                    .when_some(
-                        subscription_form_status(
-                            self.subscription_busy,
-                            self.subscription_busy_message,
-                            self.subscription_notice,
-                        ),
-                        |form, message| {
-                            form.child(
-                                div()
-                                    .text_sm()
-                                    .text_color(rgb(
-                                        if self.subscription_busy
-                                            || message == Message::SubscriptionSaved
-                                        {
-                                            palette.muted
-                                        } else {
-                                            palette.error
-                                        },
-                                    ))
-                                    .child(self.locale.message(message)),
-                            )
-                        },
-                    ),
+        if self.subscription_rename.is_none() {
+            page = page.children(
+                subscription_form_status(
+                    self.subscription_busy,
+                    self.subscription_busy_message,
+                    self.subscription_notice,
+                )
+                .map(|message| {
+                    div()
+                        .text_sm()
+                        .text_color(rgb(palette.muted))
+                        .child(locale.message(message))
+                }),
             );
-        }
-        if !self.subscription_entry_open
-            && self.subscription_rename.is_none()
-            && (self.subscription_busy || self.subscription_notice.is_some())
-        {
-            page = page.child(div().text_sm().text_color(rgb(palette.muted)).child(
-                if self.subscription_busy {
-                    self.locale.message(self.subscription_busy_message)
-                } else {
-                    self.subscription_notice
-                        .map(|message| self.locale.message(message))
-                        .unwrap_or_default()
-                },
-            ));
         }
         #[cfg(any(target_os = "linux", windows))]
         if !ordered_paths.is_empty() && self.binary.is_none() {
             page = page.child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .text_sm()
-                    .child(self.locale.message(Message::ProfileApplyNeedsEngine))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_color(rgb(palette.muted))
+                            .child(self.locale.message(Message::ProfileApplyNeedsEngine)),
+                    )
                     .child(
                         semantic_secondary_button(
                             palette,
                             "profile-engine-settings",
                             self.locale.message(Message::ChooseEngine),
                         )
+                        .flex_shrink_0()
                         .on_click(cx.listener(|paw, event, _, cx| {
                             if matches!(event, ClickEvent::Keyboard(_)) {
                                 cx.stop_propagation();
@@ -939,15 +1021,7 @@ impl Paw {
                     // Match only the displayed card title, never file paths or metadata.
                     let matches = pattern.matches(&name);
                     matching += usize::from(matches);
-                    profile_card_visible(
-                        matches,
-                        self.subscription_rename.as_ref() == Some(profile)
-                            || self
-                                .subscription_removal
-                                .as_ref()
-                                .is_some_and(|(path, _)| path == profile),
-                    )
-                    .then_some((profile, name))
+                    matches.then_some((profile, name))
                 })
                 .collect::<Vec<_>>();
             if !matches!(pattern, page_search::Pattern::Invalid)
@@ -980,25 +1054,22 @@ impl Paw {
                 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
                 let active = false;
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                let (live, applying) = (
-                    self.state().1.is_some(),
-                    self.snapshot.applying_profile.as_ref(),
-                );
+                let applying = self.snapshot.applying_profile.as_ref();
                 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-                let (live, applying): (bool, Option<&PathBuf>) = (false, None);
+                let applying: Option<&PathBuf> = None;
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                 let confirmed_active = overview_current_profile(
-                    live,
+                    self.state().1.is_some(),
                     applying.is_some(),
                     self.snapshot.profile.as_deref(),
                 ) == Some(profile.as_path());
                 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
                 let confirmed_active = false;
-                let use_path = profile.clone();
-                let forget_path = profile.clone();
-                let detach_path = profile.clone();
-                let remove_path = profile.clone();
                 let subscription = self.subscription_for(profile).map(|(_, id)| id);
+                let metadata = self
+                    .subscription_metadata
+                    .get(profile)
+                    .and_then(Option::as_ref);
                 let unreadable = subscription.is_some()
                     && self
                         .subscription_metadata
@@ -1006,31 +1077,140 @@ impl Paw {
                         .is_some_and(Option::is_none);
                 let action_id = |action: &str| SharedString::from(format!("{action}:{profile:?}"));
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                let apply_action = self.profile_apply_intent(&self.snapshot)
-                    .filter(|_| !unreadable)
-                    .map(|intent| {
-                        let path = profile.clone();
-                        let action = match (intent, active) {
-                            (ProfileApplyIntent::Cold(_), _) => Message::ApplyProfile,
-                            (ProfileApplyIntent::Live(_), true) => Message::Reload,
-                            (ProfileApplyIntent::Live(_), false) => Message::ApplyLive,
-                        };
-                        subscription_button(action_id("profile-apply"), self.locale.message(action), true, cx)
-                            .accessibility_label(self.locale.profile_action_label(action, &name))
-                            .on_click(cx.listener(move |paw, _, _, cx| {
-                                paw.apply_local_profile(path.clone(), intent);
-                                cx.notify();
-                            }))
-                    });
-                #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-                let apply_action: Option<Button> = None;
-                let has_live_action = live && apply_action.is_some();
-                let path_expanded = subscription.is_none()
-                    && self.revealed_local_profile_path.as_deref() == Some(profile.as_path());
-                let metadata = self.subscription_metadata.get(profile).and_then(Option::as_ref);
-                let user_info = metadata.and_then(|metadata| metadata.user_info);
-                let interval = metadata.and_then(|metadata| {
-                        metadata.interval.map(|interval| {
+                let apply_intent = self
+                    .profile_apply_intent(&self.snapshot)
+                    .filter(|_| !unreadable);
+                let is_selected_batch =
+                    self.profile_select_mode && self.selected_profiles.contains(profile);
+                let web_page_url = metadata.and_then(|metadata| metadata.web_page_url.clone());
+                let can_remove = !active
+                    && applying.is_none()
+                    && (subscription.is_some() || self.preferences.profiles().contains(profile));
+                let target = ProfileMenuTarget {
+                    profile: profile.clone(),
+                    display_name: name.clone(),
+                    all_order: ordered_paths.clone(),
+                    subscription,
+                    web_page_url,
+                    can_remove,
+                    next,
+                    unreadable,
+                };
+                let menu_builder = self.profile_context_menu(target.clone(), cx);
+                let context_builder = self.profile_context_menu(target, cx);
+                let more = controls::compact_icon_menu_button(
+                    palette,
+                    action_id("profile-more"),
+                    "icons/ellipsis.svg",
+                    self.locale
+                        .profile_action_label(Message::ProfileMoreActions, &name),
+                )
+                .dropdown_menu_with_anchor(Anchor::BottomRight, menu_builder);
+                let card_border = if is_selected_batch {
+                    palette.accent
+                } else {
+                    profile_card_border(palette, confirmed_active, applying == Some(profile), next)
+                };
+                let content = div()
+                    .min_w_0()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .pr(px(30.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_2()
+                            .min_w_0()
+                            .when(self.profile_select_mode, |row| {
+                                row.child(line_icon(
+                                    if is_selected_batch {
+                                        "icons/circle-check.svg"
+                                    } else {
+                                        "icons/square.svg"
+                                    },
+                                    if is_selected_batch {
+                                        palette.accent
+                                    } else {
+                                        palette.muted
+                                    },
+                                    15.,
+                                ))
+                            })
+                            .child(line_icon(
+                                if subscription.is_some() {
+                                    "icons/cloud-download.svg"
+                                } else {
+                                    "icons/file-text.svg"
+                                },
+                                if confirmed_active {
+                                    palette.accent
+                                } else {
+                                    palette.muted
+                                },
+                                15.,
+                            ))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .line_clamp(2)
+                                    .text_size(px(14.))
+                                    .line_height(px(18.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(
+                                        SharedString::from(name.clone()).test_text(name.clone()),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(action_id("profile-status"))
+                            .test_support()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .child(div().text_xs().text_color(rgb(palette.muted)).child(
+                                locale.message(if subscription.is_some() {
+                                    Message::SubscriptionDetail
+                                } else {
+                                    Message::LocalProfileSource
+                                }),
+                            ))
+                            .when(confirmed_active, |row| {
+                                row.child(compact_chip(
+                                    locale.message(Message::Running),
+                                    palette.good,
+                                    palette.good_fill,
+                                ))
+                            })
+                            .when(next, |row| {
+                                row.child(compact_chip(
+                                    locale.message(Message::NextSession),
+                                    palette.accent,
+                                    palette.accent_fill,
+                                ))
+                            })
+                            .when(applying == Some(profile), |row| {
+                                row.child(compact_chip(
+                                    locale.message(Message::Applying),
+                                    palette.accent,
+                                    palette.accent_fill,
+                                ))
+                            }),
+                    )
+                    .when(unreadable, |card| {
+                        card.child(profiles_layout::metadata_row(
+                            palette,
+                            "icons/search-x.svg",
+                            locale.message(Message::SubscriptionReadFailed),
+                        ))
+                    })
+                    .when_some(metadata, |card, metadata| {
+                        let schedule = metadata.interval.map(|interval| {
                             let (label, minutes) = match interval {
                                 DisplayInterval::Local(minutes) => {
                                     (Message::SubscriptionLocalInterval, minutes)
@@ -1039,609 +1219,171 @@ impl Paw {
                                     (Message::SubscriptionProviderInterval, minutes)
                                 }
                             };
-                            self.locale.subscription_interval(label, minutes)
-                        })
+                            locale.subscription_interval(label, minutes)
+                        });
+                        let update = if metadata.automatic_refresh_due_at.is_some() {
+                            schedule.unwrap_or_else(|| {
+                                locale.message(Message::SubscriptionAutoEnabled).to_owned()
+                            })
+                        } else {
+                            locale.message(Message::SubscriptionManualOnly).to_owned()
+                        };
+                        card.child(profiles_layout::metadata_row(
+                            palette,
+                            "icons/clock.svg",
+                            update,
+                        ))
+                        .when_some(
+                            metadata
+                                .user_info
+                                .and_then(|info| info.traffic)
+                                .filter(|usage| usage.total_bytes > 0),
+                            |card, usage| {
+                                let label = locale.subscription_usage(
+                                    &bytes(usage.used_bytes),
+                                    &bytes(usage.total_bytes),
+                                );
+                                let percent = (100. * usage.used_bytes as f64
+                                    / usage.total_bytes as f64)
+                                    .clamp(0., 100.);
+                                let color = if percent >= 95. {
+                                    palette.error
+                                } else if percent >= 80. {
+                                    palette.warn
+                                } else {
+                                    palette.accent
+                                };
+                                card.child(profiles_layout::metadata_row(
+                                    palette,
+                                    "icons/cloud-download.svg",
+                                    label.clone(),
+                                ))
+                                .child(
+                                    gpui_kit::component::progress::Progress::new(action_id(
+                                        "profile-usage",
+                                    ))
+                                    .accessibility_label(label)
+                                    .value(percent as f32)
+                                    .color(rgb(color))
+                                    .h(px(4.)),
+                                )
+                            },
+                        )
+                        .when_some(
+                            metadata
+                                .user_info
+                                .and_then(|info| info.expires_unix)
+                                .and_then(provider_date),
+                            |card, date| {
+                                card.child(profiles_layout::metadata_row(
+                                    palette,
+                                    "icons/clock.svg",
+                                    locale.subscription_expiry(&date),
+                                ))
+                            },
+                        )
                     });
-                let is_selected_batch =
-                    self.profile_select_mode && self.selected_profiles.contains(profile);
-                let drag_path = profile.clone();
-                let drop_target = profile.clone();
-                let drop_order = ordered_paths.clone();
-                let drag_label = name.clone();
-                let toggle_select_path = profile.clone();
-                let web_page_url = metadata.and_then(|metadata| metadata.web_page_url.clone());
-                let can_remove = !confirmed_active && !active && applying.is_none();
-                let menu_builder = self.profile_context_menu(
-                    ProfileMenuTarget {
-                        profile: profile.clone(),
-                        all_order: ordered_paths.clone(),
-                        subscription,
-                        web_page_url: web_page_url.clone(),
-                        can_remove,
-                        next,
-                        unreadable,
-                    },
-                    cx,
-                );
-                let more_button = Button::new(action_id("profile-more"))
-                    .xsmall()
-                    .accessibility_label(
-                        self.locale
-                            .profile_action_label(Message::ProfileMoreActions, &name),
-                    )
-                    .label("···")
-                    .dropdown_menu_with_anchor(Anchor::BottomRight, menu_builder);
-                let context_builder = self.profile_context_menu(
-                    ProfileMenuTarget {
-                        profile: profile.clone(),
-                        all_order: ordered_paths.clone(),
-                        subscription,
-                        web_page_url,
-                        can_remove,
-                        next,
-                        unreadable,
-                    },
-                    cx,
-                );
-                let card_border = if is_selected_batch {
-                    palette.accent
-                } else {
-                    profile_card_border(palette, confirmed_active, applying == Some(profile), next)
+                let path = profile.clone();
+                let clickable = |id, label: String| {
+                    SemanticButton::new(id)
+                        .accessibility_label(label)
+                        .w_full()
+                        .h_full()
+                        .min_w_0()
+                        .px_3()
+                        .py_2()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(rgb(palette.hover)))
                 };
-                profiles_layout::profile_card(palette, card_border)
-                    .id(action_id("profile-card"))
-                    .test_support()
-                    .when(is_selected_batch, |card| card.bg(rgb(palette.accent_fill)))
-                    .when(self.profile_select_mode, |card| {
-                        card.cursor_pointer().on_click(cx.listener(move |paw, _, _, cx| {
-                            if !paw.selected_profiles.remove(&toggle_select_path) {
-                                paw.selected_profiles.insert(toggle_select_path.clone());
+                let primary = if self.profile_select_mode {
+                    clickable(action_id("profile-select"), name.clone())
+                        .aria_toggled(if is_selected_batch {
+                            accesskit::Toggled::True
+                        } else {
+                            accesskit::Toggled::False
+                        })
+                        .child(content)
+                        .on_click(cx.listener(move |paw, _, _, cx| {
+                            if !paw.selected_profiles.remove(&path) {
+                                paw.selected_profiles.insert(path.clone());
                             }
                             cx.notify();
                         }))
-                    })
+                        .into_any_element()
+                } else {
+                    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+                    if let Some(intent) = apply_intent {
+                        let action = match (intent, active) {
+                            (ProfileApplyIntent::Cold(_), _) => Message::ApplyProfile,
+                            (ProfileApplyIntent::Live(_), true) => Message::Reload,
+                            (ProfileApplyIntent::Live(_), false) => Message::ApplyLive,
+                        };
+                        clickable(
+                            action_id("profile-apply"),
+                            locale.profile_action_label(action, &name),
+                        )
+                        .child(content)
+                        .on_click(cx.listener(move |paw, _, _, cx| {
+                            paw.apply_local_profile(path.clone(), intent);
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                    } else if !next && !unreadable && applying.is_none() {
+                        clickable(
+                            action_id("profile-use"),
+                            locale.profile_action_label(Message::UseOnNextStart, &name),
+                        )
+                        .child(content)
+                        .on_click(cx.listener(move |paw, _, _, cx| {
+                            paw.select_local_profile(path.clone());
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                    } else {
+                        div().px_3().py_2().child(content).into_any_element()
+                    }
+                    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+                    div().px_3().py_2().child(content).into_any_element()
+                };
+                let drag_path = profile.clone();
+                let drop_target = profile.clone();
+                let drop_order = ordered_paths.clone();
+                profiles_layout::profile_card(palette, card_border)
+                    .id(action_id("profile-card"))
+                    .test_support()
+                    .relative()
+                    .when(is_selected_batch, |card| card.bg(rgb(palette.accent_fill)))
                     .when(!self.profile_select_mode, |card| {
                         card.on_drag(drag_path, move |_, _, _, cx| {
                             cx.new(|_| DraggedProfile {
-                                label: drag_label.clone(),
+                                label: name.clone(),
                                 palette,
                             })
                         })
                         .drag_over::<PathBuf>(move |style, _, _, _| {
                             style.bg(rgb(palette.accent_fill))
                         })
-                        .on_drop(cx.listener(move |paw, source: &PathBuf, _, cx| {
-                            if source != &drop_target {
-                                let _ = paw.preferences.move_profile(
-                                    &drop_order,
-                                    source,
-                                    &drop_target,
-                                );
-                                cx.notify();
-                            }
-                        }))
-                    })
-                    .child(
-                        div().flex().items_center().gap_2().min_w_0()
-                        .when(self.profile_select_mode, |row| {
-                            row.child(line_icon(
-                                if is_selected_batch {
-                                    "icons/circle-check.svg"
-                                } else {
-                                    "icons/square.svg"
-                                },
-                                if is_selected_batch {
-                                    palette.accent
-                                } else {
-                                    palette.muted
-                                },
-                                16.,
-                            ))
-                        })
-                        .child(line_icon(
-                            if subscription.is_some() { "icons/cloud-download.svg" } else { "icons/file-text.svg" },
-                            if confirmed_active { palette.accent } else { palette.muted },
-                            18.,
+                        .on_drop(cx.listener(
+                            move |paw, source: &PathBuf, _, cx| {
+                                if source != &drop_target {
+                                    let _ = paw.preferences.move_profile(
+                                        &drop_order,
+                                        source,
+                                        &drop_target,
+                                    );
+                                    cx.notify();
+                                }
+                            },
                         ))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .text_size(px(15.))
-                                .line_height(px(22.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(if confirmed_active {
-                                    palette.accent
-                                } else {
-                                    palette.text
-                                }))
-                                .truncate()
-                                .child(SharedString::from(name.clone()).test_text(name.clone())),
-                        )
-                        .when(subscription.is_none(), |row| {
-                            row.child(
-                                div()
-                                    .id(action_id("profile-path-toggle-wrap"))
-                                    .on_click(|_, _, cx| cx.stop_propagation())
-                                    .child(self.local_profile_path_toggle(
-                                        profile.as_path(),
-                                        &name,
-                                        path_expanded,
-                                        cx,
-                                    )),
-                            )
-                        })
-                        .child(
-                            div()
-                                .id(action_id("profile-more-wrap"))
-                                .flex_shrink_0()
-                                .on_click(|_, _, cx| cx.stop_propagation())
-                                .child(more_button),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .id(action_id("profile-source"))
-                            .test_support()
-                            .text_xs()
-                            .text_color(rgb(palette.muted))
-                            .child(self.locale.message(if subscription.is_some() {
-                                Message::SubscriptionDetail
-                            } else {
-                                Message::LocalProfileSource
-                            })),
-                    )
-                    .when(path_expanded, |card| card.child(
-                        self.local_profile_path_details(profile.as_path(), &name),
-                    ))
-                    .child(
-                        div()
-                            .id(action_id("profile-status"))
-                            .test_support()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .when(confirmed_active, |el| {
-                                el.child(chip(self.locale.message(Message::Running), palette.good, palette.good_fill))
-                            })
-                            .when(next, |el| {
-                                el.child(chip(self.locale.message(Message::NextSession), palette.accent, palette.accent_fill))
-                            })
-                            .when(applying == Some(profile), |el| {
-                                el.child(chip(self.locale.message(Message::Applying), palette.accent, palette.accent_fill))
-                            })
-                            .when(!confirmed_active && !next && applying != Some(profile), |el| {
-                                el.child(compact_chip(
-                                    self.locale.message(Message::ProfileSaved),
-                                    palette.muted,
-                                    palette.canvas,
-                                ))
-                            }),
-                    )
-                    .when(subscription.is_some(), |card| {
-                        card.child(profiles_layout::metadata_row(palette,
-                            if unreadable { "icons/search-x.svg" } else { "icons/clock.svg" },
-                            self.locale.message(if unreadable {
-                                Message::SubscriptionReadFailed
-                            } else if metadata.is_some_and(|metadata| metadata.automatic_refresh_due_at.is_some()) {
-                                Message::SubscriptionAutoEnabled
-                            } else {
-                                Message::SubscriptionManualOnly
-                            }),
-                        ))
-                        .when_some(interval, |card, interval| {
-                            card.child(profiles_layout::metadata_row(palette, "icons/clock.svg", interval))
-                        })
-                        .when_some(user_info.and_then(|info| info.traffic).filter(|usage| usage.total_bytes > 0), |card, usage| {
-                            let label = self.locale.subscription_usage(
-                                &bytes(usage.used_bytes), &bytes(usage.total_bytes),
-                            );
-                            let percent = (100.0 * usage.used_bytes as f64 / usage.total_bytes as f64).clamp(0.0, 100.0);
-                            let bar_color = if percent >= 95.0 {
-                                palette.error
-                            } else if percent >= 80.0 {
-                                palette.warn
-                            } else {
-                                palette.accent
-                            };
-                            card.child(profiles_layout::metadata_row(
-                                palette, "icons/cloud-download.svg", label.clone(),
-                            )).child(
-                                gpui_kit::component::progress::Progress::new(action_id("profile-usage"))
-                                    .accessibility_label(label)
-                                    .value(percent as f32)
-                                    .color(rgb(bar_color))
-                                    .h(px(6.))
-                            )
-                        })
-                        .when_some(user_info.and_then(|info| info.expires_unix).and_then(provider_date), |card, date| {
-                            card.child(profiles_layout::metadata_row(palette,
-                                "icons/clock.svg",
-                                self.locale.subscription_expiry(&date),
-                            ))
-                        })
                     })
-                    .when(self.subscription_rename.as_ref() == Some(profile), |card| {
-                        card.child(
-                            div()
-                                .id(action_id("rename-editor"))
-                                .on_key_down(cx.listener(
-                                    |paw, event: &KeyDownEvent, window, cx| {
-                                        // Keep input keystrokes with its IME and editing handlers.
-                                        if event.keystroke.key == "escape"
-                                            && !paw.subscription_busy
-                                            && !event.keystroke.modifiers.modified()
-                                            && !paw
-                                                .subscription_name
-                                                .focus_handle(cx)
-                                                .is_focused(window)
-                                        {
-                                            paw.cancel_rename(window, cx);
-                                            cx.stop_propagation();
-                                        }
-                                    },
-                                ))
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(section_label(palette,
-                                    self.locale.message(Message::SubscriptionName),
-                                ))
-                                .child(
-                                    Input::new(&self.subscription_name)
-                                        .cleanable(true)
-                                        .disabled(self.subscription_busy),
-                                )
-                                .when_some(
-                                    subscription_form_status(
-                                        self.subscription_busy,
-                                        self.subscription_busy_message,
-                                        self.subscription_notice,
-                                    ),
-                                    |form, message| {
-                                        form.child(
-                                            div()
-                                                .text_sm()
-                                                .text_color(rgb(if self.subscription_busy {
-                                                    palette.muted
-                                                } else {
-                                                    palette.error
-                                                }))
-                                                .child(self.locale.message(message)),
-                                        )
-                                    },
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_2()
-                                        .child(
-                                            subscription_button(
-                                                action_id("rename-save"),
-                                                self.locale.message(Message::SaveSubscriptionName),
-                                                true,
-                                                cx,
-                                            )
-                                            .disabled(self.subscription_busy)
-                                            .on_click(
-                                                cx.listener(|paw, _, _, cx| paw.save_rename(cx)),
-                                            ),
-                                        )
-                                        .child(
-                                            subscription_button(
-                                                action_id("rename-cancel"),
-                                                self.locale.message(Message::CancelSubscription),
-                                                false,
-                                                cx,
-                                            )
-                                            .disabled(self.subscription_busy)
-                                            .on_click(
-                                                cx.listener(|paw, _, window, cx| {
-                                                    paw.cancel_rename(window, cx)
-                                                }),
-                                            ),
-                                        ),
-                                ),
-                        )
+                    .child(primary)
+                    .when(!self.profile_select_mode, |card| {
+                        card.child(div().absolute().top_2().right_2().child(more))
                     })
-                    .when(
-                        self.subscription_removal
-                            .as_ref()
-                            .is_some_and(|(path, _)| path == profile),
-                        |card| {
-                            card.child(
-                                div()
-                                    .id(action_id("removal-confirmation"))
-                                    .on_key_down(cx.listener(|paw, event: &KeyDownEvent, _, cx| {
-                                        if event.keystroke.key == "escape"
-                                            && !event.keystroke.modifiers.modified()
-                                        {
-                                            paw.subscription_removal = None;
-                                            cx.stop_propagation();
-                                            cx.notify();
-                                        }
-                                    }))
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(self.locale.message(Message::RemoveSubscriptionDetail))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .gap_2()
-                                            .child(
-                                                subscription_button(
-                                                    action_id("removal-confirm"),
-                                                    self.locale.message(
-                                                        Message::ConfirmRemoveSubscription,
-                                                    ),
-                                                    false,
-                                                    cx,
-                                                )
-                                                .on_click(cx.listener(|paw, _, _, cx| {
-                                                    paw.confirm_subscription_removal(cx)
-                                                })),
-                                            )
-                                            .child(
-                                                subscription_button(
-                                                    action_id("removal-cancel"),
-                                                    self.locale
-                                                        .message(Message::CancelSubscription),
-                                                    false,
-                                                    cx,
-                                                )
-                                                .track_focus(&self.subscription_removal_focus)
-                                                .on_click(cx.listener(|paw, _, _, cx| {
-                                                    paw.subscription_removal = None;
-                                                    paw.subscription_notice = None;
-                                                    cx.notify();
-                                                })),
-                                            ),
-                                    ),
-                            )
-                        },
-                    )
-                    .when(has_live_action, |card| {
-                        card.child(
-                            div()
-                                .id(action_id("profiles-live-apply-warning"))
-                                .test_support()
-                                .text_xs()
-                                .text_color(rgb(palette.muted))
-                                .child(self.locale.message(Message::LiveApplyWarning)),
-                        )
-                    })
-                    .when_some(apply_action, |card, btn| {
-                        card.child(
-                            div()
-                                .id(action_id("profile-apply-wrap"))
-                                .on_click(|_, _, cx| cx.stop_propagation())
-                                .child(btn),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id(action_id("profile-actions-wrap"))
-                            .on_click(|_, _, cx| cx.stop_propagation())
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .when_some(
-                                subscription.filter(|_| {
-                                    !self.subscription_busy
-                                        && self.subscription_rename.is_none()
-                                        && !self.subscription_entry_open
-                                }),
-                                |el, id| {
-                                    let label = self.locale.message(if unreadable {
-                                        Message::CheckSavedSubscription
-                                    } else {
-                                        Message::Refresh
-                                    });
-                                    el.child(
-                                        profile_action_button(palette,
-                                            action_id("profile-refresh"),
-                                            label,
-                                            &name,
-                                        )
-                                        .on_click(
-                                            cx.listener(move |paw, event, _, cx| {
-                                                if matches!(event, ClickEvent::Keyboard(_)) {
-                                                    cx.stop_propagation();
-                                                }
-                                                if unreadable {
-                                                    paw.check_saved_subscription(id, cx);
-                                                } else {
-                                                    paw.refresh_subscription(id, cx);
-                                                }
-                                            }),
-                                        ),
-                                    )
-                                },
-                            )
-                            .when(subscription.is_none(), |el| {
-                                el.children(self.edit_local_profile_action(profile, &name, cx))
-                            })
-                            .when_some(subscription, |el, id| {
-                                el.children(self.subscription_schedule_action(id, profile, &name, cx))
-                            })
-                            .when(
-                                subscription.is_some()
-                                    && !self.subscription_busy
-                                    && self.subscription_rename.is_none()
-                                    && !self.subscription_entry_open
-                                    && self
-                                        .subscription_metadata
-                                        .get(profile)
-                                        .is_some_and(Option::is_some),
-                                |el| {
-                                    let rename_path = profile.clone();
-                                    let saved_name = self
-                                        .subscription_metadata
-                                        .get(profile)
-                                        .and_then(Option::as_ref)
-                                        .and_then(|metadata| metadata.name.clone())
-                                        .unwrap_or_default();
-                                    el.child(
-                                        profile_action_button(palette,
-                                            action_id("profile-rename"),
-                                            self.locale.message(Message::RenameSubscription),
-                                            &name,
-                                        )
-                                        .on_click(
-                                            cx.listener(move |paw, event, window, cx| {
-                                                if matches!(event, ClickEvent::Keyboard(_)) {
-                                                    cx.stop_propagation();
-                                                }
-                                                if paw.subscription_busy
-                                                    || paw.subscription_rename.is_some()
-                                                {
-                                                    return;
-                                                }
-                                                paw.subscription_name.update(cx, |input, cx| {
-                                                    input.set_value(saved_name.clone(), window, cx)
-                                                });
-                                                paw.subscription_rename = Some(rename_path.clone());
-                                                paw.subscription_notice = None;
-                                                paw.error = None;
-                                                paw.subscription_name
-                                                    .focus_handle(cx)
-                                                    .focus(window, cx);
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                },
-                            )
-                            .when(!next && !unreadable, |el| {
-                                el.child(
-                                    subscription_button(
-                                        action_id("profile-use"),
-                                        self.locale.message(Message::UseOnNextStart),
-                                        false,
-                                        cx,
-                                    )
-                                    .accessibility_label(
-                                        self.locale
-                                            .profile_action_label(Message::UseOnNextStart, &name),
-                                    )
-                                    .on_click(cx.listener(
-                                        move |paw, _, _, cx| {
-                                            paw.select_local_profile(use_path.clone());
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                            })
-                            .when(
-                                subscription.is_none()
-                                    && !active
-                                    && applying != Some(profile)
-                                    && self.preferences.profiles().contains(profile),
-                                |el| {
-                                    el.child(
-                                        profile_action_button(palette,
-                                            action_id("profile-forget"),
-                                            self.locale.message(Message::Forget),
-                                            &name,
-                                        )
-                                        .on_click(
-                                            cx.listener(move |paw, event, _, cx| {
-                                                if matches!(event, ClickEvent::Keyboard(_)) {
-                                                    cx.stop_propagation();
-                                                }
-                                                match paw.preferences.forget_profile(&forget_path) {
-                                                    Ok(()) => {
-                                                        if paw.revealed_local_profile_path.as_ref()
-                                                            == Some(&forget_path)
-                                                        {
-                                                            paw.revealed_local_profile_path = None;
-                                                        }
-                                                        if paw.profile.as_ref()
-                                                            == Some(&forget_path)
-                                                        {
-                                                            paw.profile = None;
-                                                            #[cfg(any(
-                                                                target_os = "linux",
-                                                                windows
-                                                            ))]
-                                                            paw.log_review.reset_pause();
-                                                        }
-                                                        paw.error = None;
-                                                    }
-                                                    Err(error) => {
-                                                        paw.error = Some(error.to_string())
-                                                    }
-                                                }
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                },
-                            )
-                            .when(
-                                subscription.is_some()
-                                    && self.preferences.profiles().contains(profile)
-                                    && !self.subscription_detach_blocked(profile)
-                                    && !self.subscription_busy
-                                    && self.subscription_removal.is_none(),
-                                |el| {
-                                    el.child(
-                                        profile_action_button(palette,
-                                            action_id("profile-detach-subscription"),
-                                            self.locale.message(Message::DetachSubscription),
-                                            &name,
-                                        )
-                                        .on_click(cx.listener(move |paw, event, _, cx| {
-                                            if matches!(event, ClickEvent::Keyboard(_)) {
-                                                cx.stop_propagation();
-                                            }
-                                            if paw.subscription_detach_blocked(&detach_path) {
-                                                paw.subscription_notice = Some(Message::SubscriptionRemoveBlocked);
-                                            } else {
-                                                paw.subscription_notice = Some(match paw.preferences.detach_inactive_profile(&detach_path) {
-                                                    Ok(()) => Message::SubscriptionDetached,
-                                                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Message::SubscriptionRemoveBlocked,
-                                                    Err(error) => subscription_write_feedback(error, Message::SubscriptionRemoveFailed),
-                                                });
-                                            }
-                                            cx.notify();
-                                        })),
-                                    )
-                                },
-                            )
-                            .when(
-                                subscription.is_some()
-                                    && !self.subscription_busy
-                                    && self.subscription_rename.is_none()
-                                    && !self.subscription_entry_open
-                                    && self.subscription_removal.is_none(),
-                                |el| {
-                                    el.child(
-                                        profile_action_button(palette,
-                                            action_id("profile-remove-subscription"),
-                                            self.locale.message(Message::RemoveSubscription),
-                                            &name,
-                                        )
-                                        .on_click(
-                                            cx.listener(move |paw, event, window, cx| {
-                                                if matches!(event, ClickEvent::Keyboard(_)) {
-                                                    cx.stop_propagation();
-                                                }
-                                                paw.prepare_subscription_removal(
-                                                    remove_path.clone(),
-                                                    window,
-                                                    cx,
-                                                );
-                                            }),
-                                        ),
-                                    )
-                                },
-                            ),
-                    )
                     .context_menu(context_builder)
             });
             page = page.child(layout.cards(cards));

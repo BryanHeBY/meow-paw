@@ -378,10 +378,6 @@ fn profile_list_state(total: usize, matches: usize) -> ProfileListState {
     }
 }
 
-fn profile_card_visible(matches: bool, editing: bool) -> bool {
-    matches || editing
-}
-
 fn local_profile_display_name(path: &std::path::Path) -> String {
     path.file_name()
         .unwrap_or(path.as_os_str())
@@ -708,7 +704,6 @@ pub struct Paw {
     subscription_url_revision: u64,
     subscription_window: AnyWindowHandle,
     subscription_url: Option<Entity<InputState>>,
-    subscription_add_focus: FocusHandle,
     _subscription_url_changes: Subscription,
     preference_warning: Option<String>,
     file_picker: file_picker::Picker,
@@ -764,7 +759,6 @@ pub struct Paw {
     search: Entity<InputState>,
     _search_changes: Subscription,
     profile_filter: Entity<InputState>,
-    revealed_local_profile_path: Option<PathBuf>,
     _profile_filter_changes: Subscription,
     rule_filter: Entity<InputState>,
     _rule_filter_changes: Subscription,
@@ -901,8 +895,9 @@ fn subscribe_rule_filter(input: &Entity<InputState>, cx: &mut Context<Paw>) -> S
 }
 
 fn subscribe_subscription_url(input: &Entity<InputState>, cx: &mut Context<Paw>) -> Subscription {
-    cx.subscribe(input, |paw: &mut Paw, _, event, cx| match event {
+    cx.subscribe(input, |paw: &mut Paw, input, event, cx| match event {
         InputEvent::Change => {
+            paw.subscription_entry_open = !input.read(cx).value().trim().is_empty();
             paw.subscription_url_revision = paw.subscription_url_revision.wrapping_add(1);
             if paw.subscription_notice == Some(Message::InvalidSubscriptionUrl) {
                 paw.subscription_notice = None;
@@ -1106,7 +1101,12 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
     let query = paw.read(cx).search.read(cx).value();
     let search = cx.new(|cx| InputState::new(window, cx).default_value(query));
     let query = paw.read(cx).profile_filter.read(cx).value();
-    let profile_filter = cx.new(|cx| InputState::new(window, cx).default_value(query));
+    let profile_label = paw.read(cx).locale.message(Message::ProfileNameFilter);
+    let profile_filter = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(profile_label)
+            .default_value(query)
+    });
     let query = paw.read(cx).settings_query.read(cx).value();
     let label = paw.read(cx).locale.message(Message::SearchSettings);
     let settings_query = cx.new(|cx| {
@@ -1166,7 +1166,12 @@ pub fn rebind_window(paw: &Entity<Paw>, window: &mut Window, cx: &mut App) {
         .as_ref()
         .map(|input| input.read(cx).value())
         .unwrap_or_default();
-    let subscription_url = cx.new(|cx| InputState::new(window, cx).default_value(query));
+    let subscription_label = paw.read(cx).locale.message(Message::SubscriptionUrl);
+    let subscription_url = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(subscription_label)
+            .default_value(query)
+    });
     paw.update(cx, |state, cx| {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         {
@@ -1235,7 +1240,9 @@ pub fn open(
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     install_provider_panel_keys(cx);
     let search = cx.new(|cx| InputState::new(window, cx));
-    let profile_filter = cx.new(|cx| InputState::new(window, cx));
+    let profile_filter = cx.new(|cx| {
+        InputState::new(window, cx).placeholder(locale.message(Message::ProfileNameFilter))
+    });
     let settings_query = cx
         .new(|cx| InputState::new(window, cx).placeholder(locale.message(Message::SearchSettings)));
     let rule_filter = cx.new(|cx| {
@@ -1258,7 +1265,9 @@ pub fn open(
             .placeholder(locale.message(Message::DefaultProbeTimeout))
             .default_value(preferences.default_probe_timeout_ms().to_string())
     });
-    let subscription_url = cx.new(|cx| InputState::new(window, cx));
+    let subscription_url = cx.new(|cx| {
+        InputState::new(window, cx).placeholder(locale.message(Message::SubscriptionUrl))
+    });
     let subscription_name = cx.new(|cx| InputState::new(window, cx));
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let mixed_port_input = cx.new(|cx| {
@@ -1383,7 +1392,6 @@ pub fn open(
             subscription_url_revision: 0,
             subscription_window: window.window_handle(),
             subscription_url: Some(subscription_url),
-            subscription_add_focus: cx.focus_handle(),
             _subscription_url_changes: subscription_url_changes,
             preference_warning: warning.map(str::to_owned),
             file_picker: file_picker::Picker::default(),
@@ -1447,7 +1455,6 @@ pub fn open(
             search,
             _search_changes: search_changes,
             profile_filter,
-            revealed_local_profile_path: None,
             _profile_filter_changes: profile_filter_changes,
             rule_filter,
             _rule_filter_changes: rule_filter_changes,
@@ -2145,7 +2152,6 @@ impl Paw {
             {
                 self.home_proxy_review = None;
             }
-            self.revealed_local_profile_path = None;
             self.file_picker.leave_page();
             self.file_picker_task = None;
             self.page = page;
@@ -2403,34 +2409,14 @@ impl Paw {
         cx.notify();
     }
 
-    fn cancel_subscription(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.subscription_busy {
-            return;
-        }
-        self.subscription_url_revision = self.subscription_url_revision.wrapping_add(1);
-        self.subscription_url
-            .as_ref()
-            .unwrap()
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.subscription_entry_open = false;
-        self.subscription_notice = None;
-        if self.page == Page::Profiles && self.preferences.subscription_dir().is_some() {
-            self.subscription_add_focus.focus(window, cx);
-        }
-        cx.notify();
-    }
-
     fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.subscription_busy {
+        if self.subscription_busy || self.subscription_rename.is_none() {
             return;
         }
         self.subscription_name
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.subscription_rename = None;
         self.subscription_notice = None;
-        if self.page == Page::Profiles && !self.subscription_busy {
-            self.subscription_add_focus.focus(window, cx);
-        }
         cx.notify();
     }
 
@@ -2454,12 +2440,15 @@ impl Paw {
         self.subscription_busy_message = Message::SavingSubscriptionName;
         self.subscription_notice = None;
         cx.notify();
+        let handle = self.subscription_window;
         cx.spawn(async move |weak, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move { store.rename(id, &name) })
                 .await;
-            let _ = weak.update(cx, |paw, cx| {
+            let succeeded = result.is_ok();
+            let close = weak.update(cx, |paw, cx| {
+                let close = succeeded && paw.subscription_rename.as_ref() == Some(&path);
                 paw.subscription_busy = false;
                 match result {
                     Ok(metadata) => {
@@ -2477,7 +2466,11 @@ impl Paw {
                     }
                 }
                 cx.notify();
-            });
+                close
+            }).unwrap_or(false);
+            if close {
+                let _ = handle.update(cx, |_, window, cx| window.close_dialog(cx));
+            }
         })
         .detach();
     }
@@ -2490,7 +2483,10 @@ impl Paw {
     }
 
     fn import_subscription(&mut self, cx: &mut Context<Self>) {
-        if self.subscription_busy {
+        if self.subscription_busy
+            || self.subscription_rename.is_some()
+            || self.subscription_removal.is_some()
+        {
             return;
         }
         let Some(dir) = self.preferences.subscription_dir() else {
@@ -2502,7 +2498,8 @@ impl Paw {
             .unwrap()
             .read(cx)
             .value()
-            .to_string();
+            .trim()
+            .to_owned();
         if !valid_subscription_url(&url) {
             self.subscription_notice = Some(Message::InvalidSubscriptionUrl);
             cx.notify();
@@ -3556,6 +3553,14 @@ impl Render for Paw {
             .child(self.sidebar(sidebar, cx))
             .child(
                 div()
+                    .id("paw-workspace")
+                    .when(self.page == Page::Profiles && self.profiles_drop_available(), |workspace| {
+                        workspace
+                            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(rgb(content.accent)).border_1())
+                            .on_drop(cx.listener(|paw, drop: &ExternalPaths, _, cx| {
+                                paw.import_yaml_copies(drop.paths().to_vec(), cx);
+                            }))
+                    })
                     .flex_1()
                     .h_full()
                     .min_w_0()
@@ -3832,19 +3837,6 @@ fn subscription_button(
     _: &App,
 ) -> Button {
     controls::action_button(id, label, primary)
-}
-
-fn profile_action_button(
-    palette: Palette,
-    id: impl Into<ElementId>,
-    label: &'static str,
-    profile: &str,
-) -> SemanticButton {
-    semantic_secondary_button(palette, id, label)
-        .accessibility_label(format!("{label}: {profile}"))
-        .h(px(26.))
-        .px_2()
-        .text_xs()
 }
 
 fn ghost_icon_button(
@@ -5001,7 +4993,7 @@ mod tests {
     fn profile_filter_uses_only_displayed_names_and_preserves_editors() {
         use super::{
             Locale, ProfileListState, SubscriptionMetadata, local_profile_display_name,
-            page_search::Pattern, profile_card_visible, profile_list_state,
+            page_search::Pattern, profile_list_state,
             subscription_display_name,
         };
         use std::path::Path;
@@ -5050,8 +5042,6 @@ mod tests {
             profile_list_state(names.len(), count("home")),
             ProfileListState::Matches
         );
-        assert!(profile_card_visible(false, true));
-        assert!(!profile_card_visible(false, false));
     }
 
     #[test]

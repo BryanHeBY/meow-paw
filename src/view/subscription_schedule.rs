@@ -26,61 +26,34 @@ fn next_due<'a>(
 }
 
 impl Paw {
-    pub(super) fn subscription_schedule_action(
-        &self,
+    pub(super) fn set_subscription_auto(
+        &mut self,
         id: SubscriptionId,
-        path: &Path,
-        name: &str,
+        enable: bool,
         cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        let palette = self.content_palette();
+    ) {
         if self.subscription_busy
-            || self.subscription_entry_open
             || self.subscription_rename.is_some()
             || self.subscription_removal.is_some()
         {
-            return None;
+            return;
         }
-        let metadata = self.subscription_metadata.get(path)?.as_ref()?;
-        let enable = metadata.automatic_refresh_due_at.is_none();
-        let label = self.locale.message(if enable {
-            Message::SubscriptionEnableAuto
-        } else {
-            Message::SubscriptionDisableAuto
-        });
-        Some(
-            profile_action_button(
-                palette,
-                SharedString::from(format!("schedule-subscription:{path:?}")),
-                label,
-                name,
-            )
-            .on_click(cx.listener(move |paw, event, _, cx| {
-                if matches!(event, ClickEvent::Keyboard(_)) {
-                    cx.stop_propagation();
-                }
-                let Some(now) = unix_now() else {
-                    return;
-                };
-                paw.run_subscription_task(
-                    Message::SubscriptionSavingAuto,
-                    Message::SubscriptionAutoSaved,
-                    cx,
-                    move |store| {
-                        let metadata =
-                            store
-                                .set_automatic_refresh(id, enable, now)
-                                .map_err(|error| {
-                                    subscription_write_feedback(
-                                        error,
-                                        Message::SubscriptionAutoSaveFailed,
-                                    )
-                                })?;
-                        Ok((store.record_path(id), Some(metadata)))
-                    },
-                );
-            })),
-        )
+        let Some(now) = unix_now() else {
+            return;
+        };
+        self.run_subscription_task(
+            Message::SubscriptionSavingAuto,
+            Message::SubscriptionAutoSaved,
+            cx,
+            move |store| {
+                let metadata = store
+                    .set_automatic_refresh(id, enable, now)
+                    .map_err(|error| {
+                        subscription_write_feedback(error, Message::SubscriptionAutoSaveFailed)
+                    })?;
+                Ok((store.record_path(id), Some(metadata)))
+            },
+        );
     }
 
     pub(super) fn start_subscription_scheduler(&self, cx: &mut Context<Self>) {

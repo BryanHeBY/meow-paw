@@ -67,7 +67,22 @@ pub fn stage_yaml(path: &Path, directory: &Path) -> io::Result<StagedYaml> {
     let mut source = String::new();
     file.take(MAX_PROFILE_BYTES as u64 + 1)
         .read_to_string(&mut source)?;
-    Profile::parse(&source).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    stage_named_yaml(name, &source, directory)
+}
+
+/// Stage a new private profile using the same registration path as file imports.
+pub fn stage_named_yaml(
+    name: &std::ffi::OsStr,
+    source: &str,
+    directory: &Path,
+) -> io::Result<StagedYaml> {
+    if Path::new(name).file_name() != Some(name) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Use a file name without a directory",
+        ));
+    }
+    Profile::parse(source).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
 
     fs::create_dir_all(directory)?;
     let destination = tempfile::Builder::new()

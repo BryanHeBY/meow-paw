@@ -637,14 +637,15 @@ fn profile_forget_has_context_and_leaves_the_original_file(cx: &mut TestAppConte
     ui.update(|window, cx| {
         window.activate_window();
         window.render_frame(cx);
-        let id = gpui_kit::SharedString::from(format!("profile-forget:{path:?}"));
-        let button = window.find(id.clone());
-        assert_eq!(button.role(), Some(gpui_kit::Role::Button));
-        assert_eq!(
-            button.label().unwrap(),
-            format!("{}: example.yaml", Locale::En.message(Message::Forget))
-        );
-        window.click(id, cx);
+        use gpui_kit::test::{TestEventExt, TestQueryExt};
+        let more = gpui_kit::SharedString::from(format!("profile-more:{path:?}"));
+        assert_eq!(window.find(more.clone()).label(), Some(
+            Locale::En.profile_action_label(Message::ProfileMoreActions, "example.yaml").as_str()
+        ));
+        window.click(more, cx);
+        let cursor = window.find_by_label(Locale::En.message(Message::Forget)).bounds().center();
+        window.pointer_down(cursor, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(cursor, gpui_kit::MouseButton::Left, cx);
         assert!(paw.read(cx).preferences.profiles().is_empty());
     });
     assert_eq!(fs::read_to_string(&path).unwrap(), "mode: rule\\n");

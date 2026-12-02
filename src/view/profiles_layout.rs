@@ -19,11 +19,8 @@ pub(super) fn profile_card(palette: Palette, marker: u32) -> Div {
         })
         .h_full()
         .min_w_0()
-        .px_4()
-        .py_3()
         .flex()
         .flex_col()
-        .gap_2()
 }
 
 pub(super) fn metadata_row(
@@ -49,13 +46,7 @@ pub(super) struct Layout {
 impl Layout {
     pub(super) fn from_viewport(viewport: Pixels, sidebar: SidebarLayout) -> Self {
         let available = (viewport - sidebar.width()).as_f32() - CONTENT_GUTTERS;
-        // A narrow window stays single-column even when the navigation rail
-        // collapses; widening it must not take a column back away.
-        let columns = if SidebarLayout::for_viewport(viewport) == SidebarLayout::Icons {
-            1
-        } else {
-            columns::for_content_width(available)
-        };
+        let columns = columns::for_content_width(available);
         Self { columns }
     }
 
@@ -94,14 +85,15 @@ mod tests {
     use super::{Layout, SidebarLayout, px};
 
     #[test]
-    fn profile_grid_tracks_follow_the_mvr_content_width() {
+    fn profile_grid_tracks_follow_the_workspace_width() {
         for (viewport, columns) in [
-            (640., 1),
-            (709., 1),
-            (710., 1),
-            (747., 1),
-            (748., 2),
+            (600., 1),
+            (621., 1),
+            (622., 2),
+            (640., 2),
             (760., 2),
+            (840., 2),
+            (888., 2),
             (1008., 2),
             (1120., 3),
             (1300., 4),

@@ -1,7 +1,6 @@
-use super::{Context, Div, ExternalPaths, Locale, Message, Paw};
-use gpui_kit::*;
+use super::*;
+use gpui_kit::component::input::{Textarea, TextareaState};
 use meow_paw::profile::local_import::{StagedYaml, stage_yaml};
-use std::path::{Path, PathBuf};
 
 const MAX_BATCH: usize = 16;
 
@@ -9,8 +8,6 @@ const MAX_BATCH: usize = 16;
 pub(super) enum State {
     #[default]
     Idle,
-    #[cfg(all(test, feature = "visual-test", target_os = "linux"))]
-    TestAvailable,
     Picking,
     Importing,
     PickerFailed,
@@ -27,6 +24,34 @@ impl State {
     }
 }
 
+fn new_profile_file_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty()
+        || name.len() > 120
+        || name.starts_with('.')
+        || name.ends_with('.')
+        || name
+            .chars()
+            .any(|ch| ch.is_control() || r#"<>:"/\|?*"#.contains(ch))
+    {
+        return None;
+    }
+    let extension = Path::new(name)
+        .extension()
+        .and_then(|extension| extension.to_str());
+    Some(
+        if extension.is_some_and(|extension| {
+            ["yaml", "yml"]
+                .iter()
+                .any(|expected| extension.eq_ignore_ascii_case(expected))
+        }) {
+            name.to_owned()
+        } else {
+            format!("{name}.yaml")
+        },
+    )
+}
+
 fn stage_batch(paths: Vec<PathBuf>, directory: &Path) -> (Vec<StagedYaml>, usize) {
     let count = paths.len();
     let staged: Vec<_> = paths
@@ -39,58 +64,15 @@ fn stage_batch(paths: Vec<PathBuf>, directory: &Path) -> (Vec<StagedYaml>, usize
 }
 
 impl Paw {
-    pub(super) fn local_yaml_import_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let palette = self.content_palette();
+    pub(super) fn profiles_drop_available(&self) -> bool {
         let available = self.preferences.has_persistent_file();
-        #[cfg(all(test, feature = "visual-test", target_os = "linux"))]
-        let available = available || matches!(self.local_yaml_import, State::TestAvailable);
-        if !available {
-            return None;
-        }
-        let busy = self.local_yaml_import.busy() || self.quit_pending();
-        let mut zone = div()
-            .id("profiles-yaml-drop-receiver")
-            .test_support()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(palette.line))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(palette.muted))
-                    .child(self.locale.message(Message::DropYamlCopies)),
-            )
-            .child(
-                super::secondary_button(
-                    palette,
-                    "import-yaml-copies",
-                    self.locale.message(Message::ImportYamlCopies),
-                )
-                .disabled(busy)
-                .on_click(cx.listener(|this, _, _, cx| this.choose_yaml_copies(cx))),
-            );
-        if !busy {
-            zone = zone
-                .drag_over::<ExternalPaths>(move |style, _, _, _| {
-                    style
-                        .bg(rgb(palette.accent_fill))
-                        .border_color(rgb(palette.accent))
-                })
-                .on_drop(cx.listener(|this, drop: &ExternalPaths, _, cx| {
-                    this.import_yaml_copies(drop.paths().to_vec(), cx);
-                }));
-        }
+        available && !self.local_yaml_import.busy() && !self.quit_pending()
+    }
+
+    pub(super) fn local_yaml_import_status(&self) -> Option<Div> {
+        let palette = self.content_palette();
         let notice = match self.local_yaml_import {
             State::Idle | State::Picking => None,
-            #[cfg(all(test, feature = "visual-test", target_os = "linux"))]
-            State::TestAvailable => None,
             State::Importing => Some(self.locale.message(Message::ImportingYamlCopies).into()),
             State::PickerFailed => Some(self.locale.message(Message::LocalYamlPickerFailed).into()),
             State::SaveFailed => Some(self.locale.message(Message::LocalYamlImportFailed).into()),
@@ -99,24 +81,133 @@ impl Paw {
                 Locale::ZhCn => format!("已导入 {added}。未导入 {rejected}。"),
             }),
         };
-        Some(
-            div()
-                // The toolbar stacks this row vertically. A flex basis here
-                // would reserve that many pixels of height, not width.
-                .w_full()
-                .flex_shrink_0()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(zone)
-                .children(
-                    notice.map(|text| div().text_sm().text_color(rgb(palette.muted)).child(text)),
-                ),
-        )
+        notice.map(|text| div().text_sm().text_color(rgb(palette.muted)).child(text))
     }
 
-    fn choose_yaml_copies(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_new_local_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.profiles_drop_available() {
+            return;
+        }
+        let locale = self.locale;
+        let palette = self.content_palette();
+        let owner = cx.entity();
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(locale.message(Message::ProfileNewName))
+        });
+        let yaml = cx.new(|cx| {
+            TextareaState::new(window, cx).default_value("mode: rule\nrules:\n  - MATCH,DIRECT\n")
+        });
+        let focus = name.focus_handle(cx);
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let owner = owner.clone();
+            let name = name.clone();
+            let yaml = yaml.clone();
+            dialog::themed(
+                dialog,
+                locale.message(Message::ProfileNewLocal),
+                px(520.),
+                palette,
+            )
+            .on_ok(|_, _, _| false)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        Input::new(&name)
+                            .id("new-local-profile-name")
+                            .aria_label(locale.message(Message::ProfileNewName)),
+                    )
+                    .child(
+                        Textarea::new(&yaml)
+                            .aria_label("YAML")
+                            .h(px(160.))
+                            .font_family(typography::mono_font(cx)),
+                    ),
+            )
+            .footer(
+                semantic_secondary_button(
+                    palette,
+                    "create-local-profile",
+                    locale.message(Message::ProfileCreate),
+                )
+                .on_click(move |_, window, cx| {
+                    let name = name.read(cx).value();
+                    let yaml = yaml.read(cx).value().to_string();
+                    let Some(name) = new_profile_file_name(&name) else {
+                        notice::report(
+                            "new-local-profile",
+                            locale,
+                            Err(Message::ProfileCreateInvalid),
+                            window,
+                            cx,
+                        );
+                        return;
+                    };
+                    if meow_paw::profile::Profile::parse(&yaml).is_err() {
+                        notice::report(
+                            "new-local-profile",
+                            locale,
+                            Err(Message::ProfileCreateInvalid),
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
+                    owner.update(cx, |paw, cx| paw.create_local_profile(name, yaml, cx));
+                    window.close_dialog(cx);
+                }),
+            )
+        });
+        window.on_next_frame(move |window, cx| focus.focus(window, cx));
+    }
+
+    fn create_local_profile(&mut self, name: String, source: String, cx: &mut Context<Self>) {
+        if !self.profiles_drop_available() {
+            return;
+        }
+        let Some(directory) = self
+            .preferences
+            .subscription_dir()
+            .map(|path| path.with_file_name("local-profiles"))
+        else {
+            return;
+        };
+        self.local_yaml_import = State::Importing;
+        cx.notify();
+        cx.spawn(async move |weak, cx| {
+            let staged = cx
+                .background_executor()
+                .spawn(async move {
+                    meow_paw::profile::local_import::stage_named_yaml(
+                        std::ffi::OsStr::new(&name),
+                        &source,
+                        &directory,
+                    )
+                })
+                .await;
+            let _ = weak.update(cx, |paw, cx| {
+                if paw.quit_pending() {
+                    return;
+                }
+                let saved =
+                    staged.and_then(|staged| paw.preferences.register_local_imports(vec![staged]));
+                paw.local_yaml_import = if saved.is_ok() {
+                    State::Finished {
+                        added: 1,
+                        rejected: 0,
+                    }
+                } else {
+                    State::SaveFailed
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn choose_yaml_copies(&mut self, cx: &mut Context<Self>) {
         if self.local_yaml_import.busy() || self.quit_pending() {
             return;
         }
