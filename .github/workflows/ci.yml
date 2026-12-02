@@ -36,7 +36,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y build-essential clang pkg-config \
             libfontconfig1-dev libvulkan-dev libwayland-dev libx11-dev libxcb1-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev xvfb xauth xdotool imagemagick mesa-vulkan-drivers
+            libxkbcommon-dev libxkbcommon-x11-dev xvfb xauth xdotool imagemagick mesa-vulkan-drivers \
+            fonts-noto-cjk fonts-noto-color-emoji
 
       - name: Select Rust stable
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
