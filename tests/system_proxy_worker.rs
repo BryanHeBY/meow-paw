@@ -81,7 +81,7 @@ fn fixture_child(dir: &Path) {
 
     let profile = dir.join("profile.yaml");
     fs::write(&profile, "mode: rule\nrules: ['MATCH,DIRECT']\n").unwrap();
-    worker.start(profile).unwrap();
+    worker.start(profile.clone()).unwrap();
     let EngineStatus::Running { mixed_port } = wait(&worker, |s| {
         matches!(s.engine, EngineStatus::Running { .. })
     })
@@ -99,11 +99,26 @@ fn fixture_child(dir: &Path) {
     assert_eq!(values["https/host"], "'127.0.0.1'");
     assert_eq!(values["http/port"], mixed_port.to_string());
 
+    let epoch = worker.snapshot().probe_epoch;
+    worker.restart_profile(dir.join("missing.yaml")).unwrap();
+    let rejected = wait(&worker, |s| s.action_error.is_some());
+    assert_eq!(rejected.probe_epoch, epoch);
+    assert!(
+        matches!(rejected.engine, EngineStatus::Running { mixed_port: port } if port == mixed_port)
+    );
+    assert_eq!(state(), expected);
+
     // A foreign operator changes the desktop. A normal Stop must not
     // clobber that change and must keep the owned listener alive.
     let mut changed = values;
     changed["http/port"] = serde_json::Value::String("3128".into());
     fs::write(dir.join("gsettings.json"), changed.to_string()).unwrap();
+    worker.restart_profile(profile.clone()).unwrap();
+    let refused = wait(&worker, |s| s.system_proxy == ProxyState::Recovery);
+    assert_eq!(refused.probe_epoch, epoch);
+    assert!(
+        matches!(refused.engine, EngineStatus::Running { mixed_port: port } if port == mixed_port)
+    );
     worker.stop();
     let blocked = wait(&worker, |s| s.stop_result == Some(false));
     assert!(matches!(blocked.engine, EngineStatus::Running { .. }));
@@ -121,6 +136,26 @@ fn fixture_child(dir: &Path) {
     let stopped = wait(&worker, |s| s.stop_result == Some(true));
     assert!(matches!(stopped.engine, EngineStatus::Stopped));
     assert_eq!(stopped.system_proxy, ProxyState::Off);
+    assert_eq!(state(), "{}");
+    assert!(!dir.join("system-proxy/recovery.json").exists());
+    // A successful restart may move the listener. The desktop is restored
+    // before the old port is closed and the new port requires fresh consent.
+    worker.start(profile.clone()).unwrap();
+    let before_restart = wait(&worker, |s| {
+        matches!(s.engine, EngineStatus::Running { .. })
+    });
+    worker.enable_system_proxy(Consent::GrantedByUser).unwrap();
+    wait(&worker, |s| matches!(s.system_proxy, ProxyState::On(_)));
+    let reserve = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let new_port = reserve.local_addr().unwrap().port();
+    drop(reserve);
+    worker.set_next_mixed_port(std::num::NonZeroU16::new(new_port).unwrap());
+    worker.restart_profile(profile).unwrap();
+    let restarted = wait(&worker, |s| {
+        s.probe_epoch != before_restart.probe_epoch
+            && matches!(s.engine, EngineStatus::Running { mixed_port } if mixed_port == new_port)
+    });
+    assert_eq!(restarted.system_proxy, ProxyState::Off);
     assert_eq!(state(), "{}");
     assert!(!dir.join("system-proxy/recovery.json").exists());
     drop(worker);

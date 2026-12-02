@@ -1911,7 +1911,15 @@ fn run(
                     continue;
                 };
                 let path = input.key();
-                if is_restart {
+                if !is_restart && session.is_some() {
+                    change(snapshot, |s| {
+                        s.action_error =
+                            Some("Stop the current profile before starting another".into())
+                    });
+                    continue;
+                }
+                let enhance_cfg = current_enhance();
+                let prepared = if is_restart {
                     let blocked = snapshot.lock().expect("snapshot poisoned").apply_pending();
                     if blocked {
                         change(snapshot, |s| {
@@ -1919,20 +1927,37 @@ fn run(
                         });
                         continue;
                     }
-                    logs.take();
-                    session.take();
+                    // Parse the replacement before touching the active listener.
+                    let prepared = match input.load_with_enhance(&enhance_cfg) {
+                        Ok(prepared) => prepared,
+                        Err(error) => {
+                            change(snapshot, |s| s.action_error = Some(error.to_string()));
+                            continue;
+                        }
+                    };
+                    // If someone changed the desktop proxy after Paw enabled it,
+                    // leave both the external settings and our listener in place.
+                    if cancelled() || !proxy.restore_current(snapshot) {
+                        if !cancelled() {
+                            change(snapshot, |s| s.action_error = s.system_proxy_error.clone());
+                        }
+                        continue;
+                    }
                     telemetry.invalidate();
                     generation = generation.wrapping_add(1);
+                    logs.take();
+                    if let Some(active) = session.take()
+                        && let Err(error) = active.stop()
+                    {
+                        clear_telemetry(snapshot, generation, EngineStatus::Error(error.to_string()));
+                        continue;
+                    }
                     clear_telemetry(snapshot, generation, EngineStatus::Starting);
-                } else if session.is_some() {
-                    change(snapshot, |s| {
-                        s.action_error =
-                            Some("Stop the current profile before starting another".into())
-                    });
-                    continue;
+                    Some(prepared)
                 } else {
                     generation = generation.wrapping_add(1);
-                }
+                    None
+                };
                 change(snapshot, |s| {
                     s.engine = EngineStatus::Starting;
                     s.probe_epoch = generation;
@@ -1948,16 +1973,13 @@ fn run(
                     s.action_error = None;
                 });
                 let mixed_port = next_mixed_port.load(Ordering::Acquire);
-                let enhance_cfg = current_enhance();
                 let mut enhanced_flag = false;
-                let result =
-                    input
-                        .load_with_enhance(&enhance_cfg)
-                        .and_then(|(profile, enhanced)| {
-                            enhanced_flag = enhanced;
-                            change(snapshot, |s| s.diagnostics = profile.diagnostics());
-                            Session::launch_with_mixed_port(binary, &profile, mixed_port, cancelled)
-                        });
+                let loaded = prepared.map_or_else(|| input.load_with_enhance(&enhance_cfg), Ok);
+                let result = loaded.and_then(|(profile, enhanced)| {
+                    enhanced_flag = enhanced;
+                    change(snapshot, |s| s.diagnostics = profile.diagnostics());
+                    Session::launch_with_mixed_port(binary, &profile, mixed_port, cancelled)
+                });
                 match result {
                     Ok(active) => {
                         let (mode, core_version, runtime_config) = if cancelled() {
