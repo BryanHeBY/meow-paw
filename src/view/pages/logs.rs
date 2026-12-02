@@ -1,6 +1,11 @@
 //! Logs workspace page with variable-height virtual list, tail-following, copy, and persisted filters.
 use super::super::*;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use gpui_kit::{
+    base::text::TextView,
+    component::menu::{ContextMenuExt, DropdownMenu, PopupMenuItem},
+};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::sync::Arc;
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -100,6 +105,35 @@ fn update_log_rows(state: &ListState, old: &[u64], new: &[u64], order: LogOrder)
             }
         }
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn log_message_html(text: &str, ranges: &[std::ops::Range<usize>], fill: u32) -> String {
+    fn push_escaped(output: &mut String, text: &str) {
+        for character in text.chars() {
+            match character {
+                '&' => output.push_str("&amp;"),
+                '<' => output.push_str("&lt;"),
+                '>' => output.push_str("&gt;"),
+                '\n' => output.push_str("<br>"),
+                _ => output.push(character),
+            }
+        }
+    }
+
+    let mut html = String::from("<p>");
+    let mut start = 0;
+    for range in ranges {
+        push_escaped(&mut html, &text[start..range.start]);
+        use std::fmt::Write;
+        let _ = write!(html, "<mark color=\"#{fill:06x}\">");
+        push_escaped(&mut html, &text[range.clone()]);
+        html.push_str("</mark>");
+        start = range.end;
+    }
+    push_escaped(&mut html, &text[start..]);
+    html.push_str("</p>");
+    html
 }
 
 impl Paw {
@@ -259,56 +293,47 @@ impl Paw {
                     history.state() == meow_paw::app::LogStreamState::Unavailable,
                     |panel| panel.child(retry),
                 );
-            let level_filters = segmented_trough(palette).flex_wrap().children(
-                LogLevelFilter::ALL
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, level)| {
-                        let selected = self.log_level == level;
-                        segmented_item(
-                            palette,
-                            ("log-level-filter", index),
-                            self.locale.message(level.label()),
-                            selected,
-                            false,
+            let locale = self.locale;
+            let selected = self.log_level;
+            let owner = cx.weak_entity();
+            let level_menu = Button::new("log-level-menu")
+                .small()
+                .label(locale.message(selected.label()))
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                    LogLevelFilter::ALL.into_iter().fold(menu, |menu, level| {
+                        let owner = owner.clone();
+                        menu.item(
+                            PopupMenuItem::new(locale.message(level.label()))
+                                .checked(selected == level)
+                                .on_click(move |_, _, cx| {
+                                    let _ = owner.update(cx, |paw, cx| {
+                                        paw.log_level = level;
+                                        let _ = paw.preferences.set_log_level(level.saved_name());
+                                        cx.notify();
+                                    });
+                                }),
                         )
-                        .px_2()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.log_level = level;
-                            let _ = this.preferences.set_log_level(level.saved_name());
-                            cx.notify();
-                        }))
-                    }),
-            );
+                    })
+                });
             tools.toolbar = Some(
                 div()
                     .id("log-filters-toolbar")
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(level_filters)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w(px(175.))
-                            .items_center()
-                            .gap_1()
-                            .when(viewport < px(740.), |row| {
-                                row.flex_basis(gpui_kit::relative(1.))
-                            })
-                            .child(page_shell::search_field(
-                                "logs-filter-field",
-                                &self.log_filter,
-                            ))
-                            .child(page_search::options_menu(self, Page::Logs, cx)),
-                    )
-                    .child(chip(
-                        self.locale.visible_log_count(visible.len(), entry_count),
-                        palette.accent,
-                        palette.accent_fill,
+                    .child(level_menu)
+                    .child(page_shell::search_field(
+                        "logs-filter-field",
+                        &self.log_filter,
                     ))
+                    .child(page_search::options_menu(self, Page::Logs, cx))
+                    .when(viewport >= px(440.), |row| {
+                        row.child(chip(
+                            self.locale.visible_log_count(visible.len(), entry_count),
+                            palette.accent,
+                            palette.accent_fill,
+                        ))
+                    })
                     .into_any_element(),
             );
             let stacked = stack_log_entry_metadata(viewport);
@@ -494,64 +519,41 @@ impl Paw {
                     .when(!stacked, |message| message.flex_1())
                     .font_family(mono_font.clone())
                     .text_size(px(12.5))
-                    .child(highlighted_log_text(
-                        palette,
-                        entry.message.clone(),
-                        message_matches,
-                    ));
-                let copy_btn = SemanticButton::new(("log-copy", *sequence))
-                    .accessibility_label(copy_label)
-                    .flex_shrink_0()
-                    .rounded_sm()
-                    .px_2()
-                    .py(px(2.))
-                    .text_xs()
-                    .text_color(rgb(palette.muted))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(palette.hover)).text_color(rgb(palette.text)))
-                    .child(locale.message(Message::Copy))
-                    .on_click(move |_, window, cx| {
-                        notice::copy(copy_line.clone(), locale, Message::LogCopied, window, cx);
-                    });
-                if stacked {
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .px_3()
-                        .py(px(6.))
-                        .border_b_1()
-                        .border_color(rgb(palette.divider))
-                        .hover(move |s| s.bg(rgb(palette.hover)))
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(metadata)
-                                .child(copy_btn),
+                    .child(
+                        TextView::html(
+                            ("log-message-selection", *sequence as usize),
+                            log_message_html(&entry.message, &message_matches, palette.accent_fill),
                         )
-                        .child(message)
-                        .into_any_element()
-                } else {
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_start()
-                        .gap_2()
-                        .px_3()
-                        .py(px(6.))
-                        .border_b_1()
-                        .border_color(rgb(palette.divider))
-                        .hover(move |s| s.bg(rgb(palette.hover)))
-                        .child(metadata)
-                        .child(message)
-                        .child(copy_btn)
-                        .into_any_element()
-                }
+                        .selectable(true),
+                    );
+                div()
+                    .id(("log-row", index))
+                    .w_full()
+                    .flex()
+                    .when(stacked, |row| row.flex_col().gap_1())
+                    .when(!stacked, |row| row.items_start().gap_2())
+                    .px_3()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(rgb(palette.divider))
+                    .hover(move |s| s.bg(rgb(palette.hover)))
+                    .child(metadata)
+                    .child(message)
+                    .context_menu(move |menu, _, _| {
+                        let copy_line = copy_line.clone();
+                        menu.item(
+                            PopupMenuItem::new(copy_label).on_click(move |_, window, cx| {
+                                notice::copy(
+                                    copy_line.clone(),
+                                    locale,
+                                    Message::LogCopied,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        )
+                    })
+                    .into_any_element()
             })
             .flex_1()
             .min_h_0()
@@ -586,6 +588,15 @@ impl Paw {
 mod tests {
     use super::{LogOrder, update_log_rows};
     use gpui_kit::{FollowMode, ListAlignment, ListOffset, ListState, px};
+
+    #[test]
+    fn selectable_log_text_escapes_markup_and_preserves_highlights() {
+        let ranges = std::iter::once(3..6).collect::<Vec<_>>();
+        assert_eq!(
+            super::log_message_html("<&>猫\nnext", &ranges, 0x12abef),
+            "<p>&lt;&amp;&gt;<mark color=\"#12abef\">猫</mark><br>next</p>",
+        );
+    }
 
     fn at(index: usize, offset: f32) -> ListOffset {
         ListOffset {

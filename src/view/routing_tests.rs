@@ -1946,7 +1946,7 @@ fn logs_give_wrapped_messages_the_full_narrow_row(cx: &mut TestAppContext) {
         let input = paw.read(cx).log_filter.clone();
         input.update(cx, |input, cx| input.set_value("DIAGNOSTIC", window, cx));
     });
-    for width in [1120., 760.] {
+    for width in [1120., 760., 640.] {
         ui.simulate_resize(size(px(width), px(738.)));
         ui.update(|window, cx| {
             window.render_frame(cx);
@@ -1954,14 +1954,8 @@ fn logs_give_wrapped_messages_the_full_narrow_row(cx: &mut TestAppContext) {
             let message = window.find(("log-entry-message", 0usize)).bounds();
             assert!(message.origin.x + message.size.width <= px(width));
             assert!(message.size.height > px(24.), "{width}px: {message:?}");
-            if width < 900. {
-                assert_eq!(metadata.origin.x, message.origin.x);
-                assert!(metadata.origin.y + metadata.size.height <= message.origin.y);
-                assert!(message.size.width > metadata.size.width);
-            } else {
-                assert_eq!(metadata.origin.y, message.origin.y);
-                assert!(metadata.origin.x + metadata.size.width <= message.origin.x);
-            }
+            assert_eq!(metadata.origin.y, message.origin.y);
+            assert!(metadata.origin.x + metadata.size.width <= message.origin.x);
         });
     }
     ui.update(|window, cx| {
@@ -2098,7 +2092,7 @@ fn logs_severity_and_search_share_a_responsive_filter_row(cx: &mut TestAppContex
             window.activate_window();
             window.render_frame(cx);
 
-            let error = window.find(("log-level-filter", 4usize)).bounds();
+            let error = window.find("log-level-menu").bounds();
             let filter = window.find("logs-filter-field").bounds();
             assert!(filter.size.width >= px(130.), "{width}px: {filter:?}");
             assert!(
@@ -2113,11 +2107,17 @@ fn logs_severity_and_search_share_a_responsive_filter_row(cx: &mut TestAppContex
             window.render_frame(cx);
             assert!(input.focus_handle(cx).is_focused(window));
             input.update(cx, |input, cx| input.set_value("owned-marker", window, cx));
-            window.click(("log-level-filter", 4usize), cx);
+            window.click("log-level-menu", cx);
+            for _ in 0..5 {
+                window.press("down", cx);
+            }
+            window.press("enter", cx);
             window.render_frame(cx);
             assert_eq!(input.read(cx).value().as_ref(), "owned-marker");
             assert!(matches!(paw.read(cx).log_level, LogLevelFilter::Error));
-            window.click(("log-level-filter", 0usize), cx);
+            window.click("log-level-menu", cx);
+            window.press("down", cx);
+            window.press("enter", cx);
             window.render_frame(cx);
             assert!(matches!(paw.read(cx).log_level, LogLevelFilter::All));
             assert_eq!(input.read(cx).value().as_ref(), "owned-marker");
@@ -2130,11 +2130,11 @@ fn logs_severity_and_search_share_a_responsive_filter_row(cx: &mut TestAppContex
     ui.update(|window, cx| {
         window.render_frame(cx);
         let filter = window.find("logs-filter-field").bounds();
-        let last_level = window.find(("log-level-filter", 4usize)).bounds();
+        let last_level = window.find("log-level-menu").bounds();
         assert!(filter.size.width >= px(130.) && filter.origin.x + filter.size.width <= px(560.));
         assert!(
-            filter.origin.y >= last_level.origin.y + last_level.size.height,
-            "small viewport must wrap rather than clip the search box",
+            (filter.origin.y - last_level.origin.y).abs() <= px(6.),
+            "narrow search and log level share one row",
         );
     });
 }

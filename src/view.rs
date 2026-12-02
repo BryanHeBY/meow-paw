@@ -503,11 +503,9 @@ fn log_review_context_changed(
         || new.logs.is_none()
 }
 
-// Whole-window policy, not content width: keep stacked rows on both
-// sides of the sidebar's compact breakpoint. Restore columns at 900 px.
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn stack_log_entry_metadata(viewport: Pixels) -> bool {
-    viewport < px(900.)
+    viewport < px(380.)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -6761,8 +6759,8 @@ mod tests {
         use super::stack_log_entry_metadata;
         use gpui_kit::px;
 
-        assert!(stack_log_entry_metadata(px(899.)));
-        assert!(!stack_log_entry_metadata(px(900.)));
+        assert!(stack_log_entry_metadata(px(379.)));
+        assert!(!stack_log_entry_metadata(px(380.)));
     }
 
     #[test]
